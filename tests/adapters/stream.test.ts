@@ -204,6 +204,33 @@ describe("CLI protocols", () => {
     expect((await run("opencode", { envOverrides: { STDOUT } })).at(-1)).toMatchObject({ type: "error" })
   })
 
+  it.each([
+    ["cursor", { type: "tool_call", call_id: "x", subtype: "failed", error: "EACCES: permission denied" }],
+    ["opencode", { type: "tool_use", part: { callID: "x", state: { status: "error" } }, error: { code: "EACCES" } }],
+    ["custom", { type: "tool_result", is_error: true, result: "permission denied" }],
+    ["custom", { type: "tool_event", toolCallId: "x", phase: "failed", error: "EACCES" }],
+  ] as const)("keeps a recoverable %s file operation failure local to the tool", async (kind, record) => {
+    const last = async (toolRecord: object) => (await run(kind, {
+      envOverrides: { STDOUT: lines(toolRecord, { type: "result", result: "recovered" }) },
+    })).at(-1)
+    expect(await last(record)).toEqual({ ...completed, output: "recovered" })
+    expect(await last({ ...record, status: 403 })).toEqual({ ...completed, output: "recovered" })
+    expect(await last({ ...record, permission_denied: true }))
+      .toMatchObject({ type: "error", error: { code: "permission_denied" } })
+    expect(await last({ ...record, subtype: "error_permission_denied" }))
+      .toMatchObject({ type: "error", error: { code: "permission_denied" } })
+  })
+
+  it.each([
+    [{ data: { message: "HTTP 429" } }, "quota_exhausted", true],
+    [{ code: "needs_auth" }, "needs_auth", false],
+    [{ code: "transient_network", retryable: false }, "transient_network", false],
+  ] as const)("uses the detailed OpenCode failure following a bare error finish (%s)", async (error, code, retryable) => {
+    const STDOUT = lines({ type: "step_finish", part: { reason: "error" } }, { type: "error", error })
+    expect((await run("opencode", { envOverrides: { STDOUT } })).at(-1))
+      .toMatchObject({ type: "error", error: { code, retryable } })
+  })
+
   it.each(loadGoldenFixtures().cliOutputs.filter(({ input }) => input.exitCode !== null))(
     "preserves the core verdict $expected for subprocess fixture %#", async ({ input, expected }) => {
       const STDOUT = typeof input.envelope === "string" ? input.envelope : JSON.stringify(input.envelope)

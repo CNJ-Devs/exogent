@@ -1,6 +1,6 @@
 import type { AgentEvent, ExogentError, UsageMetrics } from "../contracts/index.js"
 import { classifyCliError, verifyCliOutput } from "../core/index.js"
-import { isObject } from "../core/errors.js"
+import { isObject, recognizeCliError } from "../core/errors.js"
 import type { CliEventSink, OneshotCliAdapter } from "./types.js"
 import { readUsage } from "./usage.js"
 
@@ -22,6 +22,22 @@ function answer(record: RecordValue): string | undefined {
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
+// The tool's diagnostic and result describe a single operation (e.g. a failed file read).
+// Only explicit policy fields on the enclosing record can deny the turn.
+function toolDenial(record: RecordValue): ExogentError | undefined {
+  const { permission_denials, denied_actions, denied = false, permission_denied = false } = record
+  const controls = { permission_denials, denied_actions, denied, permission_denied }
+  const verdict = verifyCliOutput({ exitCode: 0, envelope: { ok: true, ...controls } })
+  if (!verdict.ok) return verdict.error
+  // Check labels as markers only, so an HTTP response from a tool remains local to it.
+  for (const type of [record.status, record.subtype, record.code]) {
+    if (typeof type !== "string") continue
+    const marker = verifyCliOutput({ exitCode: 0, envelope: { type } })
+    if (!marker.ok && marker.error.code === "permission_denied") return marker.error
+  }
+  return undefined
+}
+
 export class TurnOutput implements CliEventSink {
   private readonly usage: UsageMetrics = {}
   private readonly tools = new Map<string, string>()
@@ -32,7 +48,8 @@ export class TurnOutput implements CliEventSink {
   private sawRecord = false
   private envelope: RecordValue | undefined
   private reconnecting = false
-  private error?: ExogentError
+  private failedStep = false
+  private error: ExogentError | undefined
   private multiline = ""
 
   constructor(
@@ -71,7 +88,9 @@ export class TurnOutput implements CliEventSink {
   }
 
   fail(diagnostic: unknown): void {
-    this.error ??= classifyCliError(diagnostic)
+    // Some protocols report a failed step before sending its reason in a separate event.
+    this.failedStep = true
+    this.error ??= recognizeCliError(diagnostic)
   }
 
   tool(id: string, name: string, phase: "started" | "completed" | "failed"): void {
@@ -117,13 +136,15 @@ export class TurnOutput implements CliEventSink {
     const id = sessionId(record)
     if (id) this.identify(id)
     Object.assign(this.usage, readUsage(record))
-    const verified = verifyCliOutput({ exitCode: 0, envelope: record })
-    if (record.type === "tool_call" || record.type === "tool_use" || record.type === "tool_result") {
-      // A tool can fail and the agent can recover. An explicit denial still applies to the turn.
-      if (!verified.ok && verified.error.code === "permission_denied") this.error ??= verified.error
-      this.adapter.readEvent?.(record, this)
+    if (record.type === "tool_call" || record.type === "tool_use" || record.type === "tool_result" || record.type === "tool_event") {
+      this.error ??= toolDenial(record)
+      if (record.type !== "tool_event") this.adapter.readEvent?.(record, this)
+      else if (record.phase === "started" || record.phase === "completed" || record.phase === "failed") {
+        this.tool(firstString(record.toolCallId) ?? "", firstString(record.toolName) ?? "", record.phase)
+      }
       return
     }
+    const verified = verifyCliOutput({ exitCode: 0, envelope: record })
     if (!verified.ok) {
       if (this.adapter.isReconnectNotice?.(record)) {
         this.reconnecting = true
@@ -159,11 +180,6 @@ export class TurnOutput implements CliEventSink {
       case "text_delta":
         if (typeof record.delta === "string") this.delta(record.delta)
         return
-      case "tool_event":
-        if (record.phase === "started" || record.phase === "completed" || record.phase === "failed") {
-          this.tool(firstString(record.toolCallId) ?? "", firstString(record.toolName) ?? "", record.phase)
-        }
-        return
     }
 
     if (!verified.ok) return
@@ -179,6 +195,7 @@ export class TurnOutput implements CliEventSink {
   finish(exitCode: number | null, stderr: string): AgentEvent {
     const turnId = this.turnId
     if (this.error) return { type: "error", turnId, error: this.error }
+    if (this.failedStep) return { type: "error", turnId, error: classifyCliError(stderr) }
     if (this.multiline) return { type: "error", turnId, error: classifyCliError("malformed JSON") }
     // Some CLIs have text parts but no separate terminal envelope.
     const textOnly = this.hasResultParts || (this.adapter.acceptsPlainText && !this.sawRecord)
