@@ -1,0 +1,8 @@
+{
+  "executionMode": "auto",
+  "trustProfile": "host-workspace",
+  "attachMcpServers": [
+    { "name": "local", "type": "stdio", "command": "example-tool", "args": ["serve"], "env": { "LANG": "C" } },
+    { "name": "remote", "type": "http", "url": "https://example.invalid/mcp", "headers": { "Accept": "application/json" } }
+  ]
+}

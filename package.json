@@ -1,0 +1,29 @@
+{
+  "name": "exogent",
+  "version": "0.1.0",
+  "description": "Streaming contracts and process primitives for driving external coding agents",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=20.19" },
+  "files": ["dist", "schemas", "fixtures"],
+  "exports": {
+    "./contracts": { "types": "./dist/contracts/index.d.ts", "import": "./dist/contracts/index.js" },
+    "./core": { "types": "./dist/core/index.d.ts", "import": "./dist/core/index.js" },
+    "./process": { "types": "./dist/process/index.d.ts", "import": "./dist/process/index.js" },
+    "./testing": { "types": "./dist/testing/index.d.ts", "import": "./dist/testing/index.js" }
+  },
+  "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "ajv": "8.20.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

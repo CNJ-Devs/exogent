@@ -1,0 +1,18 @@
+[
+  { "input": { "exitCode": 0, "envelope": { "status": "completed", "permission_denials": [], "error": null } }, "expected": "ok" },
+  { "input": { "exitCode": 0, "envelope": { "result": "An example of a permission denied message." } }, "expected": "ok" },
+  { "input": { "exitCode": 0, "envelope": "{\"type\":\"turn_completed\",\"turnId\":\"turn-1\"}" }, "expected": "ok" },
+  { "input": { "exitCode": 0, "envelope": { "is_error": true, "result": "Login required" } }, "expected": "needs_auth" },
+  { "input": { "exitCode": 0, "envelope": { "type": "turn.failed", "error": { "message": "Context window exceeded" } } }, "expected": "context_overflow" },
+  { "input": { "exitCode": 0, "envelope": { "denied_actions": ["write"], "result": "done" } }, "expected": "permission_denied" },
+  { "input": { "exitCode": 0, "envelope": { "status": "completed", "permission_denials": [{ "tool_name": "edit" }] } }, "expected": "permission_denied" },
+  { "input": { "exitCode": 0, "envelope": { "error": { "data": { "message": "quota exhausted" } } } }, "expected": "quota_exhausted" },
+  { "input": { "exitCode": 0, "envelope": { "subtype": "error_during_execution", "result": "execution stopped" } }, "expected": "process_failed" },
+  { "input": { "exitCode": 0, "envelope": { "result": "{\"status\":\"failed\",\"error\":\"thread not found\"}" } }, "expected": "session_gone" },
+  { "input": { "exitCode": 0, "envelope": { "success": true, "structured_output": { "ok": false } } }, "expected": "process_failed" },
+  { "input": { "exitCode": 0, "envelope": { "response": { "error": { "code": "permission_denied" } } } }, "expected": "permission_denied" },
+  { "input": { "exitCode": 0, "envelope": {} }, "expected": "protocol_error" },
+  { "input": { "exitCode": 0, "envelope": "{" }, "expected": "protocol_error" },
+  { "input": { "exitCode": 1, "envelope": { "status": "completed" }, "stderr": "ECONNREFUSED" }, "expected": "transient_network" },
+  { "input": { "exitCode": null, "envelope": { "ok": true } }, "expected": "process_failed" }
+]
