@@ -1,5 +1,5 @@
 import type { ExogentError } from "../contracts/index.js"
-import { classifyCliError, errorCode, failure, isObject } from "./errors.js"
+import { classifyCliError, errorCode, failure, isObject, recognizeCliError } from "./errors.js"
 
 export interface CliOutput {
   exitCode: number | null
@@ -29,43 +29,35 @@ function field(value: unknown): string {
 }
 
 const booleanControls = ["is_error", "isError", "ok", "success", "permission_denied", "denied"]
-const failedStatus = /^(error|failed|failure|cancelled|canceled|timed_out|timeout|blocked|aborted|incomplete|partial|rejected)$/
-const deniedStatus = /^(?:error[_-])?(?:denied|permission[_-]denied)$/
+const failedMarker = /^(?:error(?:[_-].*)?|turn[._]failed|failed|failure|cancelled|canceled|timed_out|timeout|blocked|aborted|incomplete|partial|rejected)$/
+const deniedMarker = /^(?:error[_-])?(?:denied|permission[_-]denied)$/
 
-function controlError(envelope: Record<string, unknown>): ExogentError | undefined {
-  if (booleanControls.some(key => key in envelope && typeof envelope[key] !== "boolean")) {
+// An explicit process_failed code is authoritative. Only an unrecognized diagnostic permits fallback.
+function inspect(envelope: Record<string, unknown>, depth: number): ExogentError | undefined {
+  if (depth > 6 || booleanControls.some(key => key in envelope && typeof envelope[key] !== "boolean")) {
     return failure("protocol_error")
   }
-  const status = field(envelope.status)
-  const type = field(envelope.type)
-  const subtype = field(envelope.subtype)
+  const markers = [envelope.status, envelope.type, envelope.subtype].map(field)
   if (nonempty(envelope.denied_actions) || nonempty(envelope.permission_denials)
-    || envelope.permission_denied || envelope.denied || [status, type, subtype].some(s => deniedStatus.test(s))) {
+    || envelope.permission_denied || envelope.denied || markers.some(s => deniedMarker.test(s))) {
     return failure("permission_denied")
   }
-  if (errorCode(envelope.code)) return classifyCliError(envelope)
-  const code = errorCode(status) ?? errorCode(type)
-  if (code) return failure(code)
+
+  const code = errorCode(envelope.code) ?? markers.map(errorCode).find(Boolean)
+  if (code) return failure(code, typeof envelope.retryable === "boolean" ? envelope.retryable : undefined)
 
   const httpFailure = [envelope.status, envelope.statusCode, envelope.status_code]
     .some(value => (typeof value === "number" || typeof value === "string") && /^[45]\d\d$/.test(String(value)))
-  const explicit = httpFailure || envelope.is_error || envelope.isError
-    || envelope.ok === false || envelope.success === false
-    || failedStatus.test(type) || failedStatus.test(status) || /^turn[._]failed$/.test(type)
-    || /^error($|[_-])/.test(subtype) || nonempty(envelope.error) || nonempty(envelope.errors)
-  if (!explicit) return undefined
+  const failed = httpFailure || envelope.is_error || envelope.isError
+    || envelope.ok === false || envelope.success === false || markers.some(s => failedMarker.test(s))
+    || nonempty(envelope.error) || nonempty(envelope.errors)
+  if (failed) {
+    const first = Array.isArray(envelope.errors) ? envelope.errors[0] : envelope.errors
+    const reason = recognizeCliError(envelope) ?? recognizeCliError(first)
+    if (reason) return reason
+  }
 
-  const primary = classifyCliError(envelope)
-  if (primary.code !== "process_failed") return primary
-  const first = Array.isArray(envelope.errors) ? envelope.errors[0] : envelope.errors
-  return classifyCliError(first ?? envelope.result ?? envelope.response)
-}
-
-// Only recurse through envelope fields. A successful answer may discuss errors or denied actions.
-function inspect(envelope: Record<string, unknown>, depth: number): ExogentError | undefined {
-  if (depth > 6) return failure("protocol_error")
-  const error = controlError(envelope)
-  if (error && error.code !== "process_failed") return error
+  // Only recurse through envelope fields. A successful answer may discuss errors or denied actions.
   for (const key of ["result", "response", "structured_output"]) {
     const inner = decode(envelope[key])
     if (isObject(inner)) {
@@ -73,7 +65,7 @@ function inspect(envelope: Record<string, unknown>, depth: number): ExogentError
       if (nested) return nested
     }
   }
-  return error
+  return failed ? classifyCliError(envelope.result ?? envelope.response) : undefined
 }
 
 export function verifyCliOutput({ exitCode, envelope, stderr }: CliOutput): OutputVerification {
@@ -84,7 +76,7 @@ export function verifyCliOutput({ exitCode, envelope, stderr }: CliOutput): Outp
   if (isObject(value) && (
     value.ok === true || value.success === true
     || /^(completed|success|succeeded)$/.test(field(value.status))
-    || field(value.type) === "turn_completed" || field(value.subtype) === "success"
+    || /^turn[._]completed$/.test(field(value.type)) || field(value.subtype) === "success"
     || ["result", "response", "text", "structured_output"].some(key => nonempty(value[key]))
   )) return { ok: true }
   return { ok: false, error: failure("protocol_error") }

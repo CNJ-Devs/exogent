@@ -48,7 +48,7 @@ function diagnostic(value: unknown, depth = 0): string {
     .filter(Boolean).join(" ")
 }
 
-export function classifyCliError(input: unknown): ExogentError {
+export function recognizeCliError(input: unknown): ExogentError | undefined {
   const structured = structuredError(input)
   if (structured) return structured
   const text = diagnostic(input).replace(/\x1b\[[0-9;]*m/g, "").replace(/[_-]+/g, " ").trim()
@@ -81,5 +81,9 @@ export function classifyCliError(input: unknown): ExogentError {
   if (/\b(?:protocol error|(?:invalid|malformed) (?:json|envelope)|unexpected end of json)\b/i.test(text)) {
     return failure("protocol_error")
   }
-  return failure("process_failed")
+  return undefined
+}
+
+export function classifyCliError(input: unknown): ExogentError {
+  return recognizeCliError(input) ?? failure("process_failed")
 }

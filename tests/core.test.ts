@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { AdapterCapabilities } from "../src/contracts/index.js"
+import { exogentErrorCodes, type AdapterCapabilities, type AgentEvent } from "../src/contracts/index.js"
 import {
   assertCapabilities, classifyCliError, deduplicateFlags, resolveFlag, UnsupportedCapabilityError, verifyCliOutput,
 } from "../src/core/index.js"
@@ -86,8 +86,28 @@ describe("CLI envelope verification", () => {
     expect(result.ok ? "ok" : result.error.code).toBe(expected)
   })
 
-  it.each(["error", "failure", "cancelled", "timed_out", "blocked"])("rejects %s even with a result", status => {
-    expect(verifyCliOutput({ exitCode: 0, envelope: { status, result: "text" } }).ok).toBe(false)
+  it.each(["type", "subtype", "status"])("checks every terminal failure marker in %s before accepting a result", key => {
+    for (const marker of ["error", "failed", "failure", "cancelled", "timed_out", "blocked", "turn.failed", "error_during_execution"]) {
+      const envelope = { [key]: marker, result: "partial", success: true }
+      expect(verifyCliOutput({ exitCode: 0, envelope }).ok, marker).toBe(false)
+    }
+  })
+
+  it.each(["type", "subtype", "status", "code"])("recognizes the full error taxonomy in %s", key => {
+    for (const code of exogentErrorCodes) {
+      const envelope = { [key]: code, result: "partial", ok: true }
+      expect(verifyCliOutput({ exitCode: 0, envelope })).toMatchObject({ ok: false, error: { code } })
+    }
+  })
+
+  it.each(exogentErrorCodes)("retains explicit retryability for %s without interpreting opaque text", code => {
+    for (const retryable of [false, true]) {
+      const event: AgentEvent = { type: "error", turnId: "t", error: { code, message: "The executor failed.", retryable } }
+      const diagnostic = { ...event.error, result: "Login required" }
+      for (const envelope of [event, diagnostic, { structured_output: event }]) {
+        expect(verifyCliOutput({ exitCode: 0, envelope })).toMatchObject({ ok: false, error: { code, retryable } })
+      }
+    }
   })
 
   it("bounds nested envelopes and rejects non-envelope output", () => {
