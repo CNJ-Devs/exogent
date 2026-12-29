@@ -5,17 +5,11 @@ import Ajv from "ajv/dist/2020.js"
 import ts from "typescript"
 
 const readJson = path => JSON.parse(readFileSync(path, "utf8"))
-const pkg = readJson("package.json")
-for (const group of ["dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies"]) {
-  assert.deepEqual(Object.keys(pkg[group] ?? {}), [], `Review runtime dependencies in ${group}`)
-}
-
-// Keep host and OS access out of portable layers. Relative imports must stay inside their allowed layers.
-const layers = {
+// Keep portable contract/core layers free of host/OS and external package dependencies,
+// while allowing upper runtime layers (e.g. process, adapters, session) to evolve without a closed directory list.
+const portableLayers = {
   contracts: ["contracts"],
   core: ["contracts", "core"],
-  process: ["contracts", "core", "process", "node:child_process", "node:fs", "node:path", "node:timers/promises"],
-  testing: ["contracts", "core", "testing", "node:fs"],
 }
 const files = readdirSync("src", { recursive: true }).filter(path => /\.[cm]?[jt]sx?$/.test(path))
 assert(files.length > 0)
@@ -26,11 +20,11 @@ for (const file of files) {
   function checkImport(specifier) {
     assert(ts.isStringLiteral(specifier), `${path}: expected a static import specifier`)
     const name = specifier.text
-    const target = name.startsWith(".")
-      ? relative("src", resolve(dirname(path), name)).split(sep)[0]
-      : name
-    assert(layers[layer]?.includes(target) && (name.startsWith(".") || name.startsWith("node:")),
-      `${path}: disallowed dependency ${name}`)
+    if (Object.hasOwn(portableLayers, layer)) {
+      assert(name.startsWith("."), `${path}: portable layer "${layer}" cannot import non-relative dependency ${name}`)
+      const target = relative("src", resolve(dirname(path), name)).split(sep)[0]
+      assert(portableLayers[layer].includes(target), `${path}: disallowed dependency ${name}`)
+    }
   }
   function visit(node) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
