@@ -119,4 +119,19 @@ describe("isolated process groups", () => {
     expect(direct).toHaveBeenCalledWith("SIGTERM")
     expect(kill).not.toHaveBeenCalled()
   })
+
+  it("applies Windows environment replacements and removals regardless of inherited case", async () => {
+    const env = { ...process.env, EXAMPLE: "inherited", REMOVE_ME: "old" }
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" }, env: { value: env } }))
+    const child = spawnProcessGroup({
+      ...script("process.stdout.write(JSON.stringify([process.env.EXAMPLE, process.env.REMOVE_ME]))"),
+      envOverrides: { Example: "chosen", Remove_Me: undefined },
+    })
+    vi.unstubAllGlobals()
+    children.add(child)
+    const closed = once(child, "close")
+    const [output] = await once(child.stdout, "data")
+    expect(JSON.parse(String(output))).toEqual(["chosen", null])
+    expect((await closed)[0]).toBe(0)
+  })
 })

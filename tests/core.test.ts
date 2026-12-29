@@ -62,6 +62,9 @@ describe("capability checks", () => {
     expect(() => assertCapabilities(caps, { effort: "unknown" })).toThrow("effort=unknown")
     expect(() => assertCapabilities({ ...caps, outputSchema: false }, { outputSchema: {} })).toThrow("outputSchema")
     expect(() => assertCapabilities({ ...caps, oneshot: false }, { executionMode: "auto" })).toThrow("auto")
+    for (const executionMode of ["constructor", "outputSchema"]) {
+      expect(() => assertCapabilities(caps, JSON.parse(JSON.stringify({ executionMode })))).toThrow(UnsupportedCapabilityError)
+    }
   })
 })
 

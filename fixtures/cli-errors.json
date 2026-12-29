@@ -11,5 +11,13 @@
   { "input": { "error": { "code": "ECONNRESET" } }, "code": "transient_network", "retryable": true },
   { "input": "unknown option --format", "code": "unsupported_capability", "retryable": false },
   { "input": "executor exited unexpectedly", "code": "process_failed", "retryable": false },
-  { "input": "Invalid JSON response", "code": "protocol_error", "retryable": false }
+  { "input": "Invalid JSON response", "code": "protocol_error", "retryable": false },
+  { "input": "Authentication failed", "code": "needs_auth", "retryable": false },
+  { "input": "Please log in", "code": "needs_auth", "retryable": false },
+  { "input": "OAuth token has expired", "code": "needs_auth", "retryable": false },
+  { "input": "Authentication required.", "code": "needs_auth", "retryable": false },
+  { "input": { "error": { "code": "needs_auth" } }, "code": "needs_auth", "retryable": false },
+  { "input": "Request aborted at line 401", "code": "process_failed", "retryable": false },
+  { "input": "unrecognized arguments: --effort", "code": "unsupported_capability", "retryable": false },
+  { "input": "Model does not support requested effort", "code": "model_unsupported", "retryable": false }
 ]

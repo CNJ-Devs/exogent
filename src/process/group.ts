@@ -16,9 +16,14 @@ export type SpawnTransport = (
 ) => ChildProcessWithoutNullStreams
 
 function launch(spec: SpawnSpec): ChildProcessWithoutNullStreams {
+  // Windows spawn de-duplicates environment keys in lexical order, which can discard an override.
+  const env = process.platform === "win32"
+    ? Object.fromEntries([...Object.entries(process.env), ...Object.entries(spec.envOverrides ?? {})]
+      .map(([name, value]) => [name.toUpperCase(), value]))
+    : { ...process.env, ...spec.envOverrides }
   return spawn(spec.command, spec.args ?? [], {
     cwd: spec.cwd,
-    env: { ...process.env, ...spec.envOverrides },
+    env,
     detached: true,
     windowsHide: true,
     shell: false,

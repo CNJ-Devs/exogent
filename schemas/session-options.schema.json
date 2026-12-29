@@ -35,7 +35,7 @@
           "properties": {
             "name": { "type": "string", "minLength": 1 },
             "type": { "const": "http" },
-            "url": { "type": "string", "pattern": "^https?://[^/?#\\s]+[^\\s]*$" },
+            "url": { "type": "string", "pattern": "^https?://[^:/?#\\s][^\\s]*$" },
             "headers": { "$ref": "#/$defs/StringMap" }
           }
         }

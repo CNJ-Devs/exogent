@@ -6,6 +6,7 @@ import {
   type AgentEvent, type ExogentSession, type TurnInput, type UsageMetrics,
 } from "../src/contracts/index.js"
 import { loadGoldenFixtures } from "../src/testing/index.js"
+import { UnsupportedCapabilityError } from "../src/core/index.js"
 
 function compile(url: URL) {
   return new Ajv2020({ strict: true }).compile(JSON.parse(readFileSync(url, "utf8")))
@@ -50,11 +51,22 @@ describe("cross-language fixtures", () => {
       { name: "a", type: "stdio", command: "tool", url: "https://example.invalid" },
       { name: "a", type: "stdio", command: "tool", env: { ONE: 1 } },
       { name: "a", type: "http", url: "file:///test" },
+      { name: "a", type: "http", url: "http://:123/path" },
       { name: "a", type: "http", url: "https://example.invalid", command: "invalid" },
       { name: "a", type: "unknown" },
     ]) expect(options({ ...samples.sessionOptions, attachMcpServers: [server] })).toBe(false)
     expect(options({ ...samples.sessionOptions, trustProfile: "unrestricted" })).toBe(false)
     expect(options({ ...samples.sessionOptions, executionMode: "unknown" })).toBe(false)
+  })
+
+  it("serializes a capability exception as the declared error payload", () => {
+    const error = new UnsupportedCapabilityError("nativeCancel")
+    const item: AgentEvent = { type: "error", turnId: "t", error }
+    expect(error).toBeInstanceOf(Error)
+    expect(error.name).toBe("UnsupportedCapabilityError")
+    expect(error.capability).toBe("nativeCancel")
+    expect(event(item)).toBe(true)
+    expect(event(JSON.parse(JSON.stringify(item)))).toBe(true)
   })
 
   it("checks turn shape and every stream variant including all normalized codes", () => {
