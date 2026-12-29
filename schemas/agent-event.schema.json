@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:exogent:agent-event",
+  "title": "AgentEvent",
+  "type": "object",
+  "required": ["turnId", "type"],
+  "properties": {
+    "turnId": { "type": "string", "minLength": 1 },
+    "type": { "type": "string" }
+  },
+  "unevaluatedProperties": false,
+  "oneOf": [
+    { "properties": { "type": { "const": "turn_started" } } },
+    {
+      "required": ["delta"],
+      "properties": { "type": { "const": "output_delta" }, "delta": { "type": "string" } }
+    },
+    {
+      "required": ["toolCallId", "toolName", "phase"],
+      "properties": {
+        "type": { "const": "tool_event" },
+        "toolCallId": { "type": "string", "minLength": 1 },
+        "toolName": { "type": "string", "minLength": 1 },
+        "phase": { "enum": ["started", "completed", "failed"] },
+        "detail": { "type": "string" }
+      }
+    },
+    {
+      "required": ["requestId", "toolName", "description"],
+      "properties": {
+        "type": { "const": "permission_request" },
+        "requestId": { "type": "string", "minLength": 1 },
+        "toolName": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" }
+      }
+    },
+    {
+      "required": ["message"],
+      "properties": { "type": { "const": "progress" }, "message": { "type": "string" } }
+    },
+    {
+      "properties": {
+        "type": { "const": "turn_completed" },
+        "output": { "type": "string" },
+        "usage": { "$ref": "#/$defs/UsageMetrics" }
+      }
+    },
+    {
+      "required": ["error"],
+      "properties": { "type": { "const": "error" }, "error": { "$ref": "#/$defs/ExogentError" } }
+    }
+  ],
+  "$defs": {
+    "ExogentErrorCode": {
+      "enum": [
+        "needs_auth", "quota_exhausted", "session_gone", "permission_denied", "model_unsupported",
+        "context_overflow", "transient_network", "unsupported_capability", "process_failed", "protocol_error"
+      ]
+    },
+    "ExogentError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "$ref": "#/$defs/ExogentErrorCode" },
+        "message": { "type": "string", "minLength": 1 },
+        "retryable": { "type": "boolean" }
+      }
+    },
+    "UsageMetrics": {
+      "description": "Absent measurements are unknown. Preserve measured zeroes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "cachedInputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "reasoningTokens": { "type": "integer", "minimum": 0 },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "ttftMs": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

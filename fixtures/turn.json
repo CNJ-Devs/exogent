@@ -1,0 +1,7 @@
+{
+  "turnId": "turn-1",
+  "prompt": "List the example files.",
+  "effort": "low",
+  "outputSchema": { "type": "object", "properties": { "count": { "type": "integer" } } },
+  "ephemeral": false
+}

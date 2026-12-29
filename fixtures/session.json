@@ -1,0 +1,20 @@
+{
+  "capabilities": {
+    "oneshot": true,
+    "session": false,
+    "midTurnSteer": false,
+    "interactivePermission": false,
+    "nativeCancel": false,
+    "outputSchema": true,
+    "ephemeral": true,
+    "supportedEfforts": ["low", "high"]
+  },
+  "handle": {
+    "pid": 4242,
+    "startedAt": "linux:00000000-0000-0000-0000-000000000000:123456",
+    "sessionId": "session-example",
+    "adapter": "example",
+    "mode": "oneshot",
+    "cwd": "/workspace/example"
+  }
+}

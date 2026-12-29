@@ -1,6 +1,8 @@
 # Exogent Agent Instructions
 
-Shared Agent-First outbound driving foundation for external coding agent executors (ACP, Codex, Antigravity, Claude, and CLI harnesses).
+Exogent drives external coding agents on behalf of an application. Keep protocol translation, process reliability, and normalized events, errors, and raw usage independent of the caller's domain.
+
+Callers own persistence, coordination, business policy, and host interfaces. Expose serializable process identities and let callers supply isolation through the spawn transport. Keep sandbox implementation outside the library. Keep runtime dependencies minimal and pure, and leave logging and standard output to the caller.
 
 ## Documentation & Governance Rules (`ofidd`)
 
@@ -8,7 +10,7 @@ This repository follows [OFIDD](https://github.com/CNJ-Devs/ofidd). When writing
 
 ## Verification Checks (`trust-gates`)
 
-Before opening or updating a PR—and after any subsequent edits before merge—run deterministic verification on the latest `HEAD` via the zero-copy [`trust-gates`](https://github.com/CNJ-Devs/trust-gates) runner pinned in [`.trust-gates/config.json`](.trust-gates/config.json) (currently configured with a Day-0 empty gate list until source code and tests land):
+Before opening or updating a PR and after subsequent edits, verify the latest `HEAD` with the zero-copy [`trust-gates`](https://github.com/CNJ-Devs/trust-gates) runner pinned in [`.trust-gates/config.json`](.trust-gates/config.json). Gate changes require explicit human authorization.
 
 - Local uncommitted edits (ratchet against `HEAD`): `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo .`
 - Branch verification before PR (ratchet across all branch commits; add `--human-approved` only for explicitly human-authorized gate changes): `node <trust-gates-skill-dir>/scripts/run-gates.mjs --repo . --branch --base "$(git merge-base main HEAD)"`

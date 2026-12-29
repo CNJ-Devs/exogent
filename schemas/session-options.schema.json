@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:exogent:session-options",
+  "title": "SessionOptions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["executionMode", "trustProfile"],
+  "properties": {
+    "executionMode": { "$ref": "#/$defs/ExecutionMode" },
+    "trustProfile": { "$ref": "#/$defs/TrustProfile" },
+    "attachMcpServers": { "type": "array", "items": { "$ref": "#/$defs/AttachMcpServerSpec" } }
+  },
+  "$defs": {
+    "ExecutionMode": { "enum": ["oneshot", "session", "auto"] },
+    "TrustProfile": { "enum": ["host-workspace", "external-sandbox", "isolated-app"] },
+    "StringMap": { "type": "object", "additionalProperties": { "type": "string" } },
+    "AttachMcpServerSpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "command"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "type": { "const": "stdio" },
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "$ref": "#/$defs/StringMap" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type", "url"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "type": { "const": "http" },
+            "url": { "type": "string", "pattern": "^https?://[^:/?#\\s][^\\s]*$" },
+            "headers": { "$ref": "#/$defs/StringMap" }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:exogent:session",
+  "title": "SessionDescriptor",
+  "description": "Serializable state of an ExogentSession. Its event stream carries AgentEvent values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capabilities"],
+  "properties": {
+    "capabilities": { "$ref": "#/$defs/AdapterCapabilities" },
+    "handle": { "$ref": "#/$defs/TransientHandle" }
+  },
+  "$defs": {
+    "AdapterCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "oneshot", "session", "midTurnSteer", "interactivePermission",
+        "nativeCancel", "outputSchema", "ephemeral", "supportedEfforts"
+      ],
+      "properties": {
+        "oneshot": { "type": "boolean" },
+        "session": { "type": "boolean" },
+        "midTurnSteer": { "type": "boolean" },
+        "interactivePermission": { "type": "boolean" },
+        "nativeCancel": { "type": "boolean" },
+        "outputSchema": { "type": "boolean" },
+        "ephemeral": { "type": "boolean" },
+        "supportedEfforts": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "TransientHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "startedAt", "sessionId", "adapter", "mode", "cwd"],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 2, "maximum": 2147483647 },
+        "startedAt": { "type": "string", "minLength": 1, "description": "Opaque OS start fingerprint, compared exactly on recovery." },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "adapter": { "type": "string", "minLength": 1 },
+        "mode": { "enum": ["oneshot", "session"] },
+        "cwd": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
