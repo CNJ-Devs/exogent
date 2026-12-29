@@ -30,7 +30,8 @@ export class TurnOutput implements CliEventSink {
   private streaming = false
   private hasResultParts = false
   private sawRecord = false
-  private envelope?: RecordValue
+  private envelope: RecordValue | undefined
+  private reconnecting = false
   private error?: ExogentError
   private multiline = ""
 
@@ -69,6 +70,10 @@ export class TurnOutput implements CliEventSink {
     this.emit({ type: "progress", turnId: this.turnId, message })
   }
 
+  fail(diagnostic: unknown): void {
+    this.error ??= classifyCliError(diagnostic)
+  }
+
   tool(id: string, name: string, phase: "started" | "completed" | "failed"): void {
     if (!id) return
     const toolName = name || this.tools.get(id) || "tool"
@@ -85,7 +90,7 @@ export class TurnOutput implements CliEventSink {
   }
 
   line(line: string): void {
-    if (!line.trim() && !this.multiline) return
+    if (!line.trim() && !this.multiline && !this.streaming) return
     if (this.multiline || line.trim() === "{") {
       this.multiline += line + "\n"
       if (!line.trimEnd().endsWith("}")) return
@@ -112,12 +117,19 @@ export class TurnOutput implements CliEventSink {
     const id = sessionId(record)
     if (id) this.identify(id)
     Object.assign(this.usage, readUsage(record))
-    // Tool-local errors are recoverable. Other frames, including usage and step updates,
-    // may also carry turn-level permission denials or explicit failure controls.
-    const localTool = record.type === "tool_call" || record.type === "tool_use" || record.type === "tool_result"
-    if (localTool && this.adapter.readEvent?.(record, this)) return
     const verified = verifyCliOutput({ exitCode: 0, envelope: record })
+    if (record.type === "tool_call" || record.type === "tool_use" || record.type === "tool_result") {
+      // A tool can fail and the agent can recover. An explicit denial still applies to the turn.
+      if (!verified.ok && verified.error.code === "permission_denied") this.error ??= verified.error
+      this.adapter.readEvent?.(record, this)
+      return
+    }
     if (!verified.ok) {
+      if (this.adapter.isReconnectNotice?.(record)) {
+        this.reconnecting = true
+        this.progress("Reconnecting")
+        return
+      }
       // Metadata without a success marker also yields protocol_error. Check for explicit
       // failure controls separately, without using this check as proof of completion.
       if (verified.error.code !== "protocol_error" || record.type === "result"
@@ -126,11 +138,16 @@ export class TurnOutput implements CliEventSink {
         return
       }
     }
-    if (!localTool && this.adapter.readEvent?.(record, this)) return
+    if (this.adapter.readEvent?.(record, this)) return
     switch (record.type) {
-      case "thread.started":
       case "turn.started":
       case "turn_started":
+        this.envelope = undefined
+        this.hasResultParts = false
+        this.streaming = false
+        this.output = ""
+        return
+      case "thread.started":
       case "system":
       case "user":
       case "step_start":
@@ -151,6 +168,7 @@ export class TurnOutput implements CliEventSink {
 
     if (!verified.ok) return
     this.envelope = record
+    this.reconnecting = false
     const text = answer(record)
     if (text !== undefined) {
       if (!this.output) this.emitText(text)
@@ -166,6 +184,9 @@ export class TurnOutput implements CliEventSink {
     const textOnly = this.hasResultParts || (this.adapter.acceptsPlainText && !this.sawRecord)
     const envelope = this.envelope ?? (textOnly ? { result: this.output } : undefined)
     const verified = verifyCliOutput({ exitCode, stderr, envelope })
+    if (this.reconnecting && (exitCode === 0 || !stderr.trim())) {
+      return { type: "error", turnId, error: classifyCliError("transient_network") }
+    }
     if (!verified.ok) return { type: "error", turnId, error: verified.error }
     if (this.output.trimStart().startsWith("{")) {
       const nested = verifyCliOutput({ exitCode, envelope: { result: this.output } })

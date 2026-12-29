@@ -48,6 +48,11 @@ export const codexAdapter: OneshotCliAdapter = {
   capabilities: capabilities(["low", "medium", "high", "xhigh", "ultra", "persistent"], true, true),
   supportsMcp: true,
   checkHealth: healthCheck("codex", ["login", "status"]),
+  isReconnectNotice(record) {
+    return record.type === "error" && typeof record.message === "string"
+      && /^Reconnecting(?:\.\.\.|…)\s*\d+\/\d+\s*$/i.test(record.message)
+      && Object.keys(record).every(key => key === "type" || key === "message")
+  },
   buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson }) {
     const managed = ["--json"]
     if (model) managed.push("-m", model)

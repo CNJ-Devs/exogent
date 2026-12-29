@@ -33,6 +33,7 @@ export const opencodeAdapter: OneshotCliAdapter = {
       return true
     }
     if (record.type === "step_finish") {
+      if (part.reason === "error") sink.fail(part.error ?? part.message)
       const tokens = isObject(part.tokens) ? part.tokens : record.tokens
       if (isObject(tokens)) {
         sink.addUsage(readUsage({

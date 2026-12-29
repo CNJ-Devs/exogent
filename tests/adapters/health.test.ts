@@ -60,6 +60,12 @@ describe("read-only health probes", () => {
     },
   )
 
+  it.each(["", "{}", '{"loggedIn":false', '{"loggedIn":"false"}', '{"ok":true,"loggedIn":null}'])(
+    "does not infer Claude authentication from malformed or missing evidence %j", async stdout => {
+      expect(await check("claude", { stdout })).toMatchObject({ status: "unavailable", available: false })
+    },
+  )
+
   it("uses custom health arguments without substituting run templates", async () => {
     const result = await getBuiltinAdapter("custom").checkHealth({
       ...fake, healthcheckArgs: ["probe", "literal"], runArgs: ["{{prompt}}"],

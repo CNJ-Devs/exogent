@@ -72,6 +72,7 @@ export interface CliEventSink {
   /** A full message may repeat text already streamed for the same item. */
   message(text: string, id?: string): void
   progress(message: string): void
+  fail(diagnostic: unknown): void
   tool(id: string, name: string, phase: "started" | "completed" | "failed"): void
   addUsage(usage: UsageMetrics): void
 }
@@ -84,6 +85,8 @@ export interface OneshotCliAdapter {
   readonly acceptsPlainText?: boolean
   capabilitiesFor?(profile: AdapterProfile, sessionId?: string): AdapterCapabilities
   buildInvocation(context: InvocationContext): CliInvocation
+  /** A retry notification can be superseded by a definitive turn outcome. */
+  isReconnectNotice?(record: Record<string, unknown>): boolean
   /** Return true for intermediate records. The driver verifies terminal envelopes. */
   readEvent?(record: Record<string, unknown>, sink: CliEventSink): boolean
   checkHealth(profile: AdapterProfile): Promise<HealthCheckResult>

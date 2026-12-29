@@ -92,6 +92,29 @@ describe("CLI protocols", () => {
     ])
   })
 
+  it("preserves internal whitespace of plain text without emitting NDJSON framing", async () => {
+    const text = "heading\n\nparagraph 1\n \nparagraph 2"
+    const events = await run("custom", { envOverrides: { STDOUT: text } })
+    expect(events.flatMap(event => event.type === "output_delta" ? [event.delta] : []).join("")).toBe(text)
+    expect(events.at(-1)).toStrictEqual({ ...completed, output: text })
+    expect(await run("custom", { envOverrides: { STDOUT: '\n\n{"result":"ok"}\n\n' } }))
+      .toEqual([started, delta("ok"), { ...completed, output: "ok" }])
+  })
+
+  it("lets the actual Codex outcome supersede a reconnect notice, without ignoring other errors", async () => {
+    const reconnect = { type: "error", message: "Reconnecting... 1/5" }
+    const success = { type: "turn.completed" }
+    const failure = { type: "turn.failed", error: { message: "HTTP 401" } }
+    const message = { type: "item.completed", item: { type: "agent_message", text: "recovered" } }
+    const last = async (...records: unknown[]) => (await run("codex", { envOverrides: { STDOUT: lines(...records) } })).at(-1)
+    expect(await last(reconnect, message, success)).toEqual({ ...completed, output: "recovered" })
+    expect(await last(reconnect, failure)).toMatchObject({ type: "error", error: { code: "needs_auth" } })
+    expect(await last(reconnect)).toMatchObject({ type: "error", error: { code: "transient_network", retryable: true } })
+    expect(await last({ ...reconnect, code: "process_failed" }, success))
+      .toMatchObject({ type: "error", error: { code: "process_failed" } })
+    expect(await last({ type: "error", message: "Unexpected failure" }, success)).toMatchObject({ type: "error" })
+  })
+
   it.each(kinds)("rejects a false green from %s even with a trailing completion", async kind => {
     const STDOUT = lines({ type: "error", error: { code: "quota_exhausted", retryable: true, message: "sensitive" } },
       { type: "turn.completed" })
@@ -139,6 +162,8 @@ describe("CLI protocols", () => {
     for (const records of [
       [{ type: "system", text: "initializing" }],
       [{ type: "output_delta", delta: "partial" }],
+      [{ type: "tool_result", result: "tool output alone" }],
+      [{ type: "turn.completed" }, { type: "turn.started" }],
       [{ type: "turn.completed" }, { type: "error", message: "Invalid JSON response" }],
       [{ type: "result", isError: "false", result: "invalid" }, { type: "turn.completed" }],
     ]) {
@@ -165,13 +190,26 @@ describe("CLI protocols", () => {
       .toEqual([started, tool("c", "edit", "failed"), delta("ok"), { ...completed, output: "ok" }])
   })
 
-  it("preserves core verification results through the custom subprocess boundary", async () => {
-    for (const { input, expected } of loadGoldenFixtures().cliOutputs) {
-      if (input.exitCode === null) continue
+  it.each([
+    ["cursor", { type: "tool_call", call_id: "c", name: "edit", subtype: "failed", denied_actions: ["edit"] }],
+    ["opencode", { type: "tool_use", part: { callID: "o", tool: "edit" }, permission_denials: [{ tool: "edit" }] }],
+  ] as const)("keeps explicit denials authoritative on %s tool records", async (kind, record) => {
+    const STDOUT = lines(record, { type: "result", subtype: "success", result: "ok" })
+    expect((await run(kind, { envOverrides: { STDOUT } })).at(-1))
+      .toMatchObject({ type: "error", error: { code: "permission_denied" } })
+  })
+
+  it("rejects an OpenCode error finish after partial text", async () => {
+    const STDOUT = lines({ type: "text", part: { text: "unfinished" } }, { type: "step_finish", part: { reason: "error" } })
+    expect((await run("opencode", { envOverrides: { STDOUT } })).at(-1)).toMatchObject({ type: "error" })
+  })
+
+  it.each(loadGoldenFixtures().cliOutputs.filter(({ input }) => input.exitCode !== null))(
+    "preserves the core verdict $expected for subprocess fixture %#", async ({ input, expected }) => {
       const STDOUT = typeof input.envelope === "string" ? input.envelope : JSON.stringify(input.envelope)
       const events = await run("custom", { envOverrides: { STDOUT, STDERR: input.stderr, EXIT_CODE: String(input.exitCode) } })
       const last = events.at(-1)
       expect(last, STDOUT).toMatchObject(expected === "ok" ? completed : { type: "error", error: { code: expected } })
-    }
-  })
+    },
+  )
 })
