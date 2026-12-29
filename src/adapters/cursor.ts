@@ -1,0 +1,34 @@
+import { isObject } from "../core/errors.js"
+import { capabilities, flags, option, toggle } from "./flags.js"
+import { healthCheck } from "./health.js"
+import { readMessage } from "./messages.js"
+import { firstString } from "./output.js"
+import type { OneshotCliAdapter } from "./types.js"
+
+export const cursorAdapter: OneshotCliAdapter = {
+  kind: "cursor",
+  command: "cursor-agent",
+  capabilities: capabilities(),
+  checkHealth: healthCheck("cursor-agent", ["status"]),
+  buildInvocation({ profile, model, cwd, sandbox, sessionId, turn }) {
+    const managed = ["-p", "--output-format", "stream-json", "--workspace", cwd]
+    if (sessionId) managed.push("--resume", sessionId)
+    if (model) managed.push("--model", model)
+    if (sandbox === "read-only") managed.push("--mode", "plan")
+    managed.push("--sandbox", sandbox === "danger-full-access" ? "disabled" : "enabled")
+    const args = flags(profile.extraArgs, managed, [
+      toggle("-p", "--print"), option("--output-format"), option("--workspace"), option("--resume"),
+      option("--model"), option("--mode"), option("--sandbox"),
+    ], [turn.prompt])
+    return { args }
+  },
+  readEvent(record, sink) {
+    if (record.type !== "tool_call") return readMessage(record, sink)
+    const call = isObject(record.tool_call) ? record.tool_call : {}
+    const name = firstString(record.name, Object.keys(call)[0]) ?? ""
+    const failed = record.subtype === "failed" || record.is_error || record.error
+    const phase = record.subtype === "started" ? "started" : failed ? "failed" : "completed"
+    sink.tool(firstString(record.call_id, record.id) ?? "", name, phase)
+    return true
+  },
+}

@@ -11,6 +11,13 @@
     "./contracts": { "types": "./dist/contracts/index.d.ts", "import": "./dist/contracts/index.js" },
     "./core": { "types": "./dist/core/index.d.ts", "import": "./dist/core/index.js" },
     "./process": { "types": "./dist/process/index.d.ts", "import": "./dist/process/index.js" },
+    "./adapters": { "types": "./dist/adapters/index.d.ts", "import": "./dist/adapters/index.js" },
+    "./adapters/codex": { "types": "./dist/adapters/codex.d.ts", "import": "./dist/adapters/codex.js" },
+    "./adapters/claude": { "types": "./dist/adapters/claude.d.ts", "import": "./dist/adapters/claude.js" },
+    "./adapters/antigravity": { "types": "./dist/adapters/antigravity.d.ts", "import": "./dist/adapters/antigravity.js" },
+    "./adapters/opencode": { "types": "./dist/adapters/opencode.d.ts", "import": "./dist/adapters/opencode.js" },
+    "./adapters/cursor": { "types": "./dist/adapters/cursor.d.ts", "import": "./dist/adapters/cursor.js" },
+    "./adapters/custom": { "types": "./dist/adapters/custom.d.ts", "import": "./dist/adapters/custom.js" },
     "./testing": { "types": "./dist/testing/index.d.ts", "import": "./dist/testing/index.js" }
   },
   "scripts": {

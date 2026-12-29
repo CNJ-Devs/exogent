@@ -1,0 +1,180 @@
+import type { AgentEvent, ExogentError, UsageMetrics } from "../contracts/index.js"
+import { classifyCliError, verifyCliOutput } from "../core/index.js"
+import { isObject } from "../core/errors.js"
+import type { CliEventSink, OneshotCliAdapter } from "./types.js"
+import { readUsage } from "./usage.js"
+
+type RecordValue = Record<string, unknown>
+
+export function firstString(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === "string" && value.length > 0)
+}
+
+function sessionId(record: RecordValue): string | undefined {
+  const part = isObject(record.part) ? record.part : {}
+  return firstString(record.thread_id, record.session_id, record.sessionId, record.sessionID, record.conversation_id,
+    record.chat_id, isObject(record.thread) && record.thread.id, part.sessionID, part.session_id)
+}
+
+function answer(record: RecordValue): string | undefined {
+  const value = record.structured_output ?? record.result ?? record.response ?? record.output ?? record.text
+  if (value == null) return undefined
+  return typeof value === "string" ? value : JSON.stringify(value)
+}
+
+export class TurnOutput implements CliEventSink {
+  private readonly usage: UsageMetrics = {}
+  private readonly tools = new Map<string, string>()
+  private output = ""
+  private itemId: string | undefined
+  private streaming = false
+  private hasResultParts = false
+  private sawRecord = false
+  private envelope?: RecordValue
+  private error?: ExogentError
+  private multiline = ""
+
+  constructor(
+    private readonly adapter: OneshotCliAdapter,
+    private readonly turnId: string,
+    private readonly emit: (event: AgentEvent) => void,
+    private readonly identify: (id: string) => void,
+  ) {}
+
+  private emitText(delta: string): void {
+    if (delta) this.emit({ type: "output_delta", turnId: this.turnId, delta })
+  }
+
+  delta(text: string): void {
+    if (!this.streaming) this.output = ""
+    this.streaming = true
+    this.output += text
+    this.emitText(text)
+  }
+
+  resultPart(text: string): void {
+    this.hasResultParts = true
+    this.delta(text)
+  }
+
+  message(text: string, id?: string): void {
+    const same = this.streaming || (id !== undefined && id === this.itemId)
+    this.emitText(same && text.startsWith(this.output) ? text.slice(this.output.length) : text)
+    this.output = text
+    this.itemId = id
+    this.streaming = false
+  }
+
+  progress(message: string): void {
+    this.emit({ type: "progress", turnId: this.turnId, message })
+  }
+
+  tool(id: string, name: string, phase: "started" | "completed" | "failed"): void {
+    if (!id) return
+    const toolName = name || this.tools.get(id) || "tool"
+    if (phase === "started") this.tools.set(id, toolName)
+    else this.tools.delete(id)
+    this.emit({ type: "tool_event", turnId: this.turnId, toolCallId: id, toolName, phase })
+  }
+
+  addUsage(usage: UsageMetrics): void {
+    for (const key of Object.keys(usage) as (keyof UsageMetrics)[]) {
+      const value = usage[key]
+      if (value !== undefined) this.usage[key] = (this.usage[key] ?? 0) + value
+    }
+  }
+
+  line(line: string): void {
+    if (!line.trim() && !this.multiline) return
+    if (this.multiline || line.trim() === "{") {
+      this.multiline += line + "\n"
+      if (!line.trimEnd().endsWith("}")) return
+      line = this.multiline
+    }
+    if (!line.trimStart().startsWith("{")) {
+      if (this.adapter.acceptsPlainText && !this.sawRecord) this.delta((this.streaming ? "\n" : "") + line)
+      return
+    }
+    let record: unknown
+    try {
+      record = JSON.parse(line)
+      this.multiline = ""
+    } catch {
+      if (!this.multiline) this.error ??= classifyCliError("malformed JSON")
+      return
+    }
+    if (!isObject(record)) return
+    if (!this.sawRecord && this.adapter.acceptsPlainText) {
+      this.output = ""
+      this.streaming = false
+    }
+    this.sawRecord = true
+    const id = sessionId(record)
+    if (id) this.identify(id)
+    Object.assign(this.usage, readUsage(record))
+    // Tool-local errors are recoverable. Other frames, including usage and step updates,
+    // may also carry turn-level permission denials or explicit failure controls.
+    const localTool = record.type === "tool_call" || record.type === "tool_use" || record.type === "tool_result"
+    if (localTool && this.adapter.readEvent?.(record, this)) return
+    const verified = verifyCliOutput({ exitCode: 0, envelope: record })
+    if (!verified.ok) {
+      // Metadata without a success marker also yields protocol_error. Check for explicit
+      // failure controls separately, without using this check as proof of completion.
+      if (verified.error.code !== "protocol_error" || record.type === "result"
+        || !verifyCliOutput({ exitCode: 0, envelope: { ok: true, ...record } }).ok) {
+        this.error ??= verified.error
+        return
+      }
+    }
+    if (!localTool && this.adapter.readEvent?.(record, this)) return
+    switch (record.type) {
+      case "thread.started":
+      case "turn.started":
+      case "turn_started":
+      case "system":
+      case "user":
+      case "step_start":
+        return
+      case "progress":
+        if (typeof record.message === "string") this.progress(record.message)
+        return
+      case "output_delta":
+      case "text_delta":
+        if (typeof record.delta === "string") this.delta(record.delta)
+        return
+      case "tool_event":
+        if (record.phase === "started" || record.phase === "completed" || record.phase === "failed") {
+          this.tool(firstString(record.toolCallId) ?? "", firstString(record.toolName) ?? "", record.phase)
+        }
+        return
+    }
+
+    if (!verified.ok) return
+    this.envelope = record
+    const text = answer(record)
+    if (text !== undefined) {
+      if (!this.output) this.emitText(text)
+      this.output = text
+    }
+  }
+
+  finish(exitCode: number | null, stderr: string): AgentEvent {
+    const turnId = this.turnId
+    if (this.error) return { type: "error", turnId, error: this.error }
+    if (this.multiline) return { type: "error", turnId, error: classifyCliError("malformed JSON") }
+    // Some CLIs have text parts but no separate terminal envelope.
+    const textOnly = this.hasResultParts || (this.adapter.acceptsPlainText && !this.sawRecord)
+    const envelope = this.envelope ?? (textOnly ? { result: this.output } : undefined)
+    const verified = verifyCliOutput({ exitCode, stderr, envelope })
+    if (!verified.ok) return { type: "error", turnId, error: verified.error }
+    if (this.output.trimStart().startsWith("{")) {
+      const nested = verifyCliOutput({ exitCode, envelope: { result: this.output } })
+      if (!nested.ok) return { type: "error", turnId, error: nested.error }
+    }
+    return {
+      type: "turn_completed", turnId,
+      ...(this.output && { output: this.output }),
+      ...(Object.keys(this.usage).length && { usage: this.usage }),
+    }
+  }
+}
