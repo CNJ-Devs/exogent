@@ -11,6 +11,7 @@
     "./contracts": { "types": "./dist/contracts/index.d.ts", "import": "./dist/contracts/index.js" },
     "./core": { "types": "./dist/core/index.d.ts", "import": "./dist/core/index.js" },
     "./process": { "types": "./dist/process/index.d.ts", "import": "./dist/process/index.js" },
+    "./isolation": { "types": "./dist/isolation/index.d.ts", "import": "./dist/isolation/index.js" },
     "./session": { "types": "./dist/session/index.d.ts", "import": "./dist/session/index.js" },
     "./adapters": { "types": "./dist/adapters/index.d.ts", "import": "./dist/adapters/index.js" },
     "./adapters/codex": { "types": "./dist/adapters/codex.d.ts", "import": "./dist/adapters/codex.js" },

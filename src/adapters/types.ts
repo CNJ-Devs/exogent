@@ -1,6 +1,7 @@
 import type { AdapterCapabilities, AttachMcpServerSpec, SessionOptions, TurnInput, UsageMetrics } from "../contracts/index.js"
 import type { SpawnSpec, SpawnTransport } from "../process/index.js"
 import type { SingletonFlag } from "../core/index.js"
+import type { IsolatedAppConfig } from "../isolation/types.js"
 
 export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 
@@ -9,6 +10,7 @@ export interface AdapterProfile {
   /** Fixed launcher arguments, also passed to probes (e.g. a script hosted by Node). */
   commandArgs?: readonly string[]
   extraArgs?: readonly string[]
+  /** Explicit overrides, also applied inside isolated profiles. */
   env?: SpawnSpec["envOverrides"]
   model?: string
   effort?: string
@@ -23,7 +25,16 @@ export interface AdapterProfile {
   singletonFlags?: readonly SingletonFlag[]
   supportedEfforts?: readonly string[]
   healthcheckArgs?: readonly string[]
+  signInArgs?: readonly string[]
 }
+
+interface LaunchOptions {
+  isolation?: IsolatedAppConfig
+  envOverrides?: SpawnSpec["envOverrides"]
+  spawnTransport?: SpawnTransport
+}
+
+export type HealthCheckOptions = LaunchOptions
 
 export interface HealthCheckResult {
   status: "ready" | "needs_auth" | "unavailable"
@@ -33,12 +44,10 @@ export interface HealthCheckResult {
   quotaSummary?: string
 }
 
-export interface CreateSessionInput {
+export interface CreateSessionInput extends LaunchOptions {
   profile: AdapterProfile
   cwd: string
   options: SessionOptions
-  spawnTransport?: SpawnTransport
-  envOverrides?: SpawnSpec["envOverrides"]
   /** Host defaults apply only when the turn and profile omit the setting. */
   sandbox?: SandboxMode
   model?: string
@@ -56,6 +65,7 @@ export interface InvocationContext {
   effort: string | undefined
   ephemeral: boolean
   sandbox: SandboxMode
+  isolated?: boolean
   mcpServers: readonly AttachMcpServerSpec[]
   writeJson(name: "schema" | "mcp", value: unknown): string
 }
@@ -89,5 +99,5 @@ export interface OneshotCliAdapter {
   isReconnectNotice?(record: Record<string, unknown>): boolean
   /** Return true for intermediate records. The driver verifies terminal envelopes. */
   readEvent?(record: Record<string, unknown>, sink: CliEventSink): boolean
-  checkHealth(profile: AdapterProfile): Promise<HealthCheckResult>
+  checkHealth(profile: AdapterProfile, options?: HealthCheckOptions): Promise<HealthCheckResult>
 }

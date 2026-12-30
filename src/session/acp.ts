@@ -1,11 +1,22 @@
 import { antigravityAdapter } from "../adapters/antigravity.js"
 import { firstString } from "../adapters/output.js"
 import { readUsage } from "../adapters/usage.js"
+import type { AttachMcpServerSpec } from "../contracts/index.js"
 import { failure, isObject } from "../core/errors.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
 import type { Params } from "./jsonrpc.js"
 import { clientInfo, createNativeSession, type Protocol } from "./runtime.js"
 import type { CreateSessionOptions, PermissionDecision, SessionTransport } from "./types.js"
+
+function entries(values: Record<string, string> = {}) {
+  return Object.entries(values).map(([name, value]) => ({ name, value }))
+}
+
+function mcpServer(server: AttachMcpServerSpec) {
+  return server.type === "stdio"
+    ? { name: server.name, command: server.command, args: server.args ?? [], env: entries(server.env) }
+    : { name: server.name, type: "http", url: server.url, headers: entries(server.headers) }
+}
 
 function acpError(reason: unknown) {
   if (isObject(reason)) {
@@ -47,8 +58,13 @@ const acp: Protocol = {
       if (sessionId && !(isObject(hello.agentCapabilities) && hello.agentCapabilities.loadSession === true)) {
         throw new UnsupportedCapabilityError("loadSession")
       }
+      const servers = config.options.attachMcpServers ?? []
+      const mcp = isObject(hello.agentCapabilities) && hello.agentCapabilities.mcpCapabilities
+      if (servers.some(server => server.type === "http") && !(isObject(mcp) && mcp.http === true)) {
+        throw new UnsupportedCapabilityError("MCP HTTP")
+      }
       const info = await rpc.request(sessionId ? "session/load" : "session/new", {
-        cwd, mcpServers: [], ...(sessionId && { sessionId }),
+        cwd, mcpServers: servers.map(mcpServer), ...(sessionId && { sessionId }),
       })
       const id = info.sessionId ?? sessionId
       if (typeof id !== "string" || !id.trim() || (sessionId && id !== sessionId)) throw failure("protocol_error")

@@ -6,6 +6,8 @@ export interface SpawnSpec {
   command: string
   args?: readonly string[]
   cwd: string
+  /** Apply envOverrides to an empty environment instead of inheriting the host. */
+  clearEnv?: boolean
   /** Undefined removes an inherited variable. */
   envOverrides?: Readonly<Record<string, string | undefined>>
 }
@@ -16,11 +18,14 @@ export type SpawnTransport = (
 ) => ChildProcessWithoutNullStreams
 
 function launch(spec: SpawnSpec): ChildProcessWithoutNullStreams {
+  // Node copies NODE_V8_COVERAGE even into a replacement environment unless it has an own entry.
+  const inherited = spec.clearEnv ? { NODE_V8_COVERAGE: undefined } : process.env
   // Windows spawn de-duplicates environment keys in lexical order, which can discard an override.
   const env = process.platform === "win32"
-    ? Object.fromEntries([...Object.entries(process.env), ...Object.entries(spec.envOverrides ?? {})]
+    ? Object.fromEntries([...Object.entries(inherited), ...Object.entries(spec.envOverrides ?? {})]
       .map(([name, value]) => [name.toUpperCase(), value]))
-    : { ...process.env, ...spec.envOverrides }
+    : { ...inherited, ...spec.envOverrides }
+  if (spec.clearEnv) Object.setPrototypeOf(env, null)
   return spawn(spec.command, spec.args ?? [], {
     cwd: spec.cwd,
     env,
@@ -40,7 +45,9 @@ const owned = new WeakMap<ChildProcessWithoutNullStreams, Group>()
 
 /** A custom transport must return its own isolated group leader. The caller owns the three pipes. */
 export function spawnProcessGroup(spec: SpawnSpec, transport?: SpawnTransport): ChildProcessWithoutNullStreams {
-  const child = transport ? transport(spec, launch) : launch(spec)
+  // Wrappers that reconstruct the spec may only know about command, args, cwd and envOverrides.
+  const start = spec.clearEnv ? (wrapped: SpawnSpec) => launch({ ...wrapped, clearEnv: true }) : launch
+  const child = transport ? transport(spec, start) : launch(spec)
   owned.set(child, { pid: child.pid })
   return child
 }

@@ -1,4 +1,4 @@
-import { codexAdapter } from "../adapters/codex.js"
+import { codexAdapter, codexMcpArgs } from "../adapters/codex.js"
 import { firstString } from "../adapters/output.js"
 import { readUsage } from "../adapters/usage.js"
 import { failure, isObject } from "../core/errors.js"
@@ -132,6 +132,7 @@ const codex: Protocol = {
   adapter: codexAdapter.kind,
   command: codexAdapter.command,
   subcommand: "app-server",
+  mcpArgs: codexMcpArgs,
   capabilities: Object.freeze({
     ...codexAdapter.capabilities, session: true, interactivePermission: true, nativeCancel: true, midTurnSteer: true,
   }),

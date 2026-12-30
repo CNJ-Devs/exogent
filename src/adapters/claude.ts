@@ -12,8 +12,9 @@ export const claudeAdapter: OneshotCliAdapter = {
   supportsMcp: true,
   checkHealth: healthCheck("claude", ["auth", "status"]),
   readEvent: readMessage,
-  buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson }) {
+  buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson, isolated }) {
     const managed = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", permission[sandbox]]
+    if (isolated) managed.push("--strict-mcp-config", "--setting-sources", "")
     if (sessionId) managed.push("--resume", sessionId)
     if (model) managed.push("--model", model)
     if (effort) managed.push("--effort", effort)

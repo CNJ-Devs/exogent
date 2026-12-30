@@ -1,7 +1,8 @@
 import { resolve } from "node:path"
 import { Readable } from "node:stream"
 import metadata from "../../package.json" with { type: "json" }
-import type { AdapterCapabilities, AgentEvent, TransientHandle, TurnInput, UsageMetrics } from "../contracts/index.js"
+import { scopedServers, sessionEnvironment } from "../adapters/child.js"
+import type { AdapterCapabilities, AgentEvent, AttachMcpServerSpec, TransientHandle, TurnInput, UsageMetrics } from "../contracts/index.js"
 import { assertCapabilities, classifyCliError, UnsupportedCapabilityError } from "../core/index.js"
 import { failure } from "../core/errors.js"
 import { captureProcessStartTime } from "../process/index.js"
@@ -15,6 +16,7 @@ export interface Protocol {
   command: string
   subcommand: string
   capabilities: AdapterCapabilities
+  mcpArgs?(servers: readonly AttachMcpServerSpec[]): string[]
   open(rpc: JsonRpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
   submit(rpc: JsonRpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
   notification(turn: Turn, method: string, params: Params): void
@@ -99,12 +101,9 @@ export function requirements(input: CreateSessionOptions) {
 
 export function createNativeSession(input: CreateSessionOptions, protocol: Protocol): SessionTransport {
   const { options, spawnTransport, sessionId, timeoutMs, requestTimeoutMs, signal, onPermissionRequest } = input
-  const { executionMode, trustProfile } = options
+  const { executionMode } = options
   if (executionMode !== "session" && executionMode !== "auto") throw new UnsupportedCapabilityError(executionMode)
-  if (trustProfile !== "host-workspace" && !(trustProfile === "external-sandbox" && typeof spawnTransport === "function")) {
-    throw new UnsupportedCapabilityError(trustProfile)
-  }
-  if (options.attachMcpServers?.length) throw new UnsupportedCapabilityError("attachMcpServers")
+  const servers = scopedServers(options, !!input.isolation)
   if (sessionId !== undefined && !sessionId.trim()) throw new TypeError("Missing session ID")
   for (const value of [timeoutMs, requestTimeoutMs]) {
     if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 0x7fffffff)) {
@@ -115,11 +114,13 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
   assertCapabilities(capabilities, { ...requirements(input), executionMode: "session" })
   const cwd = resolve(input.cwd)
   const profile = structuredClone(input.profile)
-  const config = { ...input, cwd, profile, clientCapabilities: structuredClone(input.clientCapabilities ?? {}) }
+  const config = { ...input, cwd, profile, options: { ...options, attachMcpServers: servers },
+    clientCapabilities: structuredClone(input.clientCapabilities ?? {}) }
   const command = profile.command ?? protocol.command
   if (!command) throw new TypeError("Missing CLI command")
-  const args = [...profile.commandArgs ?? [], subcommand, "--stdio", ...profile.extraArgs ?? []]
-  const envOverrides = { ...profile.env, ...input.envOverrides }
+  const args = [...profile.commandArgs ?? [], subcommand, "--stdio", ...profile.extraArgs ?? [],
+    ...protocol.mcpArgs?.(servers) ?? []]
+  const environment = sessionEnvironment(adapter, input)
   const events = new Readable({ objectMode: true, read() {} })
   let rpc: JsonRpc | undefined
   let opening: Promise<string> | undefined
@@ -147,7 +148,7 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
   function abort() { failed(failure("process_failed")) }
 
   function launch(): JsonRpc {
-    return new JsonRpc({ command, args, cwd, envOverrides }, spawnTransport, subcommand === "acp", {
+    return new JsonRpc({ command, args, cwd, ...environment.prepare() }, spawnTransport, subcommand === "acp", {
       failed,
       notification(method, params) {
         // Ignore replay during load. Codex may send live items before the turn/start response.

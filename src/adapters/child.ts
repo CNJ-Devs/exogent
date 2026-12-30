@@ -1,5 +1,50 @@
 import { createInterface } from "node:readline"
+import type { SessionOptions } from "../contracts/index.js"
+import { UnsupportedCapabilityError } from "../core/index.js"
+import { profileDirectory } from "../isolation/directories.js"
+import { prepareIsolatedProfile } from "../isolation/profile.js"
 import { spawnProcessGroup, stopProcessGroup, type SpawnSpec, type SpawnTransport } from "../process/index.js"
+import type { AdapterProfile, CreateSessionInput, HealthCheckOptions } from "./types.js"
+
+export function scopedServers(options: SessionOptions, supported: boolean) {
+  const servers = structuredClone(options.attachMcpServers ?? [])
+  if (servers.length && !supported) throw new UnsupportedCapabilityError("attachMcpServers")
+  if (new Set(servers.map(server => server.name)).size !== servers.length) {
+    throw new TypeError("Duplicate MCP server name")
+  }
+  return servers
+}
+
+export function launchEnvironment(kind: string, profile: AdapterProfile, options: HealthCheckOptions) {
+  const envOverrides = { ...profile.env, ...options.envOverrides }
+  if (options.isolation === undefined) return { prepare: () => ({ envOverrides }) }
+  const { profileDir, env } = prepareIsolatedProfile(options.isolation, kind, envOverrides)
+  return {
+    profileDir,
+    prepare() {
+      // Sessions launch lazily. Earlier probes may also have changed the profile.
+      profileDirectory(profileDir, true)
+      return { clearEnv: true, envOverrides: { ...env } }
+    },
+  }
+}
+
+export function sessionEnvironment(kind: string, input: CreateSessionInput) {
+  const { trustProfile } = input.options
+  if (trustProfile !== "host-workspace" && !(trustProfile === "isolated-app" && input.isolation)
+    && !(trustProfile === "external-sandbox" && typeof input.spawnTransport === "function")) {
+    throw new UnsupportedCapabilityError(trustProfile)
+  }
+  if (input.isolation) {
+    const unmanaged = kind === "codex" ? /^(?:-[cp]|--(?:config|profile|enable|remote)(?:=|$))/
+      : kind === "claude" ? /^--(?:mcp-config|plugin-dir|plugin-url|settings|setting-sources)(?:=|$)/
+      : undefined
+    if (unmanaged && input.profile.extraArgs?.some(arg => unmanaged.test(arg))) {
+      throw new TypeError("Unmanaged CLI configuration in isolated profile")
+    }
+  }
+  return launchEnvironment(kind, input.profile, input)
+}
 
 interface RunOptions {
   transport?: SpawnTransport | undefined
