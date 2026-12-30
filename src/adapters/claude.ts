@@ -1,11 +1,31 @@
 import { applyToggles, capabilities, flags, flagValue, option, outputFormat, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
-import type { OneshotCliAdapter } from "./types.js"
+import type { CreateSessionInput, OneshotCliAdapter } from "./types.js"
 
 const permission = { "read-only": "plan", "workspace-write": "acceptEdits", "danger-full-access": "bypassPermissions" }
 const streamSwitches = ["--verbose", "--include-partial-messages", "--include-hook-events",
   "--forward-subagent-text", "--replay-user-messages"]
+
+/** Stream sessions select and pin their own conversation. Caller flags cannot select another one. */
+export function claudeStreamArgs(input: CreateSessionInput, args: readonly string[], mcpPath?: string): string[] {
+  if (args.some(arg => /^(?:--|-(?:c|r)|--(?:continue|resume|fork-session|session-id|no-session-persistence|json-schema|permission-prompts))(?:=|$)/.test(arg))) {
+    throw new TypeError("Conflicting Claude session arguments")
+  }
+  const managed = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--permission-prompt-tool", "stdio"]
+  const sandbox = input.profile.sandbox ?? input.sandbox
+  const model = input.profile.model ?? input.model
+  if (sandbox) managed.push("--permission-mode", permission[sandbox])
+  if (model) managed.push(...flagValue("--model", model))
+  if (input.sessionId) managed.push(...flagValue("--resume", input.sessionId))
+  if (input.isolation) managed.push("--strict-mcp-config", "--setting-sources", "")
+  if (mcpPath) managed.push(...flagValue("--mcp-config", mcpPath))
+  return flags(args, managed, [
+    toggle("-p", "--print"), option("--input-format"), option("--output-format"), toggle("--verbose"),
+    option("--permission-prompt-tool"), option("--permission-mode"), option("--model"),
+  ])
+}
 
 export const claudeAdapter: OneshotCliAdapter = {
   kind: "claude",

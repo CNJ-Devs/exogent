@@ -20,6 +20,7 @@
   { "input": "unknown option --format", "code": "unsupported_capability", "retryable": false },
   { "input": "executor exited unexpectedly", "code": "process_failed", "retryable": false },
   { "input": "Invalid JSON response", "code": "protocol_error", "retryable": false },
+  { "input": { "code": "cancelled" }, "code": "cancelled", "retryable": false },
   { "input": "Authentication failed", "code": "needs_auth", "retryable": false },
   { "input": "Please log in", "code": "needs_auth", "retryable": false },
   { "input": "OAuth token has expired", "code": "needs_auth", "retryable": false },

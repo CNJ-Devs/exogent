@@ -45,6 +45,8 @@ if (PROBES) {
   process.stdout.write(data.subarray(0, split))
   setTimeout(() => process.stdout.write(data.subarray(split)), 5)
 } else {
+  // Some tests need the CLI to accept the entire prompt before reporting its native ID.
+  if (SCENARIO === "identify") for await (const chunk of process.stdin) void chunk
   process.stdout.write(STDOUT ?? "")
   process.stderr.write(STDERR ?? "")
   process.exitCode = Number(EXIT_CODE ?? 0)
