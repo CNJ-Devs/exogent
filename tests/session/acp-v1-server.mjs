@@ -24,6 +24,7 @@ const configOptions = kind === "opencode" ? [{
 }] : []
 const frame = data => JSON.stringify({ jsonrpc: "2.0", ...data }) + "\r\n"
 const reply = (id, result) => process.stdout.write(frame({ id, result }))
+const scenario = process.env.ACP_SCENARIO
 
 function permission(id, toolCallId) {
   return frame({
@@ -35,6 +36,11 @@ function permission(id, toolCallId) {
       ],
     },
   })
+}
+
+function strayMessages() {
+  const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "stale" } }
+  return permission("stray", "stale") + frame({ method: "session/update", params: { sessionId, update } })
 }
 
 let promptId
@@ -57,9 +63,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       process.stdout.write(bad[process.env.ACP_BAD_HELLO])
       continue
     }
-    reply(id, { protocolVersion: 1, ...greetings[kind] })
+    if (scenario === "code-only") {
+      process.stdout.write(frame({ id, error: { code: -32000 } }))
+      continue
+    }
+    const greeting = frame({ id, result: { protocolVersion: 1, ...greetings[kind] } })
+    const extra = scenario === "early-result" ? frame({ id: 2, result: { sessionId: "too-early" } }) : ""
+    process.stdout.write(greeting + extra)
   } else if (method === "session/new") {
-    reply(id, { sessionId, configOptions })
+    const extra = scenario === "post-open" ? strayMessages() : ""
+    process.stdout.write(frame({ id, result: { sessionId, configOptions } }) + extra)
   } else if (method === "session/set_config_option") {
     reply(id, { configOptions: configOptions.map(option => ({ ...option, currentValue: params.value })) })
   } else if (method === "session/set_model") {
@@ -76,8 +89,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       process.stdout.write(permission(0, "first") + permission("grant", "second"))
     } else {
       const update = { sessionUpdate: "agent_message_chunk", content: params.prompt[0] }
+      const extra = scenario === "post-turn" && params.prompt[0].text === "first" ? strayMessages() : ""
       process.stdout.write(frame({ method: "session/update", params: { sessionId, update } })
-        + frame({ id, result: { stopReason: "end_turn", usage: { inputTokens: 15, cachedInputTokens: 0 } } }))
+        + frame({ id, result: { stopReason: "end_turn", usage: { inputTokens: 15, cachedInputTokens: 0 } } }) + extra)
     }
   } else if (!method && ++replies === 2) {
     reply(promptId, { stopReason: "end_turn" })

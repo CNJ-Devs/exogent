@@ -1,7 +1,8 @@
 import { Readable, Writable } from "node:stream"
+import { setImmediate } from "node:timers/promises"
 import {
   client, MessageTooLargeError, methods, ndJsonStream, PROTOCOL_VERSION,
-  type AnyMessage, type InitializeRequest, type JsonRpcId, type McpServer, type PromptRequest,
+  type AnyMessage, type ClientConnection, type InitializeRequest, type JsonRpcId, type McpServer, type PromptRequest,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk"
 import { firstString } from "../adapters/output.js"
@@ -25,7 +26,45 @@ const connect: Connect = (child, handlers, requestTimeoutMs) => {
   // Preserve one-based client IDs on the wire. Server permission IDs are independent and pass through unchanged.
   const ids = new Map<number, JsonRpcId>()
   let nextId = 1
-  const connection = client()
+  let promptId: number | undefined
+
+  // ClientApp dispatches one message per task. Match messages as they arrive so a delayed
+  // permission request or update cannot be attributed to a prompt sent after it arrived.
+  const incoming = readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
+    transform(message, controller) {
+      if (message.jsonrpc !== "2.0") throw failure("protocol_error")
+      if ("method" in message) {
+        const { method, params = {} } = message
+        if (typeof method !== "string" || !isObject(params) || "result" in message || "error" in message
+          || ("id" in message && typeof message.id !== "string" && typeof message.id !== "number")) {
+          throw failure("protocol_error")
+        }
+        if (promptId === undefined) {
+          if (!("id" in message) && method === methods.client.session.update) return
+          if ("id" in message && method === methods.client.session.requestPermission) {
+            // Keep the request ID for the SDK to answer, but deny without calling the host.
+            return controller.enqueue({ ...message, params: null })
+          }
+        }
+        return controller.enqueue(message)
+      }
+      if (typeof message.id !== "number" || ("result" in message) === ("error" in message)) {
+        throw failure("protocol_error")
+      }
+      const id = ids.get(message.id)
+      if (id === undefined) return
+      ids.delete(message.id)
+      if (message.id === promptId) promptId = undefined
+      if ("result" in message && !isObject(message.result)) throw failure("protocol_error")
+      // Some peers report only an ACP error code. The SDK requires a JSON-RPC message string.
+      if ("error" in message && isObject(message.error) && message.error.message === undefined) {
+        return controller.enqueue({ ...message, id, error: { ...message.error, message: "" } })
+      }
+      controller.enqueue({ ...message, id })
+    },
+  }, undefined, { highWaterMark: Infinity }))
+
+  const connection: ClientConnection = client()
     // Keep nonstandard allow_session choices and the original tool payload for the host's decision.
     .onRequest(methods.client.session.requestPermission, params => params, ({ requestId, method, params }) => {
       if (requestId === null || !isObject(params)) return permissionOutcome([], "deny")
@@ -33,36 +72,23 @@ const connect: Connect = (child, handlers, requestTimeoutMs) => {
     })
     .connect({
       writable: new WritableStream<AnyMessage>({
-        write(message) {
-          if ("method" in message && "id" in message) {
-            const id = nextId++
-            ids.set(id, message.id)
-            return writer.write({ ...message, id })
-          }
-          return writer.write(message)
+        async write(message) {
+          if (!("method" in message && "id" in message)) return writer.write(message)
+          // Drain already-received data before making a new request ID eligible for replies.
+          await setImmediate()
+          connection.signal.throwIfAborted()
+          const id = nextId++
+          ids.set(id, message.id)
+          if (message.method === methods.agent.session.prompt) promptId = id
+          return writer.write({ ...message, id })
         },
       }),
-      readable: readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
+      readable: incoming.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
         transform(message, controller) {
-          if (message.jsonrpc !== "2.0") throw failure("protocol_error")
-          if ("method" in message) {
-            const { method, params = {} } = message
-            if (typeof method !== "string" || !isObject(params) || "result" in message || "error" in message
-              || ("id" in message && typeof message.id !== "string" && typeof message.id !== "number")) {
-              throw failure("protocol_error")
-            }
-            // ClientApp validates session/update before custom handlers, dropping vendor progress, usage and errors.
-            if (!("id" in message) && method === methods.client.session.update) return handlers.notification(method, params)
-            return controller.enqueue(message)
-          }
-          if (typeof message.id !== "number" || ("result" in message) === ("error" in message)) {
-            throw failure("protocol_error")
-          }
-          const id = ids.get(message.id)
-          if (id === undefined) return
-          ids.delete(message.id)
-          if ("result" in message && !isObject(message.result)) throw failure("protocol_error")
-          controller.enqueue({ ...message, id })
+          // ClientApp validates session/update before custom handlers, dropping vendor progress, usage and errors.
+          if (!("id" in message) && message.method === methods.client.session.update) {
+            if (isObject(message.params)) handlers.notification(message.method, message.params)
+          } else controller.enqueue(message)
         },
       })),
     })

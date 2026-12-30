@@ -1,8 +1,9 @@
 import { fileURLToPath } from "node:url"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { fixture, turn } from "./helpers.js"
 
 const server = fileURLToPath(new URL("./acp-v1-server.mjs", import.meta.url))
+const cursor = { command: process.execPath, commandArgs: [server, "cursor"] }
 const launch = {
   command: process.execPath, args: [server, "custom", "serve", "two words"], env: { ACP_TEST_PROFILE: "custom profile" },
 }
@@ -69,6 +70,40 @@ describe("ACP v1 interoperability", () => {
       { type: "turn_started" }, { type: "progress", message: "Indexing" },
       { type: "turn_completed", usage: { inputTokens: 120, outputTokens: 16 } },
     ])
+  })
+
+  it("ignores a session ID received before the matching session/new request", async () => {
+    const { run, session, trace } = fixture("cursor", { profile: cursor, envOverrides: { ACP_SCENARIO: "early-result" } })
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(session.binding?.sessionId).toBe("cursor-session")
+    expect(trace()).toMatchObject([
+      { method: "initialize", id: 1 }, { method: "session/new", id: 2 },
+      { method: "session/prompt", params: { sessionId: "cursor-session" } },
+    ])
+  })
+
+  it.each(["post-open", "post-turn"])("discards %s text and denies permissions sent before the next prompt", async scenario => {
+    const onPermissionRequest = vi.fn(() => "allow_once" as const)
+    const { run, trace } = fixture("cursor", {
+      profile: cursor, onPermissionRequest, envOverrides: { ACP_SCENARIO: scenario },
+    })
+    const first = await run({ turnId: "one", prompt: "first" })
+    const second = await run({ turnId: "two", prompt: "second" })
+    for (const [events, text] of [[first, "first"], [second, "second"]] as const) {
+      expect(events).toMatchObject([
+        { type: "turn_started" }, { type: "output_delta", delta: text }, { type: "turn_completed", output: text },
+      ])
+    }
+    expect(onPermissionRequest).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(trace().filter(frame => frame.id === "stray")).toEqual([
+      { jsonrpc: "2.0", id: "stray", result: { outcome: { outcome: "cancelled" } } },
+    ]))
+  })
+
+  it("classifies an authentication error by code even when the agent omits the message", async () => {
+    const { run, trace } = fixture("cursor", { profile: cursor, envOverrides: { ACP_SCENARIO: "code-only" } })
+    expect((await run()).at(-1)).toMatchObject({ type: "error", error: { code: "needs_auth" } })
+    expect(trace().map(frame => frame.method)).toEqual(["initialize"])
   })
 
   it.each(["unversioned", "batch", "malformed", "null-result"])(
