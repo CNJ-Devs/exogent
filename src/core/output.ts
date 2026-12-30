@@ -9,13 +9,74 @@ export interface CliOutput {
 
 export type OutputVerification = { ok: true } | { ok: false; error: ExogentError }
 
-function decode(value: unknown): unknown {
-  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return value
+/** Decode only the outer object. Embedded strings and provider-specific fields belong to the caller. */
+export function parseCliEnvelope(value: unknown): Record<string, unknown> | undefined {
+  if (isObject(value)) return value
+  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return undefined
   try {
-    return JSON.parse(value)
+    const parsed: unknown = JSON.parse(value)
+    return isObject(parsed) ? parsed : undefined
   } catch {
-    return value
+    return undefined
   }
+}
+
+/** Frame one outer JSON object at a time. JSON.parse remains the authority on syntax. */
+export class CliEnvelopeReader {
+  private lines: string[] = []
+  private depth = 0
+
+  get pending(): boolean {
+    return this.lines.length > 0
+  }
+
+  /** Undefined means the object continues on the next line. A pending object at EOF is truncated. */
+  line(line: string): Record<string, unknown> | "text" | "invalid" | undefined {
+    if (!this.pending) {
+      if (!line.trimStart().startsWith("{")) return "text"
+      const single = parseCliEnvelope(line)
+      if (single) return single
+      if (!/^\s*\{\s*(?:"|$)/.test(line)) return "invalid"
+    }
+
+    // Newlines cannot split a JSON string. Count only structural braces to avoid repeatedly parsing a growing buffer.
+    let quoted = false
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]
+      if (quoted && c === "\\") i++
+      else if (c === '"') quoted = !quoted
+      else if (!quoted && c === "{") this.depth++
+      else if (!quoted && c === "}") this.depth--
+    }
+    this.lines.push(line)
+    if (!quoted && this.depth > 0) return undefined
+    const raw = this.lines.join("\n")
+    this.lines = []
+    this.depth = 0
+    return parseCliEnvelope(raw) ?? "invalid"
+  }
+}
+
+/** Extract every JSON object in wire order, including intermediate and failed records. Ignore non-record lines. */
+export function parseCliEnvelopes(stdout: string): Record<string, unknown>[] {
+  const reader = new CliEnvelopeReader()
+  const records: Record<string, unknown>[] = []
+  const lines = stdout.split(/\r\n?|\n/)
+  let start = 0
+  for (const [index, line] of lines.entries()) {
+    const record = reader.line(line)
+    if (record === undefined && index < lines.length - 1) continue
+    if (isObject(record)) records.push(record)
+    else if (index > start) {
+      // An interrupted row can precede complete NDJSON events. Only recover rows inside a failed frame.
+      for (let i = start + 1; i <= index; i++) {
+        const recovered = parseCliEnvelope(lines[i])
+        if (recovered) records.push(recovered)
+      }
+    }
+    start = index + 1
+  }
+  return records
 }
 
 function nonempty(value: unknown): boolean {
@@ -64,8 +125,8 @@ function inspect(envelope: Record<string, unknown>, depth: number): ExogentError
 
   // Only recurse through envelope fields. A successful answer may discuss errors or denied actions.
   for (const key of ["result", "response", "structured_output"]) {
-    const inner = decode(envelope[key])
-    if (isObject(inner)) {
+    const inner = parseCliEnvelope(envelope[key])
+    if (inner) {
       const nested = inspect(inner, depth + 1)
       if (nested) return nested
     }
@@ -74,11 +135,11 @@ function inspect(envelope: Record<string, unknown>, depth: number): ExogentError
 }
 
 export function verifyCliOutput({ exitCode, envelope, stderr }: CliOutput): OutputVerification {
-  const value = decode(envelope)
-  const error = isObject(value) && inspect(value, 0)
+  const value = parseCliEnvelope(envelope)
+  const error = value && inspect(value, 0)
   if (error) return { ok: false, error }
   if (exitCode !== 0) return { ok: false, error: classifyCliError(stderr) }
-  if (isObject(value) && (
+  if (value && (
     value.ok === true || value.success === true
     || /^(completed|success|succeeded)$/.test(field(value.status))
     || /^turn[._]completed$/.test(field(value.type)) || field(value.subtype) === "success"

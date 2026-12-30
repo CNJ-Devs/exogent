@@ -1,5 +1,5 @@
 import type { AgentEvent, ExogentError, UsageMetrics } from "../contracts/index.js"
-import { classifyCliError, verifyCliOutput } from "../core/index.js"
+import { classifyCliError, CliEnvelopeReader, verifyCliOutput } from "../core/index.js"
 import { isObject, recognizeCliError } from "../core/errors.js"
 import type { CliEventSink, OneshotCliAdapter } from "./types.js"
 import { readUsage } from "./usage.js"
@@ -50,7 +50,7 @@ export class TurnOutput implements CliEventSink {
   private reconnecting = false
   private failedStep = false
   private error: ExogentError | undefined
-  private multiline = ""
+  private readonly reader = new CliEnvelopeReader()
 
   constructor(
     private readonly adapter: OneshotCliAdapter,
@@ -109,25 +109,17 @@ export class TurnOutput implements CliEventSink {
   }
 
   line(line: string): void {
-    if (!line.trim() && !this.multiline && !this.streaming) return
-    if (this.multiline || line.trim() === "{") {
-      this.multiline += line + "\n"
-      if (!line.trimEnd().endsWith("}")) return
-      line = this.multiline
-    }
-    if (!line.trimStart().startsWith("{")) {
+    if (!line.trim() && !this.reader.pending && !this.streaming) return
+    const record = this.reader.line(line)
+    if (record === undefined) return
+    if (record === "text") {
       if (this.adapter.acceptsPlainText && !this.sawRecord) this.delta((this.streaming ? "\n" : "") + line)
       return
     }
-    let record: unknown
-    try {
-      record = JSON.parse(line)
-      this.multiline = ""
-    } catch {
-      if (!this.multiline) this.error ??= classifyCliError("malformed JSON")
+    if (record === "invalid") {
+      this.error ??= classifyCliError("malformed JSON")
       return
     }
-    if (!isObject(record)) return
     if (!this.sawRecord && this.adapter.acceptsPlainText) {
       this.output = ""
       this.streaming = false
@@ -196,7 +188,7 @@ export class TurnOutput implements CliEventSink {
     const turnId = this.turnId
     if (this.error) return { type: "error", turnId, error: this.error }
     if (this.failedStep) return { type: "error", turnId, error: classifyCliError(stderr) }
-    if (this.multiline) return { type: "error", turnId, error: classifyCliError("malformed JSON") }
+    if (this.reader.pending) return { type: "error", turnId, error: classifyCliError("malformed JSON") }
     // Some CLIs have text parts but no separate terminal envelope.
     const textOnly = this.hasResultParts || (this.adapter.acceptsPlainText && !this.sawRecord)
     const envelope = this.envelope ?? (textOnly ? { result: this.output } : undefined)

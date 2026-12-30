@@ -1,7 +1,9 @@
+import { parseArgs } from "node:util"
 import { describe, expect, it } from "vitest"
 import { exogentErrorCodes, type AdapterCapabilities, type AgentEvent } from "../src/contracts/index.js"
 import {
-  assertCapabilities, classifyCliError, deduplicateFlags, resolveFlag, UnsupportedCapabilityError, verifyCliOutput,
+  assertCapabilities, classifyCliError, composeFlags, deduplicateFlags, flagValue, parseCliEnvelope, parseCliEnvelopes, resolveFlag,
+  UnsupportedCapabilityError, verifyCliOutput,
 } from "../src/core/index.js"
 import { recognizeCliError } from "../src/core/errors.js"
 import { loadGoldenFixtures } from "../src/testing/index.js"
@@ -37,6 +39,50 @@ describe("flag precedence", () => {
     for (const args of [["-m"], ["-m", "--", "text"], ["-m", "--quiet"]]) {
       expect(() => deduplicateFlags(args, options)).toThrow("Missing value")
     }
+  })
+
+  it("replaces only managed groups, preserving unrelated aliases, assignments, repeats and positionals", () => {
+    const extra = Object.freeze(["--model=old", "-q", "--quiet=false", "-m", "old", "-c", "x", "-c", "x", "--", "-m"])
+    const managed = Object.freeze(["--model", "stale", "--model-extra", "-m=chosen"])
+    expect(composeFlags(extra, managed, options, ["--quiet"])).toEqual([
+      "-q", "--quiet=false", "-c", "x", "-c", "x", "--model-extra", "-m=chosen", "--", "-m", "--quiet",
+    ])
+    expect(composeFlags(extra, [], options)).toEqual(extra)
+    expect(composeFlags(undefined, ["-q"], options, ["--quiet"])).toEqual(["-q", "--", "--quiet"])
+  })
+
+  it("binds a literal without letting it terminate or override options", () => {
+    for (const value of ["--", "-", "-q", "--quiet", "--quiet=false", "--other=x y"]) {
+      expect(composeFlags(["-m=old", "--", value], [...flagValue("--model", value), "-q"], options))
+        .toEqual(["--model=" + value, "-q", "--", value])
+    }
+    expect(flagValue("--model", "")).toEqual(["--model", ""])
+    expect(flagValue("-m", "a=b c")).toEqual(["-m", "a=b c"])
+    expect(composeFlags(["-m", "--other"], ["-q"], options)).toEqual(["-m--other", "-q"])
+    expect(composeFlags([], ["--model", "--unmanaged=1"], options)).toEqual(["--model=--unmanaged=1"])
+    expect(deduplicateFlags(["-m", "-2"], options)).toEqual(["-m", "-2"])
+    expect(deduplicateFlags(["-m-extra", "-m", "raw"], options)).toEqual(["-m-extra", "-m", "raw"])
+  })
+
+  it("round-trips bound short and long values through an option parser and retains alias precedence", () => {
+    const definitions = { model: { type: "string", short: "m" }, quiet: { type: "boolean", short: "q" } } as const
+    for (const name of ["-m", "--model"]) {
+      for (const value of ["-", "--", "-q", "--quiet", "--quiet=false", "-1", "-x=two words"]) {
+        const args = composeFlags(["--model=old", "-m", "stale"], flagValue(name, value), options)
+        expect(args).toHaveLength(1)
+        expect(parseArgs({ args, options: definitions }).values).toEqual({ model: value })
+        expect(composeFlags(args, ["-m", "replacement"], options)).toEqual(["-m", "replacement"])
+      }
+    }
+  })
+
+  it("keeps raw options ambiguous when unbound and never borrows an operand from the next source", () => {
+    for (const extra of [["-m"], ["-m", "--"], ["-m", "--quiet=false"]]) {
+      expect(() => composeFlags(extra, ["unrelated", "-q"], options)).toThrow("Missing value")
+    }
+    expect(() => composeFlags([], ["-m", "-q"], options)).toThrow("Missing value")
+    expect(() => composeFlags([], ["--", "-q"], options)).toThrow("terminator")
+    expect(() => composeFlags([], [], [...options, options[0]])).toThrow("Ambiguous")
   })
 })
 
@@ -85,6 +131,38 @@ describe("normalized errors", () => {
     expect(classifyCliError(new Error("invalid api key example-private-value")).message).not.toContain("example-private-value")
     expect(classifyCliError("exit 1401, task 4299")).toMatchObject({ code: "process_failed", retryable: false })
     expect(classifyCliError("\x1b[31mUNAUTHORIZED\x1b[0m").code).toBe("needs_auth")
+  })
+})
+
+describe("CLI envelope extraction", () => {
+  it("preserves complete JSON objects, including failed envelopes, unknown fields and opaque nested text", () => {
+    const record = { type: "result", is_error: true, result: '  {"code":401}  ', vendor: { flags: [false, null, 0, ""] } }
+    const pretty = JSON.stringify(record, null, 2)
+    expect(parseCliEnvelope(record)).toBe(record)
+    expect(parseCliEnvelope(pretty)).toStrictEqual(record)
+    expect(parseCliEnvelopes(pretty)).toStrictEqual([record])
+    expect(verifyCliOutput({ exitCode: 0, envelope: pretty }).ok).toBe(false)
+  })
+
+  it("retains order, duplicate events and empty JSON objects across mixed line endings and banners", () => {
+    const first = { type: "start", sessionID: "id" }
+    const last = { type: "turn.completed", usage: { input_tokens: 0, extra: 42 } }
+    const stdout = ["banner", JSON.stringify(first), "{}", "{broken", "", JSON.stringify(last)].join("\r\n")
+    expect(parseCliEnvelopes(stdout + "\n" + JSON.stringify(last))).toStrictEqual([first, {}, last, last])
+    expect(parseCliEnvelope(stdout)).toBeUndefined()
+    for (const value of ["", "null", "false", "[]", "42", "{", "text"]) {
+      expect(parseCliEnvelope(value)).toBeUndefined()
+      expect(parseCliEnvelopes(value)).toEqual([])
+    }
+  })
+
+  it("recovers complete NDJSON rows after interrupted frames without promoting valid nested objects", () => {
+    const interrupted = '{"loggedIn":true}\n{"progress":"interrupted"\n{"loggedIn":false}'
+    for (const suffix of ["", "\n", "\n}", "\n}\n"]) {
+      expect(parseCliEnvelopes(interrupted + suffix)).toStrictEqual([{ loggedIn: true }, { loggedIn: false }])
+    }
+    const valid = '{"nested":[\n{"loggedIn":false}\n],"loggedIn":true}'
+    expect(parseCliEnvelopes(valid)).toStrictEqual([{ nested: [{ loggedIn: false }], loggedIn: true }])
   })
 })
 

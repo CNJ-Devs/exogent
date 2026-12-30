@@ -82,6 +82,78 @@ describe("oneshot invocations", () => {
       "-c", 'model_reasoning_effort="high"', "prev", "-"])
   })
 
+  it("preserves raw Codex configuration and model overrides when only the sandbox is managed", async () => {
+    const overrides = ["--model=a", "-m", "b", "-cmodel_reasoning_effort='low'", "--config", "a=1",
+      "--config=model_reasoning_effort='high'"]
+    const extraArgs = [...overrides, "--sandbox=read-only", "--", "-m", "tail"]
+    expect((await echo("codex", { profile: { extraArgs } })).args).toEqual([
+      "exec", ...overrides, "--json", "-s", "workspace-write", "--", "-m", "tail", "-",
+    ])
+  })
+
+  it.each(["claude", "cursor", "antigravity"])("opts %s into single JSON without rewriting unrelated options", async kind => {
+    const streaming = kind === "claude" ? ["--verbose", "--include-partial-messages", "--include-hook-events",
+      "--forward-subagent-text", "--replay-user-messages"] : kind === "cursor" ? ["--stream-partial-output"] : []
+    const extraArgs = ["--model=first", "--model", "second", "--output-format=old", "--output-format", "text",
+      ...streaming, "--", "--output-format=literal", "--verbose"]
+    for (const outputFormat of ["json", "stream-json"] as const) {
+      const { args } = await echo(kind, { profile: { outputFormat, extraArgs } })
+      const before = args.slice(0, args.indexOf("--"))
+      const offset = kind === "antigravity" ? 1 : 0
+      expect(before.slice(offset, offset + 3)).toEqual(extraArgs.slice(0, 3))
+      expect(before.filter(arg => arg.startsWith("--output-format"))).toEqual(["--output-format"])
+      expect(before[before.indexOf("--output-format") + 1]).toBe(outputFormat)
+      expect(before.includes("--verbose")).toBe(kind === "claude" && outputFormat === "stream-json")
+      for (const flag of streaming) expect(before.includes(flag)).toBe(outputFormat === "stream-json")
+      expect(args.slice(args.indexOf("--"), args.indexOf("--") + 3)).toEqual(extraArgs.slice(-3))
+    }
+  })
+
+  it.each(["claude", "cursor", "antigravity", "opencode", "codex"])(
+    "binds option-like %s model and session values without allowing a second option", async kind => {
+      const { args } = await echo(kind, { model: "--", sessionId: "--model", profile: { extraArgs: ["--model=stale"] } })
+      expect(args).toContain(kind === "codex" ? "-m--" : "--model=--")
+      expect(args).not.toContain("--model=stale")
+      if (kind === "codex") expect(args.slice(-3)).toEqual(["--", "--model", "-"])
+      else {
+        expect(args).toContain(kind === "opencode" ? "--session=--model" : "--resume=--model")
+        expect(args).not.toContain("--model")
+      }
+    },
+  )
+
+  it("validates missing operands before removing disabled switches or adding managed flags", async () => {
+    for (const extraArgs of [["--model", "--verbose", "other"], ["--effort", "--no-session-persistence", "low"]]) {
+      const profile = { ...fake, outputFormat: "json", extraArgs } as const
+      await expect(session("claude", { profile }).sendTurn({ ...turn, ephemeral: false })).rejects.toThrow("Missing value")
+    }
+  })
+
+  it("rejects an invalid output format from an untyped profile before launch", async () => {
+    const profile = { ...fake, ...JSON.parse('{"outputFormat":"--model"}') }
+    await expect(session("cursor", { profile }).sendTurn(turn)).rejects.toThrow("Invalid output format")
+  })
+
+  it.each([["claude", "--include-partial-messages"], ["cursor", "--stream-partial-output"]])(
+    "distinguishes a raw %s streaming switch from a bound literal of the same spelling", async (kind, option) => {
+      const profile = { ...fake, outputFormat: "json" } as const
+      await expect(session(kind, { profile: { ...profile, extraArgs: ["--model", option] } }).sendTurn(turn))
+        .rejects.toThrow("Missing value")
+      expect((await echo(kind, { profile, model: option })).args).toContain("--model=" + option)
+    },
+  )
+
+  it("keeps declared custom options and repeatable Codex configs from borrowing an operand across sources", async () => {
+    const singletonFlags = [{ names: ["--model"], takesValue: true }] as const
+    expect(() => session("custom", { profile: { ...fake, singletonFlags, runArgs: ["--model"], extraArgs: ["--other"] } }))
+      .toThrow("Missing value")
+    const profile = { singletonFlags, runArgs: ["--", "--model"], extraArgs: ["--other"] }
+    expect((await echo("custom", { profile })).args).toEqual(["--", "--model", "--other"])
+    for (const extraArgs of [["-c"], ["--config", "--", "opaque"], ["--config", "--json"], ["--model", "-c", "key=1"]]) {
+      await expect(session("codex", { profile: { ...fake, extraArgs } }).sendTurn(turn)).rejects.toThrow("Missing value")
+    }
+  })
+
   it.each([["codex", "--ephemeral"], ["claude", "--no-session-persistence"]])(
     "honors an explicit false over raw %s options, leaving the tail opaque", async (kind, flag) => {
       const profile = { extraArgs: [flag, flag, "--", flag] }
@@ -159,6 +231,14 @@ describe("oneshot invocations", () => {
       runArgs: ["--model=stale", "--prompt", "{{prompt}}", "-m", "{{model}}", "--", "--model=literal"],
     } }, { prompt: "--model" })
     expect(result.args).toEqual(["--prompt", "--model", "-m", "new", "--", "--model=literal"])
+  })
+
+  it("binds declared custom option values before the original terminator only", async () => {
+    const result = await echo("custom", { profile: {
+      model: "--", singletonFlags: [{ names: ["--model", "-m"], takesValue: true }],
+      runArgs: ["-m", "{{model}}", "--", "-m", "{{model}}"],
+    } })
+    expect(result.args).toEqual(["-m--", "--", "-m", "--"])
   })
 
   it.each(["antigravity", "opencode", "cursor", "custom"])("rejects unsupported scoped MCP on %s", kind => {

@@ -1,5 +1,5 @@
 import { deduplicateFlags, UnsupportedCapabilityError } from "../core/index.js"
-import { capabilities } from "./flags.js"
+import { capabilities, flagValue, splitArgs } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
 import type { AdapterProfile, OneshotCliAdapter } from "./types.js"
@@ -8,8 +8,10 @@ const efforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
 
 function template(profile: AdapterProfile, sessionId?: string): readonly string[] {
   const args = sessionId ? profile.resumeArgs ?? profile.runArgs : profile.runArgs
-  const template = [...args ?? [], ...profile.extraArgs ?? []]
-  return profile.singletonFlags ? deduplicateFlags(template, profile.singletonFlags) : template
+  const { singletonFlags, extraArgs } = profile
+  if (!singletonFlags) return [...args ?? [], ...extraArgs ?? []]
+  const base = deduplicateFlags(args ?? [], singletonFlags)
+  return extraArgs?.length ? deduplicateFlags([...base, ...extraArgs], singletonFlags) : base
 }
 
 function has(args: readonly string[], key: string): boolean {
@@ -36,8 +38,17 @@ export const customAdapter: OneshotCliAdapter = {
       schema_file: turn.outputSchema && writeJson("schema", turn.outputSchema),
     }
     const pattern = /\{\{\s*(prompt|session_id|model|effort|cwd|schema_file)\s*\}\}/g
+    const expand = (arg: string) => arg.replace(pattern, (_, key: keyof typeof values) => values[key] ?? "")
+    const options = new Set(profile.singletonFlags?.filter(flag => flag.takesValue).flatMap(flag => flag.names))
+    const [before, tail] = splitArgs(args)
+    const expanded: string[] = []
+    for (let i = 0; i < before.length; i++) {
+      const token = before[i]!
+      if (options.has(token)) expanded.push(...flagValue(token, expand(before[++i]!)))
+      else expanded.push(expand(token))
+    }
     return {
-      args: args.map(arg => arg.replace(pattern, (_, key: keyof typeof values) => values[key] ?? "")),
+      args: expanded.concat(tail.map(expand)),
       ...(!has(args, "prompt") && { stdin: turn.prompt }),
     }
   },

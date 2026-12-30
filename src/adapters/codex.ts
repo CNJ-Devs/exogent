@@ -1,7 +1,7 @@
 import type { AttachMcpServerSpec } from "../contracts/index.js"
 import { isObject } from "../core/errors.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
-import { capabilities, flags, omitDisabled, option, splitArgs, toggle } from "./flags.js"
+import { applyToggles, capabilities, flags, flagValue, option, splitArgs, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { firstString } from "./output.js"
 import type { OneshotCliAdapter } from "./types.js"
@@ -26,24 +26,21 @@ export function codexMcpArgs(servers: readonly AttachMcpServerSpec[]): string[] 
   return servers.flatMap(server => ["-c", mcpConfig(server)])
 }
 
-// -c is repeatable. Only model_reasoning_effort is a singleton within it.
-function codexExtras(extra: readonly string[] | undefined, effort: string | undefined): string[] {
-  const [before, tail] = splitArgs(extra)
+// -c is repeatable. Only a managed effort overrides model_reasoning_effort entries.
+function codexExtras(before: readonly string[], effort: string | undefined): readonly string[] {
+  if (!effort) return before
   const result: string[] = []
-  let lastEffort: string | undefined
   for (let i = 0; i < before.length; i++) {
     const token = before[i]!
     const pair = token === "-c" || token === "--config"
     const value = pair ? before[i + 1] : /^(?:--config=|-c=?)(.+)$/.exec(token)?.[1]
     if (value && /^\s*(?:"model_reasoning_effort"|'model_reasoning_effort'|model_reasoning_effort)\s*=/.test(value)) {
-      lastEffort = value
       if (pair) i++
     } else {
       result.push(token)
     }
   }
-  if (lastEffort && effort === undefined) result.push("-c", lastEffort)
-  return result.concat(tail)
+  return result
 }
 
 export const codexAdapter: OneshotCliAdapter = {
@@ -60,17 +57,21 @@ export const codexAdapter: OneshotCliAdapter = {
   buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson, isolated }) {
     const managed = ["--json"]
     if (isolated) managed.push("--ignore-user-config", "-c", 'cli_auth_credentials_store="file"', "-c", 'mcp_oauth_credentials_store="file"')
-    if (model) managed.push("-m", model)
+    if (model) managed.push(...flagValue("-m", model))
     if (effort) managed.push("-c", "model_reasoning_effort=" + toml(effort))
-    if (turn.outputSchema) managed.push("--output-schema", writeJson("schema", turn.outputSchema))
+    if (turn.outputSchema) managed.push(...flagValue("--output-schema", writeJson("schema", turn.outputSchema)))
     if (ephemeral) managed.push("--ephemeral")
     managed.push(...codexMcpArgs(mcpServers))
-    const extra = codexExtras(omitDisabled(profile.extraArgs, "--ephemeral", turn.ephemeral ?? profile.ephemeral), effort)
-    const [before, tail] = splitArgs(extra)
-    const options = flags(before, [...managed, "-s", sandbox], [
+    const [before, tail] = splitArgs(profile.extraArgs)
+    const singletons = [
       option("-m", "--model"), option("-s", "--sandbox"), toggle("--json"), toggle("--ephemeral"),
-      option("--output-schema"),
-    ])
+      option("--output-schema"), toggle("--ignore-user-config"),
+    ]
+    // Validate repeatable config pairs before removing effort overrides or appending generated configs.
+    const extra = flags(before, [], [...singletons, option("-c", "--config")])
+    const composed = flags(codexExtras(extra, effort), [...managed, "-s", sandbox], singletons)
+    const options = applyToggles(composed, turn.ephemeral ?? profile.ephemeral, "--ephemeral")
+    if (!tail.length && sessionId?.startsWith("-")) tail.push("--")
     // -s belongs to exec and must precede the resume subcommand.
     const args = sessionId
       ? ["exec", ...options.splice(-2), "resume", ...options, ...tail, sessionId, "-"]

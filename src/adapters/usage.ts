@@ -10,8 +10,13 @@ function metric(integer: boolean, ...values: unknown[]): number | undefined {
   return undefined
 }
 
+function usageSource(record: Record<string, unknown>) {
+  return isObject(record.usage) ? record.usage : record
+}
+
+/** Read a cumulative snapshot or a bare usage object. Missing and invalid measurements stay absent. */
 export function readUsage(record: Record<string, unknown>): UsageMetrics {
-  const usage = isObject(record.usage) ? record.usage : record
+  const usage = usageSource(record)
   const cached = isObject(usage.input_tokens_details) ? usage.input_tokens_details.cached_tokens : undefined
   const reasoning = isObject(usage.output_tokens_details) ? usage.output_tokens_details.reasoning_tokens : undefined
   const values = {
@@ -23,4 +28,19 @@ export function readUsage(record: Record<string, unknown>): UsageMetrics {
     ttftMs: metric(false, record.ttftMs, record.ttft_ms, usage.ttftMs, usage.ttft_ms, usage.time_to_first_token_ms),
   }
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
+}
+
+/** Keep the source object intact, including counters outside UsageMetrics. Only step counters are additive. */
+export function extractUsage(record: Record<string, unknown>) {
+  if (record.type === "step_finish") {
+    const tokens = isObject(record.part) && isObject(record.part.tokens) ? record.part.tokens : record.tokens
+    if (isObject(tokens)) {
+      const metrics = readUsage({
+        inputTokens: tokens.input, outputTokens: tokens.output, reasoningTokens: tokens.reasoning,
+        cachedInputTokens: isObject(tokens.cache) ? tokens.cache.read : undefined,
+      })
+      return { kind: "step" as const, raw: tokens, metrics }
+    }
+  }
+  return { kind: "snapshot" as const, raw: usageSource(record), metrics: readUsage(record) }
 }
