@@ -1,4 +1,4 @@
-import { readFileSync, watch, type FSWatcher } from "node:fs"
+import { readFileSync, statSync, watch, type FSWatcher } from "node:fs"
 import { basename, dirname, resolve } from "node:path"
 
 export interface WatchStateOptions {
@@ -20,6 +20,7 @@ export async function watchStateFile(
   return new Promise((fulfill, reject) => {
     let watcher: FSWatcher | undefined
     let fileWatcher: FSWatcher | undefined
+    let fileArmSync: NodeJS.Immediate | undefined
     let directoryMode = false
     let settled = false
     // A single final read also covers unavailable watchers and dropped notifications.
@@ -32,6 +33,10 @@ export async function watchStateFile(
     }
 
     function closeFileWatcher() {
+      if (fileArmSync) {
+        clearImmediate(fileArmSync)
+        fileArmSync = undefined
+      }
       fileWatcher?.close()
       fileWatcher = undefined
     }
@@ -50,16 +55,28 @@ export async function watchStateFile(
     }
 
     // On macOS, fs.watch(dir) uses async FSEvents which can lag or coalesce under load,
-    // whereas fs.watch(file) uses synchronous kqueue EVFILT_VNODE and reports atomic renames promptly.
+    // whereas fs.watch(file) uses kqueue EVFILT_VNODE. Libuv registers EVFILT_VNODE on the
+    // next poll tick, so a single post-poll check closes the open-to-kevent rename window
+    // and re-arms if the inode was replaced before registration completed.
     function armDarwinFileWatcher() {
       if (process.platform !== "darwin" || settled || !directoryMode || fileWatcher) return
       try {
+        const before = statSync(file, { throwIfNoEntry: false })
         const current = watch(file, (event) => {
           if (current !== fileWatcher) return
           if (event === "rename") closeFileWatcher()
           refresh()
         })
         fileWatcher = current
+        fileArmSync = setImmediate(() => {
+          if (current !== fileWatcher) return
+          fileArmSync = undefined
+          const after = statSync(file, { throwIfNoEntry: false })
+          if (!after || !before || after.ino !== before.ino || after.dev !== before.dev) {
+            closeFileWatcher()
+          }
+          refresh()
+        })
         current.on("error", () => {
           if (current !== fileWatcher) return
           closeFileWatcher()

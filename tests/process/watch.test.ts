@@ -50,6 +50,23 @@ describe("state change waiter", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("re-arms after an immediate non-matching atomic replacement so a later replacement resolves", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
+    writeFileSync(file, "pending-1")
+    const ready = watchStateFile(file, data => data === "ready", { signal: controller.signal })
+    expect(vi.getTimerCount()).toBe(1)
+    const first = join(dir, "next-1")
+    writeFileSync(first, "pending-2")
+    renameSync(first, file)
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    const second = join(dir, "next-2")
+    writeFileSync(second, "ready")
+    renameSync(second, file)
+    expect(await ready).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it("waits for file creation, ignoring unrelated names and handling a missing filename", async () => {
     const watcher = Object.assign(new EventEmitter(), { close: vi.fn() })
     vi.mocked(watch).mockImplementationOnce((_, listener) => {
