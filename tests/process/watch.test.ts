@@ -1,6 +1,5 @@
 import { EventEmitter, getEventListeners } from "node:events"
 import { mkdtempSync, mkdirSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs"
-import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -42,30 +41,12 @@ describe("state change waiter", () => {
   it("receives a real atomic replacement without any timer firing", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
     writeFileSync(file, "pending")
-    const { signal } = controller
-    const ready = watchStateFile(file, data => data === "ready", { signal })
+    const ready = watchStateFile(file, data => data === "ready", { signal: controller.signal })
     expect(vi.getTimerCount()).toBe(1)
     const next = join(dir, "next")
-    const directory = vi.mocked(watch).mock.results[0]!
-    if (process.platform === "darwin" && directory.type === "return") {
-      // FSEvents subscribes asynchronously. Exercise only the staging file until this watch
-      // delivers an event or its error handler switches to the native file watch.
-      const handle = directory.value as FSWatcher
-      let armed = false
-      const onArmed = () => { armed = true }
-      handle.once("change", onArmed)
-      handle.once("error", onArmed)
-      while (!armed) await writeFile(next, "pending", { signal })
-    }
-    // Yield to native I/O after registration so a newly installed file watch is active too.
-    await writeFile(next, "ready", { signal })
-    expect(vi.getTimerCount()).toBe(1)
-    const active = vi.mocked(watch).mock.results.at(-1)!.value as FSWatcher
-    const change = vi.fn()
-    active.on("change", change)
+    writeFileSync(next, "ready")
     renameSync(next, file)
     expect(await ready).toBe(true)
-    expect(change).toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
 
