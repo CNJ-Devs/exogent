@@ -29,7 +29,8 @@ function field(value: unknown): string {
 }
 
 const booleanControls = ["is_error", "isError", "ok", "success", "permission_denied", "denied"]
-const failedMarker = /^(?:error(?:[_-].*)?|turn[._]failed|failed|failure|cancelled|canceled|timed_out|timeout|blocked|aborted|incomplete|partial|rejected)$/
+const explicitError = /^(?:error(?:[_-].*)?|turn[._]failed)$/
+const terminalFailure = /^(?:failed|failure|cancelled|canceled|timed_out|timeout|blocked|aborted|incomplete|partial|rejected)$/
 const deniedMarker = /^(?:error[_-])?(?:denied|permission[_-]denied)$/
 
 // An explicit process_failed code is authoritative. Only an unrecognized diagnostic permits fallback.
@@ -37,7 +38,8 @@ function inspect(envelope: Record<string, unknown>, depth: number): ExogentError
   if (depth > 6 || booleanControls.some(key => key in envelope && typeof envelope[key] !== "boolean")) {
     return failure("protocol_error")
   }
-  const markers = [envelope.status, envelope.type, envelope.subtype].map(field)
+  const eventTypes = [envelope.type, envelope.subtype].map(field)
+  const markers = [field(envelope.status), ...eventTypes]
   if (nonempty(envelope.denied_actions) || nonempty(envelope.permission_denials)
     || envelope.permission_denied || envelope.denied || markers.some(s => deniedMarker.test(s))) {
     return failure("permission_denied")
@@ -46,10 +48,13 @@ function inspect(envelope: Record<string, unknown>, depth: number): ExogentError
   const code = errorCode(envelope.code) ?? markers.map(errorCode).find(Boolean)
   if (code) return failure(code, typeof envelope.retryable === "boolean" ? envelope.retryable : undefined)
 
-  const httpFailure = [envelope.status, envelope.statusCode, envelope.status_code]
+  const httpFailure = [envelope.code, envelope.status, envelope.statusCode, envelope.status_code]
     .some(value => (typeof value === "number" || typeof value === "string") && /^[45]\d\d$/.test(String(value)))
+  // A nested status can be the caller's task verdict. Explicit CLI errors still apply at every depth.
+  const terminalMarkers = depth === 0 ? markers : eventTypes
   const failed = httpFailure || envelope.is_error || envelope.isError
-    || envelope.ok === false || envelope.success === false || markers.some(s => failedMarker.test(s))
+    || envelope.ok === false || envelope.success === false || markers.some(s => explicitError.test(s))
+    || terminalMarkers.some(s => terminalFailure.test(s))
     || nonempty(envelope.error) || nonempty(envelope.errors)
   if (failed) {
     const first = Array.isArray(envelope.errors) ? envelope.errors[0] : envelope.errors

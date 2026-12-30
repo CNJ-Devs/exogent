@@ -1,5 +1,10 @@
 [
   { "input": "HTTP 401 Unauthorized", "code": "needs_auth", "retryable": false },
+  { "input": "Request failed (401)", "code": "needs_auth", "retryable": false },
+  { "input": "Request failed (HTTP 401)", "code": "needs_auth", "retryable": false },
+  { "input": "HTTP 429", "code": "quota_exhausted", "retryable": true },
+  { "input": "status: 503", "code": "transient_network", "retryable": true },
+  { "input": "Completed step (401 tokens)", "code": "process_failed", "retryable": false },
   { "input": "Not logged in", "code": "needs_auth", "retryable": false },
   { "input": { "statusCode": 429, "message": "Too many requests" }, "code": "quota_exhausted", "retryable": true },
   { "input": "Usage limit reached", "code": "quota_exhausted", "retryable": false },
