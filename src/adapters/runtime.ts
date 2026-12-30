@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto"
 import { accessSync, constants, statSync } from "node:fs"
 import { resolve } from "node:path"
 import { Readable } from "node:stream"
-import type { AgentEvent, ExogentSession, TransientHandle, TurnInput } from "../contracts/index.js"
+import type { AgentEvent, ExogentSession, ProcessIdentity, SessionIdentity, TransientHandle, TurnInput } from "../contracts/index.js"
 import { assertCapabilities, classifyCliError, resolveFlag, UnsupportedCapabilityError } from "../core/index.js"
 import { captureProcessStartTime } from "../process/index.js"
 import { runCli, scopedServers, sessionEnvironment } from "./child.js"
 import { InvocationFiles } from "./files.js"
+import { splitArgs } from "./flags.js"
 import { TurnOutput } from "./output.js"
 import type { CreateSessionInput, OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
 
@@ -28,7 +29,7 @@ function invalidCwd(): PreflightResult {
   return { ok: false, error: { code: "process_failed", message: "Set cwd to an existing directory.", retryable: false } }
 }
 
-/** One submission and one finite event stream. Continue by passing the reported sessionId to a new invocation. */
+/** One submission and one finite event stream. Continue with identity.nativeSessionId in a new invocation. */
 export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSessionInput): ExogentSession {
   const { options, spawnTransport, sessionId, timeoutMs } = input
   const { executionMode } = options
@@ -53,7 +54,7 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
   const emit = (event: AgentEvent) => { events.push(event) }
   let done: Promise<void> | undefined
 
-  const session: ExogentSession & { handle?: TransientHandle } = {
+  const session: ExogentSession & { handle?: TransientHandle; identity?: SessionIdentity; process?: ProcessIdentity } = {
     capabilities,
     async *[Symbol.asyncIterator]() {
       try {
@@ -87,24 +88,39 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
         throw error
       }
       const { turnId } = turn
-      const output = new TurnOutput(adapter, turnId, emit, id => {
+      const args = [...profile.commandArgs ?? [], ...invocation.args]
+      // Raw profile switches can disable persistence even when no typed option was supplied.
+      const temporaryFlag = adapter.kind === "claude" ? "--no-session-persistence"
+        : adapter.kind === "codex" ? "--ephemeral" : undefined
+      const temporary = ephemeral || (temporaryFlag && splitArgs(args)[0].includes(temporaryFlag))
+      function identify(id: string) {
         if (session.handle) session.handle.sessionId = id
-      })
+        if (!temporary && id.trim() && !id.startsWith("pending:")) {
+          session.identity = Object.freeze({ agent: adapter.kind, transport: "oneshot", nativeSessionId: id })
+        }
+      }
+      const output = new TurnOutput(adapter, turnId, emit, identify)
       const failure = (reason?: unknown): AgentEvent => ({ type: "error", turnId, error: classifyCliError(reason) })
       emit({ type: "turn_started", turnId })
-      done = runCli({ command, args: [...profile.commandArgs ?? [], ...invocation.args], cwd, ...env }, {
+      done = runCli({ command, args, cwd, ...env }, {
         transport: spawnTransport, signal: controller.signal, timeoutMs, stdin: invocation.stdin,
         started(pid) {
           const startedAt = captureProcessStartTime(pid)
           // Never fabricate a start fingerprint. The provisional ID is local until the CLI identifies itself.
-          if (startedAt) session.handle = {
-            pid, startedAt, sessionId: sessionId ?? "pending:" + randomUUID(), adapter: adapter.kind, mode: "oneshot", cwd,
+          if (startedAt) {
+            session.process = Object.freeze({ pid, startedAt })
+            session.handle = {
+              ...session.process, sessionId: sessionId ?? "pending:" + randomUUID(), adapter: adapter.kind, mode: "oneshot", cwd,
+            }
           }
         },
         line: line => output.line(line),
       }).then(({ exitCode, stderr, stopped }) => stopped ? failure() : output.finish(exitCode, stderr))
         .finally(() => files.dispose())
-        .then(emit, reason => emit(failure(reason)))
+        .then(event => {
+          if (event.type === "turn_completed" && sessionId && !temporary && !session.identity) identify(sessionId)
+          emit(event)
+        }, reason => emit(failure(reason)))
         .then(() => { events.push(null) })
     },
   }

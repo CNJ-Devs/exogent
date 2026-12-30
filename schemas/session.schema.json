@@ -8,6 +8,8 @@
   "required": ["capabilities"],
   "properties": {
     "capabilities": { "$ref": "#/$defs/AdapterCapabilities" },
+    "identity": { "$ref": "#/$defs/SessionIdentity" },
+    "process": { "$ref": "#/$defs/ProcessIdentity" },
     "handle": { "$ref": "#/$defs/TransientHandle" }
   },
   "$defs": {
@@ -29,13 +31,32 @@
         "supportedEfforts": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
       }
     },
+    "SessionIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent", "transport", "nativeSessionId"],
+      "properties": {
+        "agent": { "type": "string", "pattern": "\\S" },
+        "transport": { "type": "string", "pattern": "\\S" },
+        "nativeSessionId": { "type": "string", "pattern": "\\S" }
+      }
+    },
+    "ProcessIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "startedAt"],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 2, "maximum": 2147483647 },
+        "startedAt": { "type": "string", "minLength": 1, "description": "Opaque OS start fingerprint, compared exactly on recovery." }
+      }
+    },
     "TransientHandle": {
       "type": "object",
       "additionalProperties": false,
       "required": ["pid", "startedAt", "sessionId", "adapter", "mode", "cwd"],
       "properties": {
-        "pid": { "type": "integer", "minimum": 2, "maximum": 2147483647 },
-        "startedAt": { "type": "string", "minLength": 1, "description": "Opaque OS start fingerprint, compared exactly on recovery." },
+        "pid": { "$ref": "#/$defs/ProcessIdentity/properties/pid" },
+        "startedAt": { "$ref": "#/$defs/ProcessIdentity/properties/startedAt" },
         "sessionId": { "type": "string", "minLength": 1 },
         "adapter": { "type": "string", "minLength": 1 },
         "mode": { "enum": ["oneshot", "session"] },

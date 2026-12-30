@@ -54,7 +54,7 @@
     "ExogentErrorCode": {
       "enum": [
         "needs_auth", "quota_exhausted", "session_gone", "permission_denied", "model_unsupported",
-        "context_overflow", "transient_network", "unsupported_capability", "process_failed", "protocol_error"
+        "context_overflow", "transient_network", "unsupported_capability", "process_failed", "protocol_error", "cancelled"
       ]
     },
     "ExogentError": {

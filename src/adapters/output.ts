@@ -120,6 +120,10 @@ export class TurnOutput implements CliEventSink {
       this.error ??= classifyCliError("malformed JSON")
       return
     }
+    this.record(record)
+  }
+
+  record(record: RecordValue): void {
     if (!this.sawRecord && this.adapter.acceptsPlainText) {
       this.output = ""
       this.streaming = false
