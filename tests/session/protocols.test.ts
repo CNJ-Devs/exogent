@@ -99,6 +99,14 @@ describe("native stdio sessions", () => {
     expect(trace()[6]?.method).toBe("turn/start")
   })
 
+  it("recovers a Codex answer and usage carried only by the terminal notification", async () => {
+    const { run } = fixture("codex")
+    expect(await run({ ...turn, prompt: "terminal-only" })).toMatchObject([
+      { type: "turn_started" }, { type: "output_delta", delta: "terminal result" },
+      { type: "turn_completed", output: "terminal result", usage: { inputTokens: 31, cachedInputTokens: 0 } },
+    ])
+  })
+
   it("cancels ACP by notification without ending the persistent session", async () => {
     const { session, run, next, trace } = fixture("antigravity")
     await session.sendTurn({ ...turn, prompt: "hold" })

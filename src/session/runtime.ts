@@ -1,11 +1,14 @@
 import { resolve } from "node:path"
 import { Readable } from "node:stream"
-import type { AdapterCapabilities, AgentEvent, TurnInput, UsageMetrics } from "../contracts/index.js"
+import metadata from "../../package.json" with { type: "json" }
+import type { AdapterCapabilities, AgentEvent, TransientHandle, TurnInput, UsageMetrics } from "../contracts/index.js"
 import { assertCapabilities, classifyCliError, UnsupportedCapabilityError } from "../core/index.js"
 import { failure } from "../core/errors.js"
 import { captureProcessStartTime } from "../process/index.js"
 import { JsonRpc, type Params, type ServerRequest } from "./jsonrpc.js"
 import type { CreateSessionOptions, PermissionDecision, PermissionRequestHandler, SessionTransport } from "./types.js"
+
+export const clientInfo = { name: metadata.name, version: metadata.version }
 
 export interface Protocol {
   adapter: string
@@ -13,7 +16,7 @@ export interface Protocol {
   subcommand: string
   capabilities: AdapterCapabilities
   open(rpc: JsonRpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
-  submit(rpc: JsonRpc, turn: Turn): Promise<void>
+  submit(rpc: JsonRpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
   notification(turn: Turn, method: string, params: Params): void
   request(turn: Turn | undefined, message: ServerRequest): Promise<Params | undefined>
   cancel(rpc: JsonRpc, turn: Turn): Promise<void> | void
@@ -53,13 +56,14 @@ export class Turn {
   async permission(message: ServerRequest, toolName: string, description: string): Promise<PermissionDecision> {
     const { signal } = this.controller
     const request = { turnId: this.input.turnId, requestId: String(message.id), toolName, description }
+    if (!request.requestId) return "deny"
     this.emit({ type: "permission_request", ...request })
-    if (!this.handler || signal.aborted || !request.requestId) return "deny"
+    if (!this.handler || signal.aborted) return "deny"
 
     // Release pending server requests on cancellation even if the host never answers.
-    let cancel: () => void
+    let cancel!: () => void
     const cancelled = new Promise<"deny">(resolve => { cancel = () => resolve("deny") })
-    signal.addEventListener("abort", cancel!, { once: true })
+    signal.addEventListener("abort", cancel, { once: true })
     try {
       const decision = await Promise.race([cancelled, this.handler({
         ...request, adapter: this.adapter, sessionId: this.sessionId,
@@ -69,7 +73,7 @@ export class Turn {
     } catch {
       return "deny"
     } finally {
-      signal.removeEventListener("abort", cancel!)
+      signal.removeEventListener("abort", cancel)
     }
   }
 
@@ -118,17 +122,19 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
   const envOverrides = { ...profile.env, ...input.envOverrides }
   const events = new Readable({ objectMode: true, read() {} })
   let rpc: JsonRpc | undefined
-  let id: string
+  let opening: Promise<string> | undefined
   let ephemeral: boolean | undefined
   let active: Turn | undefined
   let deadline: NodeJS.Timeout | undefined
+  let cancelDeadline: NodeJS.Timeout | undefined
   let closing: Promise<void> | undefined
 
   function close(reason?: unknown): Promise<void> {
     if (closing) return closing
     signal?.removeEventListener("abort", abort)
+    // The transport can abort synchronously before returning the child to launch().
+    closing = Promise.resolve().then(() => rpc?.close())
     active?.fail(reason)
-    closing = rpc?.close() ?? Promise.resolve()
     events.push(null)
     return closing
   }
@@ -160,7 +166,16 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
     }, requestTimeoutMs)
   }
 
-  const session: SessionTransport & { handle?: NonNullable<SessionTransport["handle"]> } = {
+  async function open(client: JsonRpc, temporary: boolean) {
+    const pid = client.pid
+    const startedAt = pid && captureProcessStartTime(pid)
+    const id = await protocol.open(client, config, temporary)
+    if (!id.trim() || (sessionId && id !== sessionId)) throw failure("protocol_error")
+    if (pid && startedAt && !closing) session.handle = { pid, startedAt, sessionId: id, adapter, mode: "session", cwd }
+    return id
+  }
+
+  const session: SessionTransport & { handle?: TransientHandle } = {
     capabilities,
     async *[Symbol.asyncIterator]() {
       try {
@@ -184,25 +199,22 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
         if (event.type === "turn_completed" || event.type === "error") {
           active = undefined
           clearTimeout(deadline)
+          clearTimeout(cancelDeadline)
           turn.controller.abort()
         }
         events.push(event)
+        if (event.type === "error" && event.error.code === "protocol_error") failed(event.error)
       })
       events.push({ type: "turn_started", turnId: submission.turnId })
       if (timeoutMs !== undefined) deadline = setTimeout(abort, timeoutMs)
       try {
-        if (!rpc) {
-          rpc = launch()
-          ephemeral = temporary
-          const pid = rpc.pid
-          const startedAt = pid && captureProcessStartTime(pid)
-          id = await protocol.open(rpc, config, temporary)
-          if (closing) return
-          if (!id.trim() || (sessionId && id !== sessionId)) throw failure("protocol_error")
-          if (pid && startedAt) session.handle = { pid, startedAt, sessionId: id, adapter, mode: "session", cwd }
-        }
-        turn.sessionId = id
-        turn.ready = protocol.submit(rpc, turn)
+        rpc ??= launch()
+        if (closing) return closing
+        ephemeral ??= temporary
+        opening ??= open(rpc, temporary)
+        turn.sessionId = await opening
+        if (turn !== active) return
+        turn.ready = protocol.submit(rpc, turn, timeoutMs)
         await turn.ready
       } catch (reason) {
         failed(reason)
@@ -212,11 +224,16 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
       const turn = active
       if (!turn) return
       turn.controller.abort()
-      if (!turn.ready || !rpc) return close()
+      if (!turn.ready || !rpc) return turn.fail(failure("process_failed"))
       const client = rpc
       turn.cancelling ??= turn.ready.then(async () => {
-        if (active === turn) await protocol.cancel(client, turn)
-      }).catch(failed)
+        if (active !== turn) return
+        // A cancel acknowledgement alone does not guarantee that a terminal event will arrive.
+        cancelDeadline = setTimeout(() => failed(failure("protocol_error")), client.requestTimeoutMs)
+        await protocol.cancel(client, turn)
+      }).catch(reason => {
+        if (active === turn) failed(reason)
+      })
       await turn.cancelling
     },
   }

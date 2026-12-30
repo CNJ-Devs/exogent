@@ -5,6 +5,31 @@ import { fixture, native, turn } from "./helpers.js"
 
 describe("session lifecycle", () => {
   for (const kind of ["codex", "antigravity"]) {
+    it("bounds cancellation when " + kind + " never sends a terminal event", async () => {
+      const { session, next, iterator, pids } = fixture(kind, {
+        envOverrides: { SCENARIO: "ignore-cancel" }, requestTimeoutMs: 500,
+      })
+      await session.sendTurn({ ...turn, prompt: "hold" })
+      await next()
+      expect(await next()).toMatchObject({ delta: "live" })
+      await session.cancel()
+      expect(await next()).toMatchObject({ type: "error", error: { code: "protocol_error" } })
+      expect((await iterator.next()).done).toBe(true)
+      expect(() => process.kill(pids[0]!, 0)).toThrow()
+    })
+
+    it("can cancel during " + kind + " initialization and submit a replacement turn", async () => {
+      const { session, next, run, trace, pids } = fixture(kind)
+      const first = session.sendTurn({ ...turn, prompt: "hold" })
+      expect(await next()).toMatchObject({ type: "turn_started" })
+      await session.cancel()
+      expect(await next()).toMatchObject({ type: "error" })
+      expect((await run({ turnId: "replacement", prompt: "again" })).at(-1)).toMatchObject({ output: "again!" })
+      await first
+      expect(pids).toHaveLength(1)
+      expect(trace().filter(frame => frame.method === "session/prompt" || frame.method === "turn/start")).toHaveLength(1)
+    })
+
     it.each([["crash", "process_failed"], ["invalid", "protocol_error"]])(
       kind + " reports a single normalized terminal error for %s and closes the iterator", async (prompt, code) => {
         const { run, iterator, pids } = fixture(kind)
@@ -56,6 +81,38 @@ describe("session lifecycle", () => {
     expect(spawnTransport).not.toHaveBeenCalled()
   })
 
+  it("reaps the process even when a spawn wrapper aborts before returning the child", async () => {
+    const controller = new AbortController()
+    let pid: number | undefined
+    const { session } = fixture("codex", {
+      signal: controller.signal,
+      spawnTransport(spec, launch) {
+        const child = launch(spec)
+        pid = child.pid
+        controller.abort()
+        return child
+      },
+    })
+    await session.sendTurn(turn)
+    await session.close()
+    expect(pid).toBeGreaterThan(1)
+    expect(() => process.kill(pid!, 0)).toThrow()
+  })
+
+  it("keeps late interrupt errors scoped to the original turn", async () => {
+    const { session, next, run } = fixture("codex", { envOverrides: { SCENARIO: "late-interrupt" } })
+    await session.sendTurn({ ...turn, prompt: "hold" })
+    await next()
+    await next()
+    const interrupted = session.cancel()
+    expect(await next()).toMatchObject({ type: "error" })
+    const events = await run({ turnId: "replacement", prompt: "delayed" })
+    await interrupted
+    expect(events).toMatchObject([
+      { type: "turn_started" }, { type: "tool_event", phase: "failed" }, { type: "turn_completed" },
+    ])
+  })
+
   it.each([true, false])("cleans up unlaunchable transports (synchronous failure %s)", async synchronous => {
     const { run, iterator } = fixture("codex", {
       spawnTransport(spec, launch) {
@@ -88,9 +145,17 @@ describe("session lifecycle", () => {
     expect(await next()).toMatchObject({ type: "error" })
   })
 
+  it("ends the stream on a Codex completion without a native turn identity", async () => {
+    const { run, iterator } = fixture("codex")
+    expect((await run({ ...turn, prompt: "malformed-terminal" })).at(-1))
+      .toMatchObject({ type: "error", error: { code: "protocol_error" } })
+    expect((await iterator.next()).done).toBe(true)
+  })
+
   it.each([
     ["antigravity", "wrong-version", "protocol_error"], ["antigravity", "no-load", "unsupported_capability"],
     ["codex", "wrong-id", "protocol_error"],
+    ["codex", "busy", "session_gone"], ["codex", "ongoing", "session_gone"],
   ])("never prompts %s after %s negotiation", async (kind, scenario, code) => {
     const { run, trace } = fixture(kind, { sessionId: "existing", envOverrides: { SCENARIO: scenario } })
     expect((await run()).at(-1)).toMatchObject({ type: "error", error: { code } })

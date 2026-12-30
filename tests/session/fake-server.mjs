@@ -14,6 +14,7 @@ let sessionId
 let promptId
 let turnId
 let sequence = 0
+let delayedInterrupt
 
 function send(frame) {
   const message = acp ? { jsonrpc: "2.0", ...frame } : frame
@@ -53,10 +54,23 @@ async function approvals(prompt) {
       toolCall: { toolCallId: "r1", title: "Read files", kind: "read", rawInput: { path: "./input" } },
       options: choices,
     })
+  } else if (prompt === "elicitation") {
+    const params = {
+      threadId: sessionId, turnId, mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "read" },
+      message: "Read text", requestedSchema: { type: "object", properties: {} },
+    }
+    await request("approval", "mcpServer/elicitation/request", params)
+    await request("form", "mcpServer/elicitation/request", {
+      ...params, requestedSchema: { type: "object", properties: { answer: { type: "string" } } },
+    })
+  } else if (prompt === "legacy") {
+    await request("execute", "execCommandApproval", { conversationId: sessionId, callId: "1", command: ["ls"] })
+    await request("edit", "applyPatchApproval", { conversationId: sessionId, callId: "2", fileChanges: {} })
   } else {
     const ids = { threadId: sessionId, turnId: prompt === "stale" ? "previous" : turnId }
     await request(0, "item/commandExecution/requestApproval", {
       ...ids, itemId: "cmd", command: "ls -l", ...(prompt === "limited" && { availableDecisions: ["decline"] }),
+      ...(prompt === "human" && { kind: "humanCommand" }),
     })
     if (prompt !== "pending") {
       await request("file", "item/fileChange/requestApproval", { ...ids, itemId: "file", reason: "Edit file" })
@@ -77,7 +91,7 @@ async function start(id, params) {
     if (prompt === "early") item("item/agentMessage/delta", { itemId: "m", delta: "early" })
     result(id, { turn: { id: turnId, status: "inProgress" } })
   }
-  if (["permissions", "stale", "ambiguous", "once-only", "pending", "limited"].includes(prompt)) {
+  if (["permissions", "stale", "ambiguous", "once-only", "pending", "limited", "human", "elicitation", "legacy"].includes(prompt)) {
     return approvals(prompt)
   }
   if (prompt === "unknown") {
@@ -89,6 +103,13 @@ async function start(id, params) {
     process.exit(7)
   }
   if (prompt === "invalid") return process.stdout.write("not JSON\n")
+  if (prompt === "terminal-only") {
+    return notify("turn/completed", { threadId: sessionId, turn: {
+      id: turnId, status: "completed", usage: { inputTokens: 31, cachedInputTokens: 0 },
+      items: [{ type: "agentMessage", id: "m", text: "terminal result" }],
+    } })
+  }
+  if (prompt === "malformed-terminal") return item("turn/completed", { turn: { status: "completed" } })
   if (prompt === "failed") {
     if (acp) return send({ id, error: { code: -32000, message: "private error" } })
     return notify("turn/completed", { threadId: sessionId, turn: {
@@ -108,6 +129,11 @@ async function start(id, params) {
     if (acp) update(text("live"))
     else item("item/agentMessage/delta", { itemId: "m", delta: "live" })
     return
+  }
+  if (prompt === "delayed") {
+    send({ id: delayedInterrupt, error: { code: -32600, message: "no active turn" } })
+    item("item/completed", { item: { id: "task", type: "collabAgentToolCall", status: "interrupted" } })
+    return complete()
   }
   if (prompt === "early" || prompt === "empty") return complete()
   if (acp) {
@@ -165,14 +191,18 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "thread/start" || method === "thread/resume") {
     assert(!acp && initialized)
     sessionId = params.threadId ?? "codex-thread"
-    result(id, { thread: { id: SCENARIO === "wrong-id" ? "different" : sessionId } })
+    result(id, { thread: {
+      id: SCENARIO === "wrong-id" ? "different" : sessionId,
+      status: { type: SCENARIO === "busy" ? "active" : "idle" },
+      turns: SCENARIO === "ongoing" ? [{ id: "previous", status: "inProgress" }] : [],
+    } })
   } else if (method === "session/prompt" || method === "turn/start") {
     assert.equal(acp ? params.sessionId : params.threadId, sessionId)
     void start(id, params)
   } else if (method === "session/cancel") {
     assert.equal(id, undefined)
     assert.equal(params.sessionId, sessionId)
-    complete(true)
+    if (SCENARIO !== "ignore-cancel") complete(true)
   } else if (method === "turn/steer") {
     assert.deepEqual([params.threadId, params.expectedTurnId], [sessionId, turnId])
     if (SCENARIO === "stall-steer") continue
@@ -180,8 +210,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     result(id, { turnId })
   } else if (method === "turn/interrupt") {
     assert.deepEqual(params, { threadId: sessionId, turnId })
-    result(id)
-    complete(true)
+    if (SCENARIO === "late-interrupt") delayedInterrupt = id
+    else result(id)
+    if (SCENARIO !== "ignore-cancel") complete(true)
   } else {
     send({ id, error: { code: -32601, message: method } })
   }

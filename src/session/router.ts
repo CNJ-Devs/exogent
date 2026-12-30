@@ -9,42 +9,56 @@ function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions): Sessi
   const session = createOneshotSession(adapter, input)
   assertCapabilities(session.capabilities, requirements(input))
   const { signal } = input
-  const sendTurn = session.sendTurn.bind(session)
-  const cancel = session.cancel.bind(session)
-  let closed = false
-  function abort() { void close() }
-  async function close() {
-    closed = true
+  // The original oneshot stream cannot end until it has accepted its first submission.
+  let wake!: (submitted: boolean) => void
+  const started = new Promise<boolean>(resolve => { wake = resolve })
+  let closing: Promise<void> | undefined
+  function abort() { void close().catch(() => {}) }
+  function close() {
     signal?.removeEventListener("abort", abort)
-    await cancel()
+    closing ??= Promise.resolve().then(() => session.cancel()).finally(() => wake(false))
+    return closing
   }
-  session.sendTurn = async turn => {
-    if (closed || signal?.aborted) throw new Error("Session is closed")
-    await sendTurn(turn)
-    if (signal?.aborted) await close()
-    else signal?.addEventListener("abort", abort, { once: true })
+  if (signal?.aborted) abort()
+  else signal?.addEventListener("abort", abort, { once: true })
+  const transport: SessionTransport = {
+    capabilities: session.capabilities,
+    async sendTurn(turn) {
+      if (closing) throw new Error("Session is closed")
+      await session.sendTurn(turn)
+      wake(true)
+    },
+    cancel: close,
+    close,
+    async *[Symbol.asyncIterator]() {
+      try {
+        if (await started) yield* session
+      } finally {
+        await close()
+      }
+    },
   }
-  session.cancel = close
-  return Object.assign(session, { close })
+  return Object.defineProperty(transport, "handle", { enumerable: true, get: () => session.handle })
 }
 
 export function createSession(adapterOrKind: OneshotCliAdapter | string, input: CreateSessionOptions): SessionTransport {
   const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
   const { executionMode } = input.options
   const required = requirements(input)
-  const interactive = required.interactivePermission || required.midTurnSteer || required.nativeCancel
+  const interactive = (["interactivePermission", "midTurnSteer", "nativeCancel"] as const).find(key => required[key])
+  const native = adapter.kind === "codex" ? createCodexAppServerSession
+    : adapter.kind === "antigravity" ? createAcpSession : undefined
+  if (executionMode === "session" && !native) throw new UnsupportedCapabilityError("session")
+  if (interactive && (executionMode === "oneshot" || !native)) throw new UnsupportedCapabilityError(interactive)
   if (executionMode === "oneshot" || (executionMode === "auto" && !interactive)) {
     try {
       return oneshot(adapter, input)
     } catch (reason) {
-      if (executionMode !== "auto" || !(reason instanceof UnsupportedCapabilityError)
-        || (adapter.kind !== "codex" && adapter.kind !== "antigravity")) throw reason
+      if (executionMode !== "auto" || !native || !(reason instanceof UnsupportedCapabilityError)) throw reason
     }
   }
-  if (executionMode !== "session" && executionMode !== "auto") throw new UnsupportedCapabilityError(executionMode)
-  const config = { ...input, profile: { command: adapter.command, ...input.profile } }
-  if (adapter.kind === "codex") return createCodexAppServerSession(config)
-  if (adapter.kind === "antigravity") return createAcpSession(config)
-  if (executionMode === "auto") return oneshot(adapter, input)
-  throw new UnsupportedCapabilityError("session")
+  if (!native || (executionMode !== "session" && executionMode !== "auto")) {
+    throw new UnsupportedCapabilityError(executionMode)
+  }
+  return native({ ...input, profile: { command: adapter.command, ...input.profile } })
 }

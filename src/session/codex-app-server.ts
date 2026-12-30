@@ -3,7 +3,7 @@ import { firstString } from "../adapters/output.js"
 import { readUsage } from "../adapters/usage.js"
 import { failure, isObject } from "../core/errors.js"
 import type { Params, ServerRequest } from "./jsonrpc.js"
-import { createNativeSession, type Protocol, type Turn } from "./runtime.js"
+import { clientInfo, createNativeSession, type Protocol, type Turn } from "./runtime.js"
 import type { CreateSessionOptions, PermissionDecision, SessionTransport } from "./types.js"
 
 function usage(turn: Turn, record: Params): void {
@@ -32,7 +32,8 @@ function itemEvent(turn: Turn, item: Params, completed: boolean): void {
   } else if (typeof id === "string" && id && typeof type === "string" &&
     ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch",
       "imageGeneration", "imageView"].includes(type)) {
-    const failed = status === "failed" || status === "declined" || (typeof exitCode === "number" && exitCode !== 0)
+    const failed = status === "failed" || status === "declined" || status === "interrupted"
+      || (typeof exitCode === "number" && exitCode !== 0)
     turn.tool(id, firstString(item.tool, item.name, type), !completed ? "started" : failed ? "failed" : "completed")
   }
 }
@@ -53,7 +54,7 @@ function notification(turn: Turn, method: string, params: Params): void {
   const native = isObject(params.turn) ? params.turn : undefined
   if ((params.threadId !== undefined && params.threadId !== turn.sessionId)
     || (params.turnId !== undefined && params.turnId !== turn.nativeId)
-    || (native && native.id !== turn.nativeId)) return
+    || (native?.id !== undefined && native.id !== turn.nativeId)) return
   switch (method) {
     case "item/agentMessage/delta":
       if (typeof params.delta === "string") turn.delta(params.delta)
@@ -72,8 +73,12 @@ function notification(turn: Turn, method: string, params: Params): void {
       else turn.fail(codexError(params.error ?? params))
       break
     case "turn/completed":
-      if (!native) return turn.fail(failure("protocol_error"))
+      if (!native || !native.id || typeof native.status !== "string") return turn.fail(failure("protocol_error"))
       if (native.status !== "completed" || native.error) return turn.fail(codexError(native.error))
+      if (!turn.output && Array.isArray(native.items)) {
+        const answer = native.items.filter(item => isObject(item) && item.type === "agentMessage").at(-1)
+        if (answer) itemEvent(turn, answer, true)
+      }
       usage(turn, params)
       usage(turn, native)
       turn.complete()
@@ -82,6 +87,20 @@ function notification(turn: Turn, method: string, params: Params): void {
 
 async function approval(turn: Turn | undefined, message: ServerRequest): Promise<Params | undefined> {
   const { method, params } = message
+  const current = turn && params.threadId === turn.sessionId && params.turnId === turn.nativeId
+  if (method === "mcpServer/elicitation/request") {
+    // A permission decision can answer an empty approval form, never a URL or a data-entry request.
+    const { _meta, requestedSchema } = params
+    if (current && params.mode === "form" && isObject(_meta) && _meta.codex_approval_kind === "mcp_tool_call"
+      && isObject(requestedSchema) && requestedSchema.type === "object" && isObject(requestedSchema.properties)
+      && !Object.keys(requestedSchema.properties).length
+      && (requestedSchema.required === undefined || (Array.isArray(requestedSchema.required) && !requestedSchema.required.length))) {
+      const tool = firstString(_meta.tool_name, params.serverName) ?? "mcpToolCall"
+      const decision = await turn.permission(message, tool, firstString(params.message) ?? tool)
+      if (decision !== "deny") return { action: "accept", content: {} }
+    }
+    return { action: "decline" }
+  }
   const legacy = method === "execCommandApproval" || method === "applyPatchApproval"
   const command = method === "item/commandExecution/requestApproval" || method === "execCommandApproval"
   const file = method === "item/fileChange/requestApproval" || method === "applyPatchApproval"
@@ -91,8 +110,7 @@ async function approval(turn: Turn | undefined, message: ServerRequest): Promise
   const tool = command ? "commandExecution" : file ? "fileChange" : "permissions"
   const description = firstString(params.command, params.reason, params.grantRoot) ?? tool
   let decision: PermissionDecision = "deny"
-  if (turn && (legacy ? params.conversationId === turn.sessionId
-    : params.threadId === turn.sessionId && params.turnId === turn.nativeId)) {
+  if (turn && (legacy ? params.conversationId === turn.sessionId : current)) {
     decision = await turn.permission(message, tool, description)
   }
   if (permissions) {
@@ -102,7 +120,8 @@ async function approval(turn: Turn | undefined, message: ServerRequest): Promise
   if (legacy) {
     return { decision: decision === "deny" ? "abort" : decision === "allow_session" ? "approved_for_session" : "approved" }
   }
-  const choice = decision === "deny" ? "decline" : decision === "allow_session" ? "acceptForSession" : "accept"
+  const remember = decision === "allow_session" && params.kind !== "humanCommand"
+  const choice = decision === "deny" ? "decline" : remember ? "acceptForSession" : "accept"
   if (Array.isArray(params.availableDecisions) && !params.availableDecisions.includes(choice)) {
     return { decision: params.availableDecisions.includes("decline") ? "decline" : "cancel" }
   }
@@ -117,9 +136,7 @@ const codex: Protocol = {
     ...codexAdapter.capabilities, session: true, interactivePermission: true, nativeCancel: true, midTurnSteer: true,
   }),
   async open(rpc, config, ephemeral) {
-    await rpc.request("initialize", {
-      clientInfo: { name: "exogent", version: "0.1.0" }, capabilities: config.clientCapabilities,
-    })
+    await rpc.request("initialize", { clientInfo, capabilities: config.clientCapabilities })
     rpc.notify("initialized", {})
     const { cwd, profile, sessionId } = config
     const result = await rpc.request(sessionId ? "thread/resume" : "thread/start", {
@@ -128,6 +145,12 @@ const codex: Protocol = {
       ...(sessionId ? { threadId: sessionId } : { ephemeral }),
     })
     if (!isObject(result.thread) || typeof result.thread.id !== "string") throw failure("protocol_error")
+    // turn/start on an active thread can steer another caller's work instead of creating a turn.
+    const { status, turns } = result.thread
+    if (sessionId && ((isObject(status) && status.type === "active")
+      || (Array.isArray(turns) && turns.some(turn => isObject(turn) && turn.status === "inProgress")))) {
+      throw failure("session_gone", true)
+    }
     return result.thread.id
   },
   async submit(rpc, turn) {

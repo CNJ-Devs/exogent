@@ -117,4 +117,36 @@ describe("bidirectional permission requests", () => {
     await run({ ...turn, prompt: "limited" })
     expect(trace()[4]?.result).toEqual({ decision: "decline" })
   })
+
+  it("limits human-only command approvals to one decision", async () => {
+    const { run, trace } = fixture("codex", {
+      clientCapabilities: { experimentalApi: true, requiredHumanApproval: true }, onPermissionRequest: () => "allow_session",
+    })
+    await run({ ...turn, prompt: "human" })
+    expect(trace()[4]?.result).toEqual({ decision: "accept" })
+  })
+
+  it.each([true, false])("only forwards approval-only Codex elicitations (handler present %s)", async present => {
+    const handler = vi.fn<PermissionRequestHandler>(() => "allow_once")
+    const { run, trace } = fixture("codex", present ? { onPermissionRequest: handler } : {})
+    const events = await run({ ...turn, prompt: "elicitation" })
+    expect(events).toMatchObject([
+      { type: "turn_started" }, { type: "permission_request", toolName: "read" }, { type: "turn_completed" },
+    ])
+    expect(handler).toHaveBeenCalledTimes(present ? 1 : 0)
+    expect(trace().slice(4)).toEqual([
+      { id: "approval", result: present ? { action: "accept", content: {} } : { action: "decline" } },
+      { id: "form", result: { action: "decline" } },
+    ])
+  })
+
+  it.each([true, false])("answers legacy Codex command and patch approvals (handler present %s)", async present => {
+    const { run, trace } = fixture("codex", present ? { onPermissionRequest: () => "allow_session" } : {})
+    const events = await run({ ...turn, prompt: "legacy" })
+    expect(events.filter(event => event.type === "permission_request")).toHaveLength(2)
+    const decision = present ? "approved_for_session" : "abort"
+    expect(trace().slice(4)).toEqual([
+      { id: "execute", result: { decision } }, { id: "edit", result: { decision } },
+    ])
+  })
 })

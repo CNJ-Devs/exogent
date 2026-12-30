@@ -11,6 +11,32 @@ const input = { cwd: process.cwd(), profile: fake, options: auto }
 const oneshot = { ...native, executionMode: "oneshot" } as const
 
 describe("capability-aware routing", () => {
+  it.each(["close", "abort", "pre-abort"])("ends a waiting oneshot iterator on %s before submission", async action => {
+    const controller = new AbortController()
+    if (action === "pre-abort") controller.abort()
+    const session = createSession("codex", { ...input, signal: controller.signal })
+    const waiting = session[Symbol.asyncIterator]().next()
+    if (action === "close") await session.close()
+    else controller.abort()
+    expect((await waiting).done).toBe(true)
+    await expect(session.sendTurn(turn)).rejects.toThrow("closed")
+  })
+
+  it("cannot obtain native approval or control hooks from claimed oneshot capabilities", () => {
+    const custom = getBuiltinAdapter("custom")
+    const adapter = {
+      ...custom,
+      capabilitiesFor: () => ({ ...custom.capabilities, interactivePermission: true, midTurnSteer: true, nativeCancel: true }),
+    }
+    for (const options of [oneshot, auto]) {
+      for (const requiredCapabilities of [{ interactivePermission: true }, { midTurnSteer: true }, { nativeCancel: true }]) {
+        expect(() => createSession(adapter, { ...input, options, requiredCapabilities })).toThrow(UnsupportedCapabilityError)
+      }
+      expect(() => createSession(adapter, { ...input, options, onPermissionRequest: () => "deny" }))
+        .toThrow(UnsupportedCapabilityError)
+    }
+  })
+
   it.each(["claude", "opencode", "cursor", "custom"])("rejects native requests on %s before launch", kind => {
     const spawnTransport = vi.fn<SpawnTransport>()
     for (const settings of [

@@ -4,7 +4,7 @@ import { readUsage } from "../adapters/usage.js"
 import { failure, isObject } from "../core/errors.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
 import type { Params } from "./jsonrpc.js"
-import { createNativeSession, type Protocol } from "./runtime.js"
+import { clientInfo, createNativeSession, type Protocol } from "./runtime.js"
 import type { CreateSessionOptions, PermissionDecision, SessionTransport } from "./types.js"
 
 function acpError(reason: unknown) {
@@ -19,16 +19,15 @@ function permissionOutcome(options: unknown, decision: PermissionDecision): Para
   const cancelled = { outcome: { outcome: "cancelled" } }
   if (decision === "deny" || !Array.isArray(options)) return cancelled
   const ids = new Set<string>()
-  const choices = new Map<string, string>()
+  const choices = new Map<string, string | null>()
   for (const option of options) {
     if (!isObject(option) || typeof option.optionId !== "string" || !option.optionId.trim()
       || ids.has(option.optionId) || typeof option.kind !== "string") return cancelled
     ids.add(option.optionId)
-    if (choices.has(option.kind)) return cancelled
-    choices.set(option.kind, option.optionId)
+    choices.set(option.kind, choices.has(option.kind) ? null : option.optionId)
   }
   // ACP leaves the lifetime of allow_always to the agent. It can outlive this session.
-  const optionId = choices.get(decision) ?? choices.get("allow_once")
+  const optionId = choices.has(decision) ? choices.get(decision) : choices.get("allow_once")
   return optionId ? { outcome: { outcome: "selected", optionId } } : cancelled
 }
 
@@ -43,9 +42,7 @@ const acp: Protocol = {
   async open(rpc, config) {
     const { cwd, sessionId, clientCapabilities } = config
     try {
-      const hello = await rpc.request("initialize", {
-        protocolVersion: 1, clientCapabilities, clientInfo: { name: "exogent", version: "0.1.0" },
-      })
+      const hello = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities, clientInfo })
       if (hello.protocolVersion !== 1) throw failure("protocol_error")
       if (sessionId && !(isObject(hello.agentCapabilities) && hello.agentCapabilities.loadSession === true)) {
         throw new UnsupportedCapabilityError("loadSession")
@@ -70,11 +67,11 @@ const acp: Protocol = {
       throw acpError(reason)
     }
   },
-  async submit(rpc, turn) {
-    // Unlike turn/start, this response is the terminal event, not a submission receipt.
+  async submit(rpc, turn, timeoutMs) {
+    // The prompt RPC stays pending until the terminal event. Submission must return immediately.
     void rpc.request("session/prompt", {
       sessionId: turn.sessionId, prompt: [{ type: "text", text: turn.input.prompt }],
-    }, 30 * 60_000).then(result => {
+    }, timeoutMs ?? 30 * 60_000).then(result => {
       Object.assign(turn.usage, readUsage(result))
       switch (result.stopReason) {
         case "end_turn": return turn.complete()
@@ -108,7 +105,7 @@ const acp: Protocol = {
       case "plan_update": return turn.progress("Plan updated")
       case "progress": return turn.progress(firstString(update.message, update.title) ?? "Working")
       case "usage_update": Object.assign(turn.usage, readUsage(update)); break
-      case "error": return turn.fail(update.error ?? update)
+      case "error": throw acpError(update.error ?? update)
     }
   },
   async request(turn, message) {

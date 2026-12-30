@@ -31,7 +31,7 @@ export class JsonRpc {
   private stderr = ""
 
   constructor(spec: SpawnSpec, transport: SpawnTransport | undefined, private readonly versioned: boolean,
-    private readonly handlers: Handlers, private readonly requestTimeoutMs = 30_000) {
+    private readonly handlers: Handlers, readonly requestTimeoutMs = 30_000) {
     const child = this.child = spawnProcessGroup(spec, transport)
     const failed = (reason?: unknown) => {
       if (!this.stopping) handlers.failed(this.stderr || reason)
@@ -72,7 +72,10 @@ export class JsonRpc {
     return new Promise((resolve, reject) => {
       const id = this.nextId++
       this.write({ id, method, params })
-      const timer = setTimeout(() => this.handlers.failed(failure("protocol_error")), timeoutMs)
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(failure("protocol_error"))
+      }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
     })
   }
