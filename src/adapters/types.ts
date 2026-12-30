@@ -1,4 +1,4 @@
-import type { AdapterCapabilities, AttachMcpServerSpec, SessionOptions, TurnInput, UsageMetrics } from "../contracts/index.js"
+import type { AdapterCapabilities, AttachMcpServerSpec, ExogentError, SessionOptions, TurnInput, UsageMetrics } from "../contracts/index.js"
 import type { SpawnSpec, SpawnTransport } from "../process/index.js"
 import type { SingletonFlag } from "../core/index.js"
 import type { IsolatedAppConfig } from "../isolation/types.js"
@@ -58,6 +58,13 @@ export interface HealthCheckResult {
   quotaSummary?: string
 }
 
+export interface PreflightInput {
+  cwd: string
+  profile?: AdapterProfile
+}
+
+export type PreflightResult = { ok: true } | { ok: false; error: ExogentError }
+
 export interface CreateSessionInput extends LaunchOptions {
   profile: AdapterProfile
   cwd: string
@@ -107,6 +114,8 @@ export interface OneshotCliAdapter {
   readonly capabilities: AdapterCapabilities
   readonly supportsMcp?: boolean
   readonly acceptsPlainText?: boolean
+  /** Additional local checks after cwd validation. Never launch a process or change caller options. */
+  preflight?(input: PreflightInput): PreflightResult
   capabilitiesFor?(profile: AdapterProfile, sessionId?: string): AdapterCapabilities
   buildInvocation(context: InvocationContext): CliInvocation
   /** A retry notification can be superseded by a definitive turn outcome. */

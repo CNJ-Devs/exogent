@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { accessSync, constants, statSync } from "node:fs"
 import { resolve } from "node:path"
 import { Readable } from "node:stream"
 import type { AgentEvent, ExogentSession, TransientHandle, TurnInput } from "../contracts/index.js"
@@ -7,7 +8,25 @@ import { captureProcessStartTime } from "../process/index.js"
 import { runCli, scopedServers, sessionEnvironment } from "./child.js"
 import { InvocationFiles } from "./files.js"
 import { TurnOutput } from "./output.js"
-import type { CreateSessionInput, OneshotCliAdapter } from "./types.js"
+import type { CreateSessionInput, OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
+
+export function preflightWorkspace(adapter: OneshotCliAdapter, input: PreflightInput): PreflightResult {
+  let cwd: string
+  try {
+    cwd = input.cwd && resolve(input.cwd)
+    if (!cwd || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return invalidCwd()
+    accessSync(cwd, constants.X_OK)
+  } catch (reason) {
+    const code = (reason as NodeJS.ErrnoException).code
+    if (code !== "EACCES" && code !== "EPERM") return invalidCwd()
+    return { ok: false, error: { code: "permission_denied", message: "Choose an accessible working directory.", retryable: false } }
+  }
+  return adapter.preflight?.({ cwd, profile: input.profile ?? {} }) ?? { ok: true }
+}
+
+function invalidCwd(): PreflightResult {
+  return { ok: false, error: { code: "process_failed", message: "Set cwd to an existing directory.", retryable: false } }
+}
 
 /** One submission and one finite event stream. Continue by passing the reported sessionId to a new invocation. */
 export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSessionInput): ExogentSession {
