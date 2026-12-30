@@ -36,7 +36,7 @@ if (args[0] === "--version") {
   process.stdout.write("opencode/free")
 } else if (["login status", "auth status", "auth list", "usage --json", "status", "probe"].includes(args.join(" "))) {
   emit({ loggedIn: authenticated })
-} else if (args[1] === "--stdio") {
+} else if (args[0] === "acp" || (args[0] === "app-server" && args[1] === "--stdio")) {
   const acp = args[0] === "acp"
   const send = frame => emit(acp ? { jsonrpc: "2.0", ...frame } : frame)
   for await (const line of createInterface({ input: process.stdin })) {

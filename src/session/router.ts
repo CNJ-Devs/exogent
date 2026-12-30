@@ -1,11 +1,20 @@
-import { createOneshotSession, getBuiltinAdapter, type OneshotCliAdapter } from "../adapters/index.js"
+import { createHash } from "node:crypto"
+import { join, resolve } from "node:path"
+import { scopedServers, sessionEnvironment } from "../adapters/child.js"
+import { createAdapterRegistry, createOneshotSession, type OneshotCliAdapter } from "../adapters/index.js"
+import type { AdapterCapabilities } from "../contracts/index.js"
+import { isObject } from "../core/errors.js"
 import { assertCapabilities, UnsupportedCapabilityError } from "../core/index.js"
-import { createAcpSession } from "./acp.js"
-import { createCodexAppServerSession } from "./codex-app-server.js"
-import { requirements } from "./runtime.js"
-import type { CreateSessionOptions, SessionTransport } from "./types.js"
+import { acp } from "./acp.js"
+import { codex } from "./codex-app-server.js"
+import { launchSpec } from "./launch.js"
+import { createNativeSession, requirements, type NativeCandidate, type Protocol } from "./runtime.js"
+import type { CreateSessionOptions, SessionLaunchSpec, SessionRoute, SessionTransport } from "./types.js"
 
-function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions): SessionTransport {
+const adapters = createAdapterRegistry()
+const nativeAcp = new Set(["antigravity", "opencode", "cursor"])
+
+function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions, route: SessionRoute, scope: string): SessionTransport {
   const session = createOneshotSession(adapter, input)
   assertCapabilities(session.capabilities, requirements(input))
   const { signal } = input
@@ -22,6 +31,11 @@ function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions): Sessi
   if (signal?.aborted) abort()
   else signal?.addEventListener("abort", abort, { once: true })
   const transport: SessionTransport = {
+    route,
+    get binding() {
+      const sessionId = session.handle?.sessionId
+      if (sessionId && !sessionId.startsWith("pending:")) return { ...route, scope, sessionId }
+    },
     capabilities: session.capabilities,
     async sendTurn(turn) {
       if (closing) throw new Error("Session is closed")
@@ -41,24 +55,157 @@ function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions): Sessi
   return Object.defineProperty(transport, "handle", { enumerable: true, get: () => session.handle })
 }
 
+function scopeKey(input: CreateSessionOptions, route: SessionRoute, launch: SessionLaunchSpec) {
+  const { profileId, profile, isolation, envOverrides, options } = input
+  const scope = [route, profileId, input.cwd, options.trustProfile, isolation, profile,
+    profile.sandbox ?? input.sandbox ?? "workspace-write",
+    envOverrides, options.attachMcpServers ?? [], launch]
+  // Object key order may change in storage. An explicit env deletion must remain distinct from omission.
+  const data = JSON.stringify(scope, (_, value) => isObject(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value ?? null)
+  return createHash("sha256").update(data).digest("hex")
+}
+
+interface NativeChoice {
+  protocol: Protocol
+  source: SessionRoute["source"]
+  defaultArgs?: readonly string[]
+}
+
+function nativeChoices(agentId: string, input: CreateSessionOptions) {
+  const choices: NativeChoice[] = []
+  const { transport, launch, acpBridge, sessionId, resume } = input
+  const selected = transport ?? resume?.transport
+  // A saved protocol alone cannot distinguish an App Server override from an alternate ACP launch.
+  const appLaunch = launch && (transport === codex.transport
+    || (resume?.transport === codex.transport && resume.source === "launch"))
+  if (agentId === "codex" || appLaunch) {
+    // Ephemeral is a thread/start setting. A persisted thread cannot be resumed as ephemeral.
+    const protocol = sessionId ? { ...codex, capabilities: Object.freeze({ ...codex.capabilities, ephemeral: false }) } : codex
+    choices.push({ protocol, source: appLaunch ? "launch" : "profile", defaultArgs: ["app-server", "--stdio"] })
+  }
+  if (launch) choices.push({ protocol: acp, source: "launch" })
+  else if (nativeAcp.has(agentId)) choices.push({ protocol: acp, source: "profile", defaultArgs: ["acp"] })
+  else if (selected === acp.transport && input.profile.command && !acpBridge) {
+    choices.push({ protocol: acp, source: "profile" })
+  }
+  if (acpBridge) choices.push({ protocol: acp, source: "acpBridge" })
+  return choices.filter(choice => (selected === undefined || choice.protocol.transport === selected)
+    && (!resume || resume.source === choice.source))
+}
+
+function snapshot(input: CreateSessionOptions, agentId: string): CreateSessionOptions {
+  const { signal, spawnTransport, onPermissionRequest, isTransportAvailable, ...data } = input
+  const config = { ...input, ...structuredClone(data), cwd: resolve(input.cwd) }
+  const { resume, sessionId, transport } = config
+  for (const spec of [config.launch, config.acpBridge]) {
+    if (spec !== undefined && !isObject(spec)) throw new TypeError("Invalid session launch")
+  }
+  if (transport !== undefined && transport !== "oneshot" && transport !== "acp-v1" && transport !== "codex-app-server") {
+    throw new UnsupportedCapabilityError("transport")
+  }
+  if (resume !== undefined) {
+    if (!resume || resume.agentId !== agentId || typeof resume.sessionId !== "string" || !resume.transport
+      || (sessionId !== undefined && sessionId !== resume.sessionId)
+      || (transport !== undefined && transport !== resume.transport)) throw new UnsupportedCapabilityError("resume")
+    config.sessionId = resume.sessionId
+  }
+  if (config.sessionId !== undefined && !config.sessionId.trim()) throw new TypeError("Missing session ID")
+  return config
+}
+
 export function createSession(adapterOrKind: OneshotCliAdapter | string, input: CreateSessionOptions): SessionTransport {
-  const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
-  const { executionMode } = input.options
-  const required = requirements(input)
+  const agentId = typeof adapterOrKind === "string" ? adapterOrKind : adapterOrKind.kind
+  if (!agentId.trim()) throw new TypeError("Missing agent ID")
+  const adapter = typeof adapterOrKind === "string" ? adapters.get(agentId) : adapterOrKind
+  const config = snapshot(input, agentId)
+  const { options, profile, resume, sessionId, isTransportAvailable } = config
+  const mode = options.executionMode
+  if (mode !== "session" && mode !== "oneshot" && mode !== "auto") throw new UnsupportedCapabilityError(mode)
+  const explicit = config.transport ?? resume?.transport
+  const required = requirements(config)
   const interactive = (["interactivePermission", "midTurnSteer", "nativeCancel"] as const).find(key => required[key])
-  const native = adapter.kind === "codex" ? createCodexAppServerSession
-    : adapter.kind === "antigravity" ? createAcpSession : undefined
-  if (executionMode === "session" && !native) throw new UnsupportedCapabilityError("session")
-  if (interactive && (executionMode === "oneshot" || !native)) throw new UnsupportedCapabilityError(interactive)
-  if (executionMode === "oneshot" || (executionMode === "auto" && !interactive)) {
+  const pinned = explicit !== undefined || sessionId !== undefined
+  let unsupported: UnsupportedCapabilityError | undefined
+
+  function eligible(route: SessionRoute, capabilities: AdapterCapabilities, launch: SessionLaunchSpec) {
+    const scope = scopeKey(config, route, launch)
+    if (resume && (resume.source !== route.source || resume.scope !== scope)) throw new UnsupportedCapabilityError("resume")
     try {
-      return oneshot(adapter, input)
+      assertCapabilities(capabilities, { ...required, executionMode: route.transport === "oneshot" ? "oneshot" : "session" })
     } catch (reason) {
-      if (executionMode !== "auto" || !native || !(reason instanceof UnsupportedCapabilityError)) throw reason
+      if (!(reason instanceof UnsupportedCapabilityError)) throw reason
+      unsupported = reason
+      return
     }
+    if (isTransportAvailable) {
+      const available = isTransportAvailable(route)
+      if (typeof available !== "boolean") throw new TypeError("Expected a preflight availability decision")
+      if (!available) {
+        unsupported = new UnsupportedCapabilityError(route.transport)
+        return
+      }
+    }
+    unsupported = undefined
+    return scope
   }
-  if (!native || (executionMode !== "session" && executionMode !== "auto")) {
-    throw new UnsupportedCapabilityError(executionMode)
+
+  const onlyOneshot = mode === "oneshot" || explicit === "oneshot"
+  if (interactive && onlyOneshot) throw new UnsupportedCapabilityError(interactive)
+  const canAttach = !options.attachMcpServers?.length || adapter?.supportsMcp
+  const hasOneshot = !!(adapter?.capabilities.oneshot && (profile.command ?? adapter.command))
+  if (mode !== "session" && (explicit === undefined || explicit === "oneshot") && !interactive && adapter
+    && canAttach && (profile.command ?? adapter.command)) {
+    const route = Object.freeze({ agentId, transport: "oneshot", source: "profile" } as const)
+    const capabilities = adapter.capabilitiesFor?.(profile, sessionId) ?? adapter.capabilities
+    const scope = eligible(route, capabilities, { command: profile.command ?? adapter.command })
+    if (scope) return oneshot(adapter, config, route, scope)
+    if (pinned) throw unsupported ?? new UnsupportedCapabilityError("oneshot")
   }
-  return native({ ...input, profile: { command: adapter.command, ...input.profile } })
+  if (onlyOneshot) throw unsupported ?? new UnsupportedCapabilityError(canAttach ? "oneshot" : "attachMcpServers")
+
+  const choices = nativeChoices(agentId, config)
+  const servers = scopedServers(options, !!config.isolation)
+  function next(): NativeCandidate | undefined {
+    while (choices.length) {
+      const { protocol, source, defaultArgs } = choices.shift()!
+      const route = Object.freeze({ agentId, transport: protocol.transport, source })
+      const override = source === "profile" ? undefined : config[source]
+      const launch = override ? launchSpec(override.command, override.args, override.env)
+        : launchSpec(profile.command ?? adapter?.command, [...profile.commandArgs ?? [], ...defaultArgs ?? []])
+      const managed = protocol.mcpArgs?.(servers) ?? []
+      if (!override && agentId === "antigravity" && config.isolation) {
+        managed.push("--app-data-dir", join(config.isolation.profileDir, "antigravity"))
+      }
+      const args = [...launch.args, ...managed, ...(override ? [] : profile.extraArgs ?? [])]
+      const scope = eligible(route, protocol.capabilities, { ...launch, args })
+      if (scope) {
+        // Only caller-supplied arguments are subject to the unmanaged configuration guard.
+        const environment = sessionEnvironment(agentId, { ...config, profile: {
+          ...profile, env: { ...launch.env, ...profile.env }, extraArgs: [...launch.args, ...profile.extraArgs ?? []],
+        } }, config.cwd)
+        const capabilities = hasOneshot ? protocol.capabilities : Object.freeze({ ...protocol.capabilities, oneshot: false })
+        return {
+          route, protocol: { ...protocol, capabilities }, scope,
+          prepare: () => ({ command: launch.command, args, cwd: config.cwd, ...environment.prepare() }),
+        }
+      }
+      if (pinned) break
+    }
+    if (unsupported) throw unsupported
+  }
+  const first = next()
+  if (!first) throw new UnsupportedCapabilityError(explicit ?? interactive ?? "session")
+  return createNativeSession(config, first, pinned ? undefined : next)
+}
+
+export function createAcpSession(input: CreateSessionOptions & { agentId?: string }): SessionTransport {
+  if (input.transport !== undefined && input.transport !== acp.transport) throw new UnsupportedCapabilityError(input.transport)
+  const agentId = input.agentId ?? input.resume?.agentId ?? (input.launch ? "custom" : "antigravity")
+  return createSession(agentId, { ...input, transport: "acp-v1" })
+}
+
+export function createCodexAppServerSession(input: CreateSessionOptions): SessionTransport {
+  if (input.transport !== undefined && input.transport !== codex.transport) throw new UnsupportedCapabilityError(input.transport)
+  return createSession("codex", { ...input, transport: "codex-app-server" })
 }

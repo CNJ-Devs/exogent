@@ -1,10 +1,17 @@
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import { getBuiltinAdapter } from "../../src/adapters/index.js"
 import { UnsupportedCapabilityError } from "../../src/core/index.js"
-import type { SpawnTransport } from "../../src/process/index.js"
-import { createSession, type CreateSessionOptions } from "../../src/session/index.js"
+import { captureProcessStartTime, type SpawnTransport } from "../../src/process/index.js"
+import {
+  createAcpSession, createCodexAppServerSession, createSession, type CreateSessionOptions, type SessionRoute,
+} from "../../src/session/index.js"
 import { collect, fake, lines } from "../adapters/helpers.js"
+import { fixture as isolated } from "../isolation/helpers.js"
 import { fixture, native, turn } from "./helpers.js"
+
+vi.mock("../../src/process/index.js", { spy: true })
 
 const auto = { ...native, executionMode: "auto" } as const
 const input = { cwd: process.cwd(), profile: fake, options: auto }
@@ -37,7 +44,7 @@ describe("capability-aware routing", () => {
     }
   })
 
-  it.each(["claude", "opencode", "cursor", "custom"])("rejects native requests on %s before launch", kind => {
+  it.each(["claude", "custom"])("rejects native requests on %s before launch", kind => {
     const spawnTransport = vi.fn<SpawnTransport>()
     for (const settings of [
       { options: native }, { requiredCapabilities: { midTurnSteer: true } },
@@ -137,7 +144,8 @@ describe("capability-aware routing", () => {
       expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
       expect(transport).toHaveBeenCalledTimes(1)
       expect(transport.mock.calls[0]?.[0]).toMatchObject({
-        cwd: process.cwd(), args: [expect.stringContaining("fake-server.mjs"), command, "--stdio", "--extra"],
+        cwd: process.cwd(), args: [expect.stringContaining("fake-server.mjs"), command,
+          ...kind === "codex" ? ["--stdio"] : [], "--extra"],
         envOverrides: { MARKER: "override" },
       })
     })
@@ -154,5 +162,374 @@ describe("capability-aware routing", () => {
       expect(() => createSession("codex", { ...config, requestTimeoutMs: invalid })).toThrow(RangeError)
     }
     expect(spawnTransport).not.toHaveBeenCalled()
+  })
+})
+
+const server = fileURLToPath(new URL("./fake-server.mjs", import.meta.url))
+const acpBridge = { command: process.execPath, args: [server, "acp"], env: { BRIDGE: "yes" } }
+const missing = "missing-exogent-session-executable"
+
+describe("preflight transport selection", () => {
+  it("uses only an explicit transport, even when another capable route is available", async () => {
+    const isTransportAvailable = vi.fn(() => false)
+    for (const transport of ["oneshot", "codex-app-server", "acp-v1"] as const) {
+      expect(() => createSession("codex", {
+        ...input, transport, launch: acpBridge, acpBridge, isTransportAvailable,
+      })).toThrow(UnsupportedCapabilityError)
+      expect(isTransportAvailable).toHaveBeenCalledExactlyOnceWith({ agentId: "codex", transport, source: transport === "oneshot" ? "profile" : "launch" })
+      isTransportAvailable.mockClear()
+    }
+    const { run, session, trace } = fixture("codex", { options: auto, transport: "acp-v1", launch: acpBridge })
+    expect(session.route?.transport).toBe("acp-v1")
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(trace().map(frame => frame.method)).toEqual(["initialize", "session/new", "session/prompt"])
+  })
+
+  it("rejects conflicting direct factories, mode constraints and unknown selectors", () => {
+    expect(() => createAcpSession({ ...input, transport: "codex-app-server" })).toThrow(UnsupportedCapabilityError)
+    expect(() => createCodexAppServerSession({ ...input, transport: "acp-v1" })).toThrow(UnsupportedCapabilityError)
+    expect(() => createSession("codex", { ...input, options: native, transport: "oneshot" }))
+      .toThrow(UnsupportedCapabilityError)
+    expect(() => createSession("codex", { ...input, options: oneshot, transport: "codex-app-server" }))
+      .toThrow(UnsupportedCapabilityError)
+    for (const transport of ["", "unknown", null] as const) {
+      expect(() => createSession("codex", { ...input, transport: transport as never })).toThrow(UnsupportedCapabilityError)
+    }
+  })
+
+  it.each(["interactivePermission", "midTurnSteer", "nativeCancel"])(
+    "never downgrades a required %s to oneshot or an incapable bridge", key => {
+      const spawnTransport = vi.fn<SpawnTransport>()
+      const requiredCapabilities = { [key]: true }
+      for (const settings of [{ options: oneshot }, { transport: "oneshot" as const }]) {
+        expect(() => createSession("codex", {
+          ...input, ...settings, acpBridge, requiredCapabilities, spawnTransport,
+        })).toThrow(UnsupportedCapabilityError)
+      }
+      expect(spawnTransport).not.toHaveBeenCalled()
+    })
+
+  it.each(["opencode", "cursor"])("rejects unsupported steering on %s before launch", agent => {
+    const spawnTransport = vi.fn<SpawnTransport>()
+    expect(() => createSession(agent, {
+      ...input, acpBridge, requiredCapabilities: { midTurnSteer: true }, spawnTransport,
+    })).toThrow(UnsupportedCapabilityError)
+    expect(spawnTransport).not.toHaveBeenCalled()
+  })
+
+  it("uses a permitted bridge only if it meets every session requirement", async () => {
+    const isTransportAvailable = vi.fn((route: SessionRoute) => route.source === "acpBridge")
+    const { session, run } = fixture("codex", {
+      acpBridge, isTransportAvailable, requiredCapabilities: { nativeCancel: true, interactivePermission: true },
+    })
+    expect(session.route).toEqual({ agentId: "codex", transport: "acp-v1", source: "acpBridge" })
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(isTransportAvailable.mock.calls.map(([route]) => route.transport)).toEqual(["codex-app-server", "acp-v1"])
+    for (const requiredCapabilities of [{ midTurnSteer: true }, { outputSchema: true }, { ephemeral: true }]) {
+      expect(() => createSession("codex", { ...input, options: native, acpBridge, isTransportAvailable, requiredCapabilities }))
+        .toThrow(UnsupportedCapabilityError)
+    }
+    expect(() => createSession("codex", { ...input, options: native, isTransportAvailable }))
+      .toThrow(UnsupportedCapabilityError)
+  })
+
+  it("prefers oneshot in auto and can exclude it before submission", async () => {
+    const isTransportAvailable = vi.fn((route: SessionRoute) => route.transport !== "oneshot")
+    const { session, run } = fixture("codex", { options: auto, acpBridge, isTransportAvailable })
+    expect(session.route?.transport).toBe("codex-app-server")
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(isTransportAvailable.mock.calls.map(([route]) => route.transport)).toEqual(["oneshot", "codex-app-server"])
+    const spawnTransport = vi.fn<SpawnTransport>((spec, launch) => launch(spec))
+    const once = createSession("codex", {
+      ...input, acpBridge, spawnTransport, envOverrides: { STDERR: "Unsupported option", EXIT_CODE: "1" },
+    })
+    expect(once.route?.transport).toBe("oneshot")
+    await once.sendTurn(turn)
+    expect((await collect(once)).at(-1)).toMatchObject({ type: "error", error: { code: "unsupported_capability" } })
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([0, 1, 2])("selects interactive auto candidate %i in native, ACP, bridge order", async index => {
+    const isTransportAvailable = vi.fn(() => isTransportAvailable.mock.calls.length > index)
+    const { session, run } = fixture("codex", {
+      options: auto, requiredCapabilities: { nativeCancel: true }, isTransportAvailable, acpBridge,
+      launch: { command: process.execPath, args: [server, "--acp"] },
+    })
+    const routes = [
+      { agentId: "codex", transport: "codex-app-server", source: "profile" },
+      { agentId: "codex", transport: "acp-v1", source: "launch" },
+      { agentId: "codex", transport: "acp-v1", source: "acpBridge" },
+    ]
+    expect(session.route).toEqual(routes[index])
+    expect(isTransportAvailable.mock.calls.flat()).toEqual(routes.slice(0, index + 1))
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+  })
+
+  it("does not interpret caller errors as transport unavailability", () => {
+    const error = new UnsupportedCapabilityError("isolated-app")
+    const isTransportAvailable = vi.fn(() => { throw error })
+    expect(() => createSession("codex", { ...input, acpBridge, isTransportAvailable })).toThrow(error)
+    expect(isTransportAvailable).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("live preflight and replay boundary", () => {
+  it.each([true, false])("can replace a missing App Server before open (synchronous %s)", async synchronous => {
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => {
+      if (spec.command === missing && synchronous) {
+        throw Object.assign(new Error("absent"), { code: "ENOENT", path: missing, syscall: "spawn " + missing })
+      }
+      return start(spec)
+    })
+    const { session, run, trace } = fixture("codex", {
+      profile: { command: missing }, acpBridge, spawnTransport, requiredCapabilities: { nativeCancel: true },
+    })
+    expect(session.capabilities.midTurnSteer).toBe(true)
+    expect((await run()).at(-1)).toMatchObject({ output: turn.prompt + "!" })
+    expect(session.route).toEqual({ agentId: "codex", transport: "acp-v1", source: "acpBridge" })
+    expect(session.capabilities.midTurnSteer).toBe(false)
+    expect(session.steer).toBeUndefined()
+    expect((await run({ ...turn, turnId: "next" })).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(spawnTransport.mock.calls.map(([spec]) => spec.command)).toEqual([missing, process.execPath])
+    expect(trace().map(frame => frame.method)).toEqual(["initialize", "session/new", "session/prompt", "session/prompt"])
+  })
+
+  it("reaches a permitted bridge once after missing native and ACP executables in the same Codex profile", async () => {
+    const { cwd, isolation, profileDir } = isolated("codex")
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const onPermissionRequest = vi.fn(() => "deny" as const)
+    const bridge = structuredClone(acpBridge)
+    const { session, run, trace } = fixture("codex", {
+      cwd, isolation, spawnTransport, onPermissionRequest, options: { ...auto, trustProfile: "isolated-app" },
+      profile: { command: missing, env: { ACCOUNT: "A" } }, launch: { command: missing + "-acp" }, acpBridge: bridge,
+    })
+    bridge.args.push("changed")
+    expect((await run({ ...turn, prompt: "permissions" })).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(session.binding).toMatchObject({ agentId: "codex", transport: "acp-v1", source: "acpBridge" })
+    expect(onPermissionRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ adapter: "codex" }))
+    expect(spawnTransport.mock.calls.map(([spec]) => spec.command)).toEqual([missing, missing + "-acp", process.execPath])
+    for (const [spec] of spawnTransport.mock.calls) {
+      expect(spec).toMatchObject({
+        clearEnv: true, envOverrides: { ACCOUNT: "A", CODEX_HOME: join(profileDir, "codex") },
+      })
+    }
+    expect(spawnTransport.mock.calls[2]![0].args).toEqual(acpBridge.args)
+    expect(trace().filter(frame => frame.method === "session/prompt")).toHaveLength(1)
+  })
+
+  it.each([
+    { code: "ENOENT", syscall: "open", path: "sandbox-policy.json" }, { code: "ENOENT" },
+    { code: "ENOENT", syscall: "spawn wrapper", path: "wrapper" }, { code: "EACCES" },
+  ])("never replaces a failed sandbox wrapper for %j", async error => {
+    const spawnTransport = vi.fn<SpawnTransport>(() => { throw Object.assign(new Error("private"), error) })
+    const { run } = fixture("codex", {
+      options: { ...native, trustProfile: "external-sandbox" }, spawnTransport, acpBridge,
+    })
+    expect((await run()).at(-1)).toMatchObject({ type: "error" })
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not treat a missing working directory as a missing executable", async () => {
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const { run } = fixture("codex", { cwd: join(process.cwd(), missing), spawnTransport, acpBridge })
+    expect((await run()).at(-1)).toMatchObject({ type: "error" })
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["bad-capabilities", "bad-load", "bad-mcp", "bad-http"])(
+    "treats %s as a protocol error before considering bridge fallback", async scenario => {
+      const { cwd, isolation } = isolated("opencode")
+      const { run, pids, trace } = fixture("opencode", {
+        cwd, isolation, acpBridge, envOverrides: { SCENARIO: scenario },
+        options: { ...native, trustProfile: "isolated-app",
+          attachMcpServers: [{ name: "tools", type: "http", url: "https://example.invalid" }] },
+      })
+      expect((await run()).at(-1)).toMatchObject({ type: "error", error: { code: "protocol_error" } })
+      expect(pids).toHaveLength(1)
+      expect(trace().map(frame => frame.method)).toEqual(["initialize"])
+    })
+
+  it("keeps agent isolation and scoped MCP across a handshake capability mismatch", async () => {
+    const { cwd, isolation, profileDir } = isolated("opencode")
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const servers = [{ name: "tools", type: "http", url: "https://example.invalid/tools" }] as const
+    const { session, run, trace } = fixture("opencode", {
+      cwd, isolation, spawnTransport, options: { ...native, trustProfile: "isolated-app", attachMcpServers: servers },
+      acpBridge: { ...acpBridge, env: { SCENARIO: "http" } },
+    })
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(session.route?.source).toBe("acpBridge")
+    expect(spawnTransport).toHaveBeenCalledTimes(2)
+    for (const [spec] of spawnTransport.mock.calls) {
+      expect(spec.clearEnv).toBe(true)
+      expect(spec.envOverrides).toMatchObject({
+        OPENCODE_CONFIG_DIR: join(profileDir, "opencode"), OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+        OPENCODE_DISABLE_DEFAULT_PLUGINS: "1", HOME: join(profileDir, "home"),
+      })
+      expect(spec.envOverrides).not.toHaveProperty("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+    }
+    expect(trace().map(frame => frame.method)).toEqual(["initialize", "initialize", "session/new", "session/prompt"])
+    expect(trace()[2]?.params?.mcpServers).toEqual([{ ...servers[0], headers: [] }])
+  })
+
+  it.each([
+    { transport: "codex-app-server" as const }, { sessionId: "original" },
+    { requiredCapabilities: { midTurnSteer: true } },
+  ])("fails closed on a missing binary for %j", async settings => {
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const { run } = fixture("codex", { ...settings, spawnTransport, acpBridge, profile: { command: missing } })
+    expect((await run()).at(-1)).toMatchObject({ type: "error" })
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not drop turn-specific requirements when the primary is missing", async () => {
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const { run } = fixture("codex", { spawnTransport, acpBridge, profile: { command: missing } })
+    expect((await run({ ...turn, outputSchema: {} })).at(-1))
+      .toMatchObject({ type: "error", error: { code: "unsupported_capability" } })
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["auth", "needs_auth"], ["quota", "quota_exhausted"], ["denied", "permission_denied"],
+    ["stall", "protocol_error"], ["wrong-version", "protocol_error"], ["open-failed", "unsupported_capability"],
+  ])("does not retry ACP setup for %s", async (scenario, code) => {
+    const { run, trace, pids } = fixture("antigravity", {
+      acpBridge, envOverrides: { SCENARIO: scenario }, ...(scenario === "stall" && { requestTimeoutMs: 250 }),
+    })
+    expect((await run()).at(-1)).toMatchObject({ type: "error", error: { code } })
+    expect(pids).toHaveLength(1)
+    expect(trace().map(frame => frame.method)).toEqual(scenario === "open-failed" ? ["initialize", "session/new"] : ["initialize"])
+  })
+
+  it.each([["codex", "failed"], ["antigravity", "failed"], ["codex", "invalid"], ["antigravity", "crash"]])(
+    "never replays a submitted %s prompt after %s", async (kind, prompt) => {
+      const { run, trace, pids } = fixture(kind, { acpBridge })
+      expect((await run({ ...turn, prompt })).at(-1)).toMatchObject({ type: "error" })
+      expect(pids).toHaveLength(1)
+      expect(trace().filter(frame => frame.method === "turn/start" || frame.method === "session/prompt")).toHaveLength(1)
+    })
+})
+
+describe("resume pinning", () => {
+  it("resumes the original App Server alongside a configured ACP launch and pins effective profile settings", async () => {
+    let original!: CreateSessionOptions
+    const { session, run, trace } = fixture("codex", { launch: acpBridge, sandbox: "read-only" }, config => {
+      original = { ...config, profile: { ...config.profile, extraArgs: ["--profile", "A"] } }
+      return createSession("codex", original)
+    })
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    const resume = session.binding!
+    expect(resume).toMatchObject({ transport: "codex-app-server", source: "profile" })
+    await session.close()
+    const next = createSession("codex", { ...original, options: auto, resume })
+    try {
+      await next.sendTurn(turn)
+      expect(next.binding).toEqual(resume)
+      expect(trace().filter(frame => frame.method === "thread/resume")).toHaveLength(1)
+    } finally {
+      await next.close()
+    }
+    const spawnTransport = vi.fn<SpawnTransport>()
+    for (const overrides of [
+      { sandbox: "danger-full-access" as const },
+      { profile: { ...original.profile, extraArgs: ["--profile", "B"] } },
+      { transport: "codex-app-server" as const,
+        launch: { command: process.execPath, args: [server, "app-server", "--stdio"] } },
+    ]) {
+      expect(() => createSession("codex", { ...original, ...overrides, resume, spawnTransport }))
+        .toThrow(UnsupportedCapabilityError)
+    }
+    expect(spawnTransport).not.toHaveBeenCalled()
+  })
+
+  it("round-trips an auto bridge binding without exposing credentials or retrying a restored primary", async () => {
+    let original!: CreateSessionOptions
+    const { session, run, trace } = fixture("codex", {
+      acpBridge, profileId: "account-a", envOverrides: { TOKEN: "sensitive" },
+    }, config => {
+      original = config
+      return createSession("codex", { ...config, isTransportAvailable: route => route.source === "acpBridge" })
+    })
+    expect(session.binding).toBeUndefined()
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    await session.close()
+    const serialized = JSON.stringify(session.binding)
+    expect(serialized).not.toContain("sensitive")
+    const resume = JSON.parse(serialized)
+    expect(resume).toMatchObject({ agentId: "codex", transport: "acp-v1", source: "acpBridge", sessionId: "acp-session" })
+    const isTransportAvailable = vi.fn(() => true)
+    const config = { ...original, options: auto, resume, isTransportAvailable }
+    const next = createSession("codex", config)
+    try {
+      await next.sendTurn(turn)
+      for await (const event of next) {
+        if (event.type === "turn_completed" || event.type === "error") {
+          expect(event).toMatchObject({ type: "turn_completed" })
+          break
+        }
+      }
+      expect(next.binding).toEqual(resume)
+      expect(isTransportAvailable).toHaveBeenCalledExactlyOnceWith(next.route)
+      expect(trace().map(frame => frame.method)).toEqual([
+        "initialize", "session/new", "session/prompt", "initialize", "session/load", "session/prompt",
+      ])
+    } finally {
+      await next.close()
+    }
+    const spawnTransport = vi.fn<SpawnTransport>()
+    for (const overrides of [
+      { sessionId: "wrong-id" }, { profileId: "account-b" }, { transport: "codex-app-server" as const },
+      { profile: { ...config.profile, env: { ACCOUNT: "other" } } }, { envOverrides: { TOKEN: "other" } },
+      { acpBridge: { ...acpBridge, command: "other" } }, { isolation: { profileDir: "/another-profile" } },
+      { options: { ...auto, trustProfile: "external-sandbox" as const } }, { options: oneshot },
+      { requiredCapabilities: { midTurnSteer: true } }, { isTransportAvailable: () => false },
+    ]) {
+      expect(() => createSession("codex", { ...config, ...overrides, spawnTransport })).toThrow(UnsupportedCapabilityError)
+    }
+    expect(() => createSession("claude", { ...config, spawnTransport })).toThrow(UnsupportedCapabilityError)
+    expect(spawnTransport).not.toHaveBeenCalled()
+  })
+
+  it("does not reseat an unavailable native resume or switch an explicit ACP launch to a bridge", async () => {
+    const isTransportAvailable = vi.fn(() => false)
+    expect(() => createSession("codex", {
+      ...input, options: native, sessionId: "original", acpBridge, isTransportAvailable,
+    })).toThrow(UnsupportedCapabilityError)
+    expect(isTransportAvailable).toHaveBeenCalledExactlyOnceWith({
+      agentId: "codex", transport: "codex-app-server", source: "profile",
+    })
+    const { run, pids, trace } = fixture("opencode", {
+      sessionId: "original", acpBridge, envOverrides: { SCENARIO: "no-load" },
+    })
+    expect((await run()).at(-1)).toMatchObject({ type: "error", error: { code: "unsupported_capability" } })
+    expect(pids).toHaveLength(1)
+    expect(trace().map(frame => frame.method)).toEqual(["initialize"])
+  })
+
+  it("does not invent a binding when a oneshot handle is unavailable", async () => {
+    vi.mocked(captureProcessStartTime).mockReturnValueOnce(undefined)
+    const session = createSession("codex", { ...input, envOverrides: { STDOUT: lines({ result: "done" }) } })
+    await session.sendTurn(turn)
+    expect((await collect(session)).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(session.handle).toBeUndefined()
+    expect(session.binding).toBeUndefined()
+  })
+
+  it("pins an authoritative oneshot ID when an interactive resume would require a different protocol", async () => {
+    const config = { ...input, profileId: "original", envOverrides: {
+      STDOUT: lines({ type: "thread.started", thread_id: "saved" }, { result: "done" }),
+    } }
+    vi.mocked(captureProcessStartTime).mockReturnValueOnce("fingerprint")
+    const session = createSession("codex", config)
+    await session.sendTurn(turn)
+    expect((await collect(session)).at(-1)).toMatchObject({ type: "turn_completed" })
+    const resume = session.binding!
+    expect(resume).toMatchObject({ sessionId: "saved", agentId: "codex", transport: "oneshot" })
+    expect(() => createSession("codex", { ...config, resume, requiredCapabilities: { nativeCancel: true } }))
+      .toThrow(UnsupportedCapabilityError)
+    const restored = createSession("codex", { ...config, resume })
+    expect(restored.route?.transport).toBe("oneshot")
+    await restored.close()
   })
 })

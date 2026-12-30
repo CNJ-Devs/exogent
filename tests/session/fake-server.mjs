@@ -4,9 +4,10 @@ import { appendFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 
 const [command, flag] = process.argv.slice(2)
-assert.equal(flag, "--stdio")
-assert(["acp", "app-server"].includes(command))
-const acp = command === "acp"
+assert(["acp", "--acp", "app-server"].includes(command))
+const acp = command !== "app-server"
+if (acp) assert(!process.argv.slice(2).includes("--stdio"))
+else assert.equal(flag, "--stdio")
 const { TRACE, SCENARIO } = process.env
 const replies = new Map()
 let initialized = false
@@ -175,16 +176,28 @@ for await (const line of createInterface({ input: process.stdin })) {
     replies.delete(id)
   } else if (method === "initialize") {
     if (SCENARIO === "stall") continue
+    if (SCENARIO === "auth" || SCENARIO === "quota" || SCENARIO === "denied") {
+      send({ id, error: { code: SCENARIO === "auth" ? -32000 : -32001,
+        message: SCENARIO === "denied" ? "Permission denied" : SCENARIO } })
+      continue
+    }
     initialized = acp
     result(id, acp ? {
       protocolVersion: SCENARIO === "wrong-version" ? 2 : 1,
-      agentCapabilities: { loadSession: SCENARIO !== "no-load" },
+      agentCapabilities: SCENARIO === "bad-capabilities" ? [] : {
+        loadSession: SCENARIO === "bad-load" ? 1 : SCENARIO !== "no-load",
+        mcpCapabilities: SCENARIO === "bad-mcp" ? null : { http: SCENARIO === "bad-http" ? "true" : SCENARIO === "http" },
+      },
     } : { userAgent: "fake" })
   } else if (method === "initialized") {
     assert.equal(id, undefined)
     initialized = true
   } else if (method === "session/new" || method === "session/load") {
     assert(acp && initialized)
+    if (SCENARIO === "open-failed") {
+      send({ id, error: { code: -32601, message: "Unsupported capability" } })
+      continue
+    }
     sessionId = params.sessionId ?? "acp-session"
     if (method === "session/load") update(text("replayed"))
     result(id, method === "session/new" ? { sessionId } : {})

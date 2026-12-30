@@ -3,8 +3,8 @@ import { firstString } from "../adapters/output.js"
 import { readUsage } from "../adapters/usage.js"
 import { failure, isObject } from "../core/errors.js"
 import type { Params, ServerRequest } from "./jsonrpc.js"
-import { clientInfo, createNativeSession, type Protocol, type Turn } from "./runtime.js"
-import type { CreateSessionOptions, PermissionDecision, SessionTransport } from "./types.js"
+import { clientInfo, type Protocol, type Turn } from "./runtime.js"
+import type { PermissionDecision } from "./types.js"
 
 function usage(turn: Turn, record: Params): void {
   const values = isObject(record.usage) ? record.usage : record
@@ -128,17 +128,17 @@ async function approval(turn: Turn | undefined, message: ServerRequest): Promise
   return { decision: choice }
 }
 
-const codex: Protocol = {
-  adapter: codexAdapter.kind,
-  command: codexAdapter.command,
-  subcommand: "app-server",
+export const codex: Protocol = {
+  transport: "codex-app-server",
   mcpArgs: codexMcpArgs,
   capabilities: Object.freeze({
     ...codexAdapter.capabilities, session: true, interactivePermission: true, nativeCancel: true, midTurnSteer: true,
   }),
-  async open(rpc, config, ephemeral) {
+  async initialize(rpc, config) {
     await rpc.request("initialize", { clientInfo, capabilities: config.clientCapabilities })
     rpc.notify("initialized", {})
+  },
+  async open(rpc, config, ephemeral) {
     const { cwd, profile, sessionId } = config
     const result = await rpc.request(sessionId ? "thread/resume" : "thread/start", {
       cwd, model: profile.model ?? config.model, sandbox: profile.sandbox ?? config.sandbox ?? "workspace-write",
@@ -175,10 +175,4 @@ const codex: Protocol = {
     })
     if (result.turnId !== turn.nativeId) throw failure("protocol_error")
   },
-}
-
-export function createCodexAppServerSession(input: CreateSessionOptions): SessionTransport {
-  // Ephemeral is a thread/start setting. A persisted thread cannot be resumed as ephemeral.
-  const capabilities = input.sessionId ? Object.freeze({ ...codex.capabilities, ephemeral: false }) : codex.capabilities
-  return createNativeSession(input, { ...codex, capabilities })
 }

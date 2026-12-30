@@ -1,28 +1,38 @@
-import { resolve } from "node:path"
+import { statSync } from "node:fs"
 import { Readable } from "node:stream"
 import metadata from "../../package.json" with { type: "json" }
-import { scopedServers, sessionEnvironment } from "../adapters/child.js"
 import type { AdapterCapabilities, AgentEvent, AttachMcpServerSpec, TransientHandle, TurnInput, UsageMetrics } from "../contracts/index.js"
 import { assertCapabilities, classifyCliError, UnsupportedCapabilityError } from "../core/index.js"
-import { failure } from "../core/errors.js"
-import { captureProcessStartTime } from "../process/index.js"
+import { failure, isObject } from "../core/errors.js"
+import { captureProcessStartTime, type SpawnSpec } from "../process/index.js"
 import { JsonRpc, type Params, type ServerRequest } from "./jsonrpc.js"
-import type { CreateSessionOptions, PermissionDecision, PermissionRequestHandler, SessionTransport } from "./types.js"
+import type {
+  CreateSessionOptions, PermissionDecision, PermissionRequestHandler, SessionBinding,
+  SessionProtocol, SessionRoute, SessionTransport,
+} from "./types.js"
 
 export const clientInfo = { name: metadata.name, version: metadata.version }
 
 export interface Protocol {
-  adapter: string
-  command: string
-  subcommand: string
+  transport: Exclude<SessionProtocol, "oneshot">
   capabilities: AdapterCapabilities
   mcpArgs?(servers: readonly AttachMcpServerSpec[]): string[]
+  initialize(rpc: JsonRpc, config: CreateSessionOptions): Promise<void>
   open(rpc: JsonRpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
   submit(rpc: JsonRpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
   notification(turn: Turn, method: string, params: Params): void
   request(turn: Turn | undefined, message: ServerRequest): Promise<Params | undefined>
   cancel(rpc: JsonRpc, turn: Turn): Promise<void> | void
   steer?(rpc: JsonRpc, turn: Turn, input: string): Promise<void>
+}
+
+export class HandshakeCapabilityError extends UnsupportedCapabilityError {}
+
+export interface NativeCandidate {
+  route: SessionRoute
+  protocol: Protocol
+  prepare(): SpawnSpec
+  scope: string
 }
 
 export class Turn {
@@ -99,28 +109,23 @@ export function requirements(input: CreateSessionOptions) {
   }
 }
 
-export function createNativeSession(input: CreateSessionOptions, protocol: Protocol): SessionTransport {
+export function createNativeSession(input: CreateSessionOptions, first: NativeCandidate,
+  next?: () => NativeCandidate | undefined): SessionTransport {
   const { options, spawnTransport, sessionId, timeoutMs, requestTimeoutMs, signal, onPermissionRequest } = input
   const { executionMode } = options
   if (executionMode !== "session" && executionMode !== "auto") throw new UnsupportedCapabilityError(executionMode)
-  const servers = scopedServers(options, !!input.isolation)
   if (sessionId !== undefined && !sessionId.trim()) throw new TypeError("Missing session ID")
   for (const value of [timeoutMs, requestTimeoutMs]) {
     if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 0x7fffffff)) {
       throw new RangeError("Invalid timeout")
     }
   }
-  const { capabilities, adapter, subcommand } = protocol
-  assertCapabilities(capabilities, { ...requirements(input), executionMode: "session" })
-  const cwd = resolve(input.cwd)
-  const profile = structuredClone(input.profile)
-  const config = { ...input, cwd, profile, options: { ...options, attachMcpServers: servers },
-    clientCapabilities: structuredClone(input.clientCapabilities ?? {}) }
-  const command = profile.command ?? protocol.command
-  if (!command) throw new TypeError("Missing CLI command")
-  const args = [...profile.commandArgs ?? [], subcommand, "--stdio", ...protocol.mcpArgs?.(servers) ?? [],
-    ...profile.extraArgs ?? []]
-  const environment = sessionEnvironment(adapter, input, cwd)
+  const adapter = first.route.agentId
+  const { cwd, profile } = input
+  const config = { ...input, clientCapabilities: input.clientCapabilities ?? {} }
+  let current = first
+  let binding: SessionBinding | undefined
+
   const events = new Readable({ objectMode: true, read() {} })
   let rpc: JsonRpc | undefined
   let opening: Promise<string> | undefined
@@ -133,7 +138,7 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
   function close(reason?: unknown): Promise<void> {
     if (closing) return closing
     signal?.removeEventListener("abort", abort)
-    // The transport can abort synchronously before returning the child to launch().
+    // The transport can abort synchronously before returning the child to the runtime.
     closing = Promise.resolve().then(() => rpc?.close())
     active?.fail(reason)
     events.push(null)
@@ -147,37 +152,73 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
 
   function abort() { failed(failure("process_failed")) }
 
-  function launch(): JsonRpc {
-    return new JsonRpc({ command, args, cwd, ...environment.prepare() }, spawnTransport, subcommand === "acp", {
-      failed,
-      notification(method, params) {
-        // Ignore replay during load. Codex may send live items before the turn/start response.
-        const turn = active
-        if (!turn?.ready) return
-        void turn.ready.then(() => {
-          if (active === turn) protocol.notification(turn, method, params)
-        }).catch(failed)
-      },
-      async request(message) {
-        const turn = active
-        if (!turn?.ready) return protocol.request(undefined, message)
-        await turn.ready
-        return protocol.request(active === turn ? turn : undefined, message)
-      },
-    }, requestTimeoutMs)
+  function initialize(spec: SpawnSpec) {
+    const { protocol } = current
+    let initializing = true
+    return new Promise<string | undefined>((resolve, reject) => {
+      rpc = new JsonRpc(spec, spawnTransport, protocol.transport === "acp-v1", {
+        failed(reason) {
+          if (initializing) reject(reason)
+          else failed(reason)
+        },
+        notification(method, params) {
+          // Ignore replay during load. Codex may send live items before the turn/start response.
+          const turn = active
+          if (!turn?.ready) return
+          void turn.ready.then(() => {
+            if (active === turn) protocol.notification(turn, method, params)
+          }).catch(failed)
+        },
+        async request(message) {
+          const turn = active
+          if (!turn?.ready) return protocol.request(undefined, message)
+          await turn.ready
+          return protocol.request(active === turn ? turn : undefined, message)
+        },
+      }, requestTimeoutMs)
+      if (closing) return reject(failure("process_failed"))
+      const startedAt = rpc.pid ? captureProcessStartTime(rpc.pid) : undefined
+      protocol.initialize(rpc, config).then(() => resolve(startedAt), reject)
+    }).finally(() => { initializing = false })
   }
 
-  async function open(client: JsonRpc, temporary: boolean) {
-    const pid = client.pid
-    const startedAt = pid && captureProcessStartTime(pid)
-    const id = await protocol.open(client, config, temporary)
+  async function open(temporary: boolean) {
+    let startedAt: string | undefined
+    for (;;) {
+      const spec = current.prepare()
+      try {
+        startedAt = await initialize(spec)
+        break
+      } catch (reason) {
+        if (!next || closing || !active) throw reason
+        // Filesystem errors inside an isolation wrapper and missing working directories are terminal.
+        const missing = !rpc?.pid && isObject(reason) && reason.code === "ENOENT"
+          && reason.syscall === "spawn " + spec.command && reason.path === spec.command
+          && statSync(spec.cwd, { throwIfNoEntry: false })?.isDirectory()
+        if (!missing && !(reason instanceof HandshakeCapabilityError)) throw reason
+        await rpc?.close()
+        rpc = undefined
+        if (closing || !active) throw reason
+        const fallback = next()
+        if (!fallback) throw reason
+        assertCapabilities(fallback.protocol.capabilities, active.input)
+        current = fallback
+      }
+    }
+    // Sending a create or resume request commits the route even if its reply never arrives.
+    if (closing || !rpc) throw failure("process_failed")
+    const pid = rpc.pid
+    const id = await current.protocol.open(rpc, config, temporary)
     if (!id.trim() || (sessionId && id !== sessionId)) throw failure("protocol_error")
+    binding = Object.freeze({ ...current.route, scope: current.scope, sessionId: id })
     if (pid && startedAt && !closing) session.handle = { pid, startedAt, sessionId: id, adapter, mode: "session", cwd }
     return id
   }
 
   const session: SessionTransport & { handle?: TransientHandle } = {
-    capabilities,
+    get capabilities() { return current.protocol.capabilities },
+    get route() { return current.route },
+    get binding() { return binding },
     async *[Symbol.asyncIterator]() {
       try {
         yield* events
@@ -194,7 +235,7 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
       const temporary = inputTurn.ephemeral ?? ephemeral ?? profile.ephemeral ?? false
       if (ephemeral !== undefined && temporary !== ephemeral) throw new UnsupportedCapabilityError("ephemeral")
       const submission = { ...structuredClone(inputTurn), ...(effort !== undefined && { effort }), ephemeral: temporary }
-      assertCapabilities(capabilities, submission)
+      assertCapabilities(current.protocol.capabilities, submission)
       const turn = active = new Turn(submission, adapter, onPermissionRequest, event => {
         if (turn !== active) return
         if (event.type === "turn_completed" || event.type === "error") {
@@ -209,13 +250,12 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
       events.push({ type: "turn_started", turnId: submission.turnId })
       if (timeoutMs !== undefined) deadline = setTimeout(abort, timeoutMs)
       try {
-        rpc ??= launch()
-        if (closing) return closing
         ephemeral ??= temporary
-        opening ??= open(rpc, temporary)
+        opening ??= open(temporary)
         turn.sessionId = await opening
-        if (turn !== active) return
-        turn.ready = protocol.submit(rpc, turn, timeoutMs)
+        if (turn !== active || !rpc) return
+        assertCapabilities(current.protocol.capabilities, submission)
+        turn.ready = current.protocol.submit(rpc, turn, timeoutMs)
         await turn.ready
       } catch (reason) {
         failed(reason)
@@ -231,17 +271,17 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
         if (active !== turn) return
         // A cancel acknowledgement alone does not guarantee that a terminal event will arrive.
         cancelDeadline = setTimeout(() => failed(failure("protocol_error")), client.requestTimeoutMs)
-        await protocol.cancel(client, turn)
+        await current.protocol.cancel(client, turn)
       }).catch(reason => {
         if (active === turn) failed(reason)
       })
       await turn.cancelling
     },
   }
-  const steer = protocol.steer
-  if (steer) session.steer = async text => {
+  async function steerTurn(text: string) {
     const turn = active
-    if (!turn?.ready || !rpc) throw new Error("No active turn")
+    const { steer } = current.protocol
+    if (!turn?.ready || !rpc || !steer) throw new Error("No active turn")
     try {
       await turn.ready
       if (active !== turn || turn.controller.signal.aborted) throw failure("session_gone")
@@ -250,6 +290,7 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
       throw classifyCliError(reason)
     }
   }
+  Object.defineProperty(session, "steer", { get: () => current.protocol.steer && steerTurn })
   if (signal?.aborted) abort()
   else signal?.addEventListener("abort", abort, { once: true })
   return session
