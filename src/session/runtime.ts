@@ -5,7 +5,7 @@ import type { AdapterCapabilities, AgentEvent, AttachMcpServerSpec, TransientHan
 import { assertCapabilities, classifyCliError, UnsupportedCapabilityError } from "../core/index.js"
 import { failure, isObject } from "../core/errors.js"
 import { captureProcessStartTime, type SpawnSpec } from "../process/index.js"
-import { JsonRpc, type Params, type ServerRequest } from "./jsonrpc.js"
+import { RpcProcess, type Connect, type Params, type Rpc, type ServerRequest } from "./jsonrpc.js"
 import type {
   CreateSessionOptions, PermissionDecision, PermissionRequestHandler, SessionBinding,
   SessionProtocol, SessionRoute, SessionTransport,
@@ -16,14 +16,15 @@ export const clientInfo = { name: metadata.name, version: metadata.version }
 export interface Protocol {
   transport: Exclude<SessionProtocol, "oneshot">
   capabilities: AdapterCapabilities
+  connect?: Connect
   mcpArgs?(servers: readonly AttachMcpServerSpec[]): string[]
-  initialize(rpc: JsonRpc, config: CreateSessionOptions): Promise<void>
-  open(rpc: JsonRpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
-  submit(rpc: JsonRpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
+  initialize(rpc: Rpc, config: CreateSessionOptions): Promise<void>
+  open(rpc: Rpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
+  submit(rpc: Rpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
   notification(turn: Turn, method: string, params: Params): void
   request(turn: Turn | undefined, message: ServerRequest): Promise<Params | undefined>
-  cancel(rpc: JsonRpc, turn: Turn): Promise<void> | void
-  steer?(rpc: JsonRpc, turn: Turn, input: string): Promise<void>
+  cancel(rpc: Rpc, turn: Turn): Promise<void> | void
+  steer?(rpc: Rpc, turn: Turn, input: string): Promise<void>
 }
 
 export class HandshakeCapabilityError extends UnsupportedCapabilityError {}
@@ -127,7 +128,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
   let binding: SessionBinding | undefined
 
   const events = new Readable({ objectMode: true, read() {} })
-  let rpc: JsonRpc | undefined
+  let rpc: RpcProcess | undefined
   let opening: Promise<string> | undefined
   let ephemeral: boolean | undefined
   let active: Turn | undefined
@@ -156,7 +157,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
     const { protocol } = current
     let initializing = true
     return new Promise<string | undefined>((resolve, reject) => {
-      rpc = new JsonRpc(spec, spawnTransport, protocol.transport === "acp-v1", {
+      rpc = new RpcProcess(spec, spawnTransport, protocol.connect, {
         failed(reason) {
           if (initializing) reject(reason)
           else failed(reason)
@@ -178,7 +179,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
       }, requestTimeoutMs)
       if (closing) return reject(failure("process_failed"))
       const startedAt = rpc.pid ? captureProcessStartTime(rpc.pid) : undefined
-      protocol.initialize(rpc, config).then(() => resolve(startedAt), reject)
+      protocol.initialize(rpc.client, config).then(() => resolve(startedAt), reject)
     }).finally(() => { initializing = false })
   }
 
@@ -208,7 +209,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
     // Sending a create or resume request commits the route even if its reply never arrives.
     if (closing || !rpc) throw failure("process_failed")
     const pid = rpc.pid
-    const id = await current.protocol.open(rpc, config, temporary)
+    const id = await current.protocol.open(rpc.client, config, temporary)
     if (!id.trim() || (sessionId && id !== sessionId)) throw failure("protocol_error")
     binding = Object.freeze({ ...current.route, scope: current.scope, sessionId: id })
     if (pid && startedAt && !closing) session.handle = { pid, startedAt, sessionId: id, adapter, mode: "session", cwd }
@@ -255,7 +256,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
         turn.sessionId = await opening
         if (turn !== active || !rpc) return
         assertCapabilities(current.protocol.capabilities, submission)
-        turn.ready = current.protocol.submit(rpc, turn, timeoutMs)
+        turn.ready = current.protocol.submit(rpc.client, turn, timeoutMs)
         await turn.ready
       } catch (reason) {
         failed(reason)
@@ -266,11 +267,11 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
       if (!turn) return
       turn.controller.abort()
       if (!turn.ready || !rpc) return turn.fail(failure("process_failed"))
-      const client = rpc
+      const { client, requestTimeoutMs: cancelTimeout } = rpc
       turn.cancelling ??= turn.ready.then(async () => {
         if (active !== turn) return
         // A cancel acknowledgement alone does not guarantee that a terminal event will arrive.
-        cancelDeadline = setTimeout(() => failed(failure("protocol_error")), client.requestTimeoutMs)
+        cancelDeadline = setTimeout(() => failed(failure("protocol_error")), cancelTimeout)
         await current.protocol.cancel(client, turn)
       }).catch(reason => {
         if (active === turn) failed(reason)
@@ -285,7 +286,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
     try {
       await turn.ready
       if (active !== turn || turn.controller.signal.aborted) throw failure("session_gone")
-      await steer(rpc, turn, text)
+      await steer(rpc.client, turn, text)
     } catch (reason) {
       throw classifyCliError(reason)
     }

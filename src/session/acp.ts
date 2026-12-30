@@ -1,18 +1,96 @@
+import { Readable, Writable } from "node:stream"
+import {
+  client, MessageTooLargeError, methods, ndJsonStream, PROTOCOL_VERSION,
+  type AnyMessage, type InitializeRequest, type JsonRpcId, type McpServer, type PromptRequest,
+  type RequestPermissionResponse,
+} from "@agentclientprotocol/sdk"
 import { firstString } from "../adapters/output.js"
 import { readUsage } from "../adapters/usage.js"
 import type { AttachMcpServerSpec } from "../contracts/index.js"
 import { failure, isObject } from "../core/errors.js"
-import type { Params } from "./jsonrpc.js"
+import type { Connect, Params } from "./jsonrpc.js"
 import { clientInfo, HandshakeCapabilityError, type Protocol } from "./runtime.js"
 import type { PermissionDecision } from "./types.js"
+
+const connect: Connect = (child, handlers, requestTimeoutMs) => {
+  // The SDK normally answers malformed input and continues. Exogent treats it as terminal.
+  // Separate the decoder's automatic replies from normal client writes.
+  const { readable } = ndJsonStream(new WritableStream({
+    write() { throw failure("protocol_error") },
+  }), Readable.toWeb(child.stdout))
+  const { writable } = ndJsonStream(Writable.toWeb(child.stdin), new ReadableStream({
+    start(controller) { controller.close() },
+  }))
+  const writer = writable.getWriter()
+  // Preserve one-based client IDs on the wire. Server permission IDs are independent and pass through unchanged.
+  const ids = new Map<number, JsonRpcId>()
+  let nextId = 1
+  const connection = client()
+    // Keep nonstandard allow_session choices and the original tool payload for the host's decision.
+    .onRequest(methods.client.session.requestPermission, params => params, ({ requestId, method, params }) => {
+      if (requestId === null || !isObject(params)) return permissionOutcome([], "deny")
+      return handlers.request({ id: requestId, method, params })
+    })
+    .connect({
+      writable: new WritableStream<AnyMessage>({
+        write(message) {
+          if ("method" in message && "id" in message) {
+            const id = nextId++
+            ids.set(id, message.id)
+            return writer.write({ ...message, id })
+          }
+          return writer.write(message)
+        },
+      }),
+      readable: readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
+        transform(message, controller) {
+          if (message.jsonrpc !== "2.0") throw failure("protocol_error")
+          if ("method" in message) {
+            const { method, params = {} } = message
+            if (typeof method !== "string" || !isObject(params) || "result" in message || "error" in message
+              || ("id" in message && typeof message.id !== "string" && typeof message.id !== "number")) {
+              throw failure("protocol_error")
+            }
+            // ClientApp validates session/update before custom handlers, dropping vendor progress, usage and errors.
+            if (!("id" in message) && method === methods.client.session.update) return handlers.notification(method, params)
+            return controller.enqueue(message)
+          }
+          if (typeof message.id !== "number" || ("result" in message) === ("error" in message)) {
+            throw failure("protocol_error")
+          }
+          const id = ids.get(message.id)
+          if (id === undefined) return
+          ids.delete(message.id)
+          if ("result" in message && !isObject(message.result)) throw failure("protocol_error")
+          controller.enqueue({ ...message, id })
+        },
+      })),
+    })
+  void connection.closed.then(() => {
+    const reason = connection.signal.reason
+    handlers.failed(reason instanceof MessageTooLargeError ? failure("protocol_error") : reason)
+  })
+  return {
+    async request(method, params, timeoutMs = requestTimeoutMs) {
+      const timer = setTimeout(() => connection.close(failure("protocol_error")), timeoutMs)
+      try {
+        return await connection.agent.request<Params>(method, params)
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    notify: (method, params) => connection.agent.notify(method, params),
+    close: () => connection.close(failure("process_failed")),
+  }
+}
 
 function entries(values: Record<string, string> = {}) {
   return Object.entries(values).map(([name, value]) => ({ name, value }))
 }
 
-function mcpServer(server: AttachMcpServerSpec) {
+function mcpServer(server: AttachMcpServerSpec): McpServer {
   return server.type === "stdio"
-    ? { name: server.name, command: server.command, args: server.args ?? [], env: entries(server.env) }
+    ? { name: server.name, command: server.command, args: [...server.args ?? []], env: entries(server.env) }
     : { name: server.name, type: "http", url: server.url, headers: entries(server.headers) }
 }
 
@@ -24,8 +102,8 @@ function acpError(reason: unknown) {
   return reason
 }
 
-function permissionOutcome(options: unknown, decision: PermissionDecision): Params {
-  const cancelled = { outcome: { outcome: "cancelled" } }
+function permissionOutcome(options: unknown, decision: PermissionDecision): RequestPermissionResponse {
+  const cancelled: RequestPermissionResponse = { outcome: { outcome: "cancelled" } }
   if (decision === "deny" || !Array.isArray(options)) return cancelled
   const ids = new Set<string>()
   const choices = new Map<string, string | null>()
@@ -42,15 +120,18 @@ function permissionOutcome(options: unknown, decision: PermissionDecision): Para
 
 export const acp: Protocol = {
   transport: "acp-v1",
+  connect,
   capabilities: Object.freeze({
     oneshot: true, session: true, interactivePermission: true, nativeCancel: true, midTurnSteer: false,
     outputSchema: false, ephemeral: false, supportedEfforts: Object.freeze([]),
   }),
   async initialize(rpc, config) {
-    const { sessionId, clientCapabilities } = config
+    const { sessionId, clientCapabilities = {} } = config
     try {
-      const hello = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities, clientInfo })
-      if (hello.protocolVersion !== 1) throw failure("protocol_error")
+      const hello = await rpc.request(methods.agent.initialize, {
+        protocolVersion: PROTOCOL_VERSION, clientCapabilities, clientInfo,
+      } satisfies InitializeRequest)
+      if (hello.protocolVersion !== PROTOCOL_VERSION) throw failure("protocol_error")
       const { agentCapabilities = {} } = hello
       if (!isObject(agentCapabilities)) throw failure("protocol_error")
       const { loadSession, mcpCapabilities = {} } = agentCapabilities
@@ -70,7 +151,7 @@ export const acp: Protocol = {
     const { cwd, sessionId } = config
     const servers = config.options.attachMcpServers ?? []
     try {
-      const info = await rpc.request(sessionId ? "session/load" : "session/new", {
+      const info = await rpc.request(sessionId ? methods.agent.session.load : methods.agent.session.new, {
         cwd, mcpServers: servers.map(mcpServer), ...(sessionId && { sessionId }),
       })
       const id = info.sessionId ?? sessionId
@@ -80,7 +161,7 @@ export const acp: Protocol = {
         const selector = Array.isArray(info.configOptions) && info.configOptions.find(option =>
           isObject(option) && (option.category === "model" || option.id === "model"))
         if (selector && typeof selector.id === "string") {
-          await rpc.request("session/set_config_option", { sessionId: id, configId: selector.id, value: model })
+          await rpc.request(methods.agent.session.setConfigOption, { sessionId: id, configId: selector.id, value: model })
         } else {
           await rpc.request("session/set_model", { sessionId: id, modelId: model })
         }
@@ -92,9 +173,9 @@ export const acp: Protocol = {
   },
   async submit(rpc, turn, timeoutMs) {
     // The prompt RPC stays pending until the terminal event. Submission must return immediately.
-    void rpc.request("session/prompt", {
+    void rpc.request(methods.agent.session.prompt, {
       sessionId: turn.sessionId, prompt: [{ type: "text", text: turn.input.prompt }],
-    }, timeoutMs ?? 30 * 60_000).then(result => {
+    } satisfies PromptRequest, timeoutMs ?? 30 * 60_000).then(result => {
       Object.assign(turn.usage, readUsage(result))
       switch (result.stopReason) {
         case "end_turn": return turn.complete()
@@ -107,7 +188,7 @@ export const acp: Protocol = {
     }, reason => turn.fail(acpError(reason)))
   },
   notification(turn, method, { sessionId, update }) {
-    if (method !== "session/update" || sessionId !== turn.sessionId || !isObject(update)) return
+    if (method !== methods.client.session.update || sessionId !== turn.sessionId || !isObject(update)) return
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
         if (isObject(update.content) && update.content.type === "text" && typeof update.content.text === "string") {
@@ -132,7 +213,7 @@ export const acp: Protocol = {
     }
   },
   async request(turn, message) {
-    if (message.method !== "session/request_permission") return undefined
+    if (message.method !== methods.client.session.requestPermission) return undefined
     const { sessionId, toolCall, options } = message.params
     if (!turn || sessionId !== turn.sessionId || !isObject(toolCall)) return permissionOutcome(options, "deny")
     const toolName = firstString(toolCall.name, toolCall.title, toolCall.kind) ?? "tool"
@@ -140,6 +221,6 @@ export const acp: Protocol = {
     return permissionOutcome(options, decision)
   },
   cancel(rpc, turn) {
-    rpc.notify("session/cancel", { sessionId: turn.sessionId })
+    return rpc.notify(methods.agent.session.cancel, { sessionId: turn.sessionId })
   },
 }
