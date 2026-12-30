@@ -17,7 +17,38 @@ export type PermissionRequestHandler = (req: PermissionRequest) => Promise<Permi
 export type SessionRequiredCapabilities = Partial<Pick<AdapterCapabilities,
   "interactivePermission" | "midTurnSteer" | "nativeCancel" | "outputSchema" | "ephemeral">>
 
+export type SessionProtocol = "oneshot" | "acp-v1" | "codex-app-server"
+
+export interface SessionLaunchSpec {
+  command: string
+  args?: readonly string[]
+  env?: Readonly<Record<string, string>>
+}
+
+export interface SessionRoute {
+  readonly agentId: string
+  readonly transport: SessionProtocol
+  readonly source: "profile" | "launch" | "acpBridge"
+}
+
+/** Persist with the native ID. The scope fingerprint avoids serializing credentials in the binding. */
+export interface SessionBinding extends SessionRoute {
+  readonly sessionId: string
+  readonly scope: string
+}
+
 export interface CreateSessionOptions extends CreateSessionInput {
+  transport?: SessionProtocol
+  /** Complete ACP entrypoint, or the App Server entrypoint when that protocol is explicit. */
+  launch?: SessionLaunchSpec
+  /** Supplying a bridge authorizes that specific ACP launch for this agent. */
+  acpBridge?: SessionLaunchSpec
+  /** Stable caller identity for accounts or auth state outside the supplied configuration. */
+  profileId?: string
+  /** Bare sessionId relies on the caller's original mode and profile. Persist the binding to pin an auto route. */
+  resume?: SessionBinding
+  /** Return false only for known preflight unavailability. Errors are terminal. */
+  isTransportAvailable?: (route: SessionRoute) => boolean
   requiredCapabilities?: SessionRequiredCapabilities
   clientCapabilities?: Record<string, JsonValue>
   onPermissionRequest?: PermissionRequestHandler
@@ -28,6 +59,9 @@ export interface CreateSessionOptions extends CreateSessionInput {
 
 /** Consume native turns on one iterator. Leaving the iterator also closes the session. */
 export interface SessionTransport extends ExogentSession {
+  readonly route?: SessionRoute
+  /** Available after native negotiation or when a oneshot handle reports a non-provisional ID. */
+  readonly binding?: SessionBinding | undefined
   /** Ends the stream and releases the process. Native cancel only interrupts the current turn. */
   close(): Promise<void>
 }

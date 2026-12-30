@@ -1,6 +1,7 @@
+import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { captureProcessStartTime } from "../../src/process/index.js"
-import { createAcpSession, createCodexAppServerSession } from "../../src/session/index.js"
+import { captureProcessStartTime, type SpawnTransport } from "../../src/process/index.js"
+import { createAcpSession, createCodexAppServerSession, createSession, parseAcpRegistryEntry } from "../../src/session/index.js"
 import { fixture, turn } from "./helpers.js"
 
 vi.mock("../../src/process/index.js", { spy: true })
@@ -134,5 +135,67 @@ describe("native stdio sessions", () => {
     const { session, run } = fixture("codex")
     expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
     expect(session.handle).toBeUndefined()
+  })
+})
+
+const server = fileURLToPath(new URL("./fake-server.mjs", import.meta.url))
+
+describe("ACP launch and identity", () => {
+  it.each([["antigravity", "agy"], ["opencode", "opencode"], ["cursor", "cursor-agent"]])(
+    "launches %s as %s acp and keeps the agent identity", async (agentId, command) => {
+      const spawnTransport = vi.fn<SpawnTransport>((spec, launch) =>
+        launch({ ...spec, command: process.execPath, args: [server, ...spec.args!] }))
+      const onPermissionRequest = vi.fn(() => "deny" as const)
+      vi.mocked(captureProcessStartTime).mockReturnValueOnce("start")
+      const { session, run } = fixture(agentId, { profile: {}, spawnTransport, onPermissionRequest })
+      expect((await run({ ...turn, prompt: "permissions" })).at(-1)).toMatchObject({ type: "turn_completed" })
+      expect(spawnTransport.mock.calls[0]![0]).toMatchObject({ command, args: ["acp"] })
+      expect(session.handle?.adapter).toBe(agentId)
+      expect(onPermissionRequest).toHaveBeenCalledWith(expect.objectContaining({ adapter: agentId }))
+      expect(session.route).toEqual({ agentId, transport: "acp-v1", source: "profile" })
+    })
+
+  it("runs an arbitrary registry launch verbatim and snapshots the environment and arguments", async () => {
+    const launch = parseAcpRegistryEntry({
+      id: "gemini", name: "Gemini", version: "2.0.1", description: "Fixture", license_url: "https://example.org",
+      distribution: { binary: { "linux-x86_64": {
+        cmd: "gemini", archive: "https://example.org/archive", args: ["--acp"], env: { A: "launch", B: "launch" },
+      } } },
+    }, { platform: "linux", arch: "x64" })
+    const args = [...launch.args]
+    const env = { ...launch.env }
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) =>
+      start({ ...spec, command: process.execPath, args: [server, ...spec.args!] }))
+    const { session, run } = fixture("gemini", {
+      profile: { command: "elsewhere", commandArgs: ["ignored"], extraArgs: ["--ignored"], env: { B: "profile" } },
+      launch: { ...launch, args, env }, envOverrides: { C: "caller" }, spawnTransport,
+    })
+    args.push("--late")
+    env.A = "late"
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(spawnTransport.mock.calls[0]![0]).toMatchObject({
+      command: "gemini", args: ["--acp"], envOverrides: { A: "launch", B: "profile", C: "caller" },
+    })
+    expect(session.capabilities.oneshot).toBe(false)
+    expect(session.binding).toMatchObject({ agentId: "gemini", transport: "acp-v1", sessionId: "acp-session" })
+  })
+
+  it("supports direct ACP with an independent identity and no built-in subcommand", async () => {
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) =>
+      start({ ...spec, command: process.execPath, args: [server, "acp"] }))
+    const { run, session } = fixture("tool", { spawnTransport }, config => createAcpSession({
+      ...config, agentId: "tool", launch: { command: "tool", args: ["agent", "stdio", "a b"] },
+    }))
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(spawnTransport.mock.calls[0]![0]).toMatchObject({ command: "tool", args: ["agent", "stdio", "a b"] })
+    expect(session.route?.agentId).toBe("tool")
+  })
+
+  it("can use the App Server protocol with an independent launch and identity", async () => {
+    const { run, session } = fixture("other", {}, config => createSession("other", {
+      ...config, transport: "codex-app-server", launch: { command: process.execPath, args: [server, "app-server", "--stdio"] },
+    }))
+    expect((await run()).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(session.binding).toMatchObject({ agentId: "other", transport: "codex-app-server", sessionId: "codex-thread" })
   })
 })

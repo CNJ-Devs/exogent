@@ -1,12 +1,10 @@
-import { antigravityAdapter } from "../adapters/antigravity.js"
 import { firstString } from "../adapters/output.js"
 import { readUsage } from "../adapters/usage.js"
 import type { AttachMcpServerSpec } from "../contracts/index.js"
 import { failure, isObject } from "../core/errors.js"
-import { UnsupportedCapabilityError } from "../core/index.js"
 import type { Params } from "./jsonrpc.js"
-import { clientInfo, createNativeSession, type Protocol } from "./runtime.js"
-import type { CreateSessionOptions, PermissionDecision, SessionTransport } from "./types.js"
+import { clientInfo, HandshakeCapabilityError, type Protocol } from "./runtime.js"
+import type { PermissionDecision } from "./types.js"
 
 function entries(values: Record<string, string> = {}) {
   return Object.entries(values).map(([name, value]) => ({ name, value }))
@@ -42,27 +40,36 @@ function permissionOutcome(options: unknown, decision: PermissionDecision): Para
   return optionId ? { outcome: { outcome: "selected", optionId } } : cancelled
 }
 
-const acp: Protocol = {
-  adapter: antigravityAdapter.kind,
-  command: antigravityAdapter.command,
-  subcommand: "acp",
+export const acp: Protocol = {
+  transport: "acp-v1",
   capabilities: Object.freeze({
     oneshot: true, session: true, interactivePermission: true, nativeCancel: true, midTurnSteer: false,
     outputSchema: false, ephemeral: false, supportedEfforts: Object.freeze([]),
   }),
-  async open(rpc, config) {
-    const { cwd, sessionId, clientCapabilities } = config
+  async initialize(rpc, config) {
+    const { sessionId, clientCapabilities } = config
     try {
       const hello = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities, clientInfo })
       if (hello.protocolVersion !== 1) throw failure("protocol_error")
-      if (sessionId && !(isObject(hello.agentCapabilities) && hello.agentCapabilities.loadSession === true)) {
-        throw new UnsupportedCapabilityError("loadSession")
+      const { agentCapabilities = {} } = hello
+      if (!isObject(agentCapabilities)) throw failure("protocol_error")
+      const { loadSession, mcpCapabilities = {} } = agentCapabilities
+      if (!isObject(mcpCapabilities) || (loadSession !== undefined && typeof loadSession !== "boolean")
+        || (mcpCapabilities.http !== undefined && typeof mcpCapabilities.http !== "boolean")) {
+        throw failure("protocol_error")
       }
-      const servers = config.options.attachMcpServers ?? []
-      const mcp = isObject(hello.agentCapabilities) && hello.agentCapabilities.mcpCapabilities
-      if (servers.some(server => server.type === "http") && !(isObject(mcp) && mcp.http === true)) {
-        throw new UnsupportedCapabilityError("MCP HTTP")
+      if (sessionId && !loadSession) throw new HandshakeCapabilityError("loadSession")
+      if (config.options.attachMcpServers?.some(server => server.type === "http") && !mcpCapabilities.http) {
+        throw new HandshakeCapabilityError("MCP HTTP")
       }
+    } catch (reason) {
+      throw acpError(reason)
+    }
+  },
+  async open(rpc, config) {
+    const { cwd, sessionId } = config
+    const servers = config.options.attachMcpServers ?? []
+    try {
       const info = await rpc.request(sessionId ? "session/load" : "session/new", {
         cwd, mcpServers: servers.map(mcpServer), ...(sessionId && { sessionId }),
       })
@@ -135,8 +142,4 @@ const acp: Protocol = {
   cancel(rpc, turn) {
     rpc.notify("session/cancel", { sessionId: turn.sessionId })
   },
-}
-
-export function createAcpSession(input: CreateSessionOptions): SessionTransport {
-  return createNativeSession(input, acp)
 }
