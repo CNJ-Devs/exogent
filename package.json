@@ -3,6 +3,27 @@
   "version": "0.1.0",
   "description": "Streaming contracts and process primitives for driving external coding agents",
   "license": "MIT",
+  "author": "CNJ-Devs",
+  "keywords": [
+    "ai-agents",
+    "acp",
+    "agent-client-protocol",
+    "codex",
+    "claude-code",
+    "mcp",
+    "exogent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CNJ-Devs/exogent.git"
+  },
+  "homepage": "https://github.com/CNJ-Devs/exogent#readme",
+  "bugs": {
+    "url": "https://github.com/CNJ-Devs/exogent/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "engines": { "node": ">=20.19" },
