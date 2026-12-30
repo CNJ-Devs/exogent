@@ -52,8 +52,9 @@ export function recognizeCliError(input: unknown): ExogentError | undefined {
   const structured = structuredError(input)
   if (structured) return structured
   const text = diagnostic(input).replace(/\x1b\[[0-9;]*m/g, "").replace(/[_-]+/g, " ").trim()
-  // Bare line numbers and identifiers in diagnostics are not HTTP status codes.
-  const http = /(?:^|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: ?code)?|code|error)\s*[:=]?\s*|\()([45]\d\d)\b/i.exec(text)?.[1]
+  // An unlabelled parenthesized status must occupy the whole group to exclude counts and timings.
+  const match = /(?:^|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: ?code)?|code|error)\s*[:=]?\s*)([45]\d\d)\b|\(\s*([45]\d\d)\s*\)/i.exec(text)
+  const http = match?.[1] ?? match?.[2]
   if (http === "401" || /\b(?:unauthenticated|unauthorized|not (?:logged in|authenticated)|invalid api key|authentication (?:failed|required)|(?:log ?in|sign in) required|please (?:run \/?login|log ?in|sign in)|expired (?:token|credentials)|token (?:has )?expired)\b/i.test(text)) {
     return failure("needs_auth")
   }
