@@ -60,6 +60,7 @@ def _target(options):
         arch = "x86_64" if arch == "x64" else "aarch64"
     if "libc" in options:
         _require(platform == "linux" and options["libc"] in ("musl", "glibc"), "libc")
+    _require(arch in ("aarch64", "x86_64"), "architecture")
     target = f"{platform}-{arch}" + ("-musl" if options.get("libc") == "musl" else "")
     _require(target in _TARGETS, "binary target")
     return target

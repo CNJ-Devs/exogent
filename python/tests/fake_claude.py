@@ -29,6 +29,12 @@ def first_turn():
     if scenario == "before-init":
         send(permission["receive"])
         return
+    if scenario == "withdraw":
+        send(gold["init"], permission["receive"], permission["withdraw"], gold["steer"]["before"])
+        return
+    if scenario == "terminal-race":
+        send(gold["init"], permission["receive"], *gold["stream"]["receive"])
+        return
     send(gold["init"])
     if scenario in failures:
         case = failures[scenario]
@@ -42,13 +48,9 @@ def first_turn():
         send(invalid[scenario])
     elif scenario in ("steer", "interrupt-exit", "interrupt-eof", "reject-interrupt"):
         send(gold["steer"]["before"])
-    elif scenario in ("permission", "pending", "withdraw", "terminal-race", "duplicate"):
+    elif scenario in ("permission", "pending", "duplicate"):
         send(permission["receive"])
-        if scenario == "terminal-race":
-            send(*gold["stream"]["receive"])
-        elif scenario == "withdraw":
-            send(permission["withdraw"], gold["steer"]["before"])
-        elif scenario == "duplicate":
+        if scenario == "duplicate":
             send(permission["receive"])
     else:
         send(*gold["stream"]["receive"])

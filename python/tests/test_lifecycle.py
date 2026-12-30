@@ -4,9 +4,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from support import ROOT, fixture, read_turn, validate_event
-from exogent import create_session
+from exogent import create_session, stop_process_group
 from exogent._cli import run_cli
 
 TURN = {"turnId": "t", "prompt": "test"}
@@ -68,6 +69,33 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(mode=mode, action=action, spawn=spawn):
                         await self.stalled(mode, action, spawn)
 
+    async def test_close_and_timeout_reap_before_transport_cleanup_finishes(self):
+        for mode in ("session", "oneshot"):
+            for action in ("close", "timeout"):
+                ready, finished = asyncio.Event(), asyncio.Event()
+
+                async def transport(spec, launch):
+                    child = await launch(spec)
+                    self.addAsyncCleanup(stop_process_group, child, 0)
+                    ready.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        await child.wait()
+                        finished.set()
+
+                options = {"timeoutMs": 350} if action == "timeout" else {}
+                session = create_session("codex", config(mode, spawnTransport=transport, **options))
+                submit = asyncio.create_task(session.send_turn(TURN))
+                await asyncio.wait_for(ready.wait(), 2)
+                if action == "close":
+                    await asyncio.wait_for(session.close(), 2)
+                await asyncio.wait_for(asyncio.shield(submit), 2)
+                await asyncio.wait_for(session.close(), 2)
+                self.assertTrue(finished.is_set())
+                events = [validate_event(e) async for e in session]
+                self.assertEqual([e["type"] for e in events], ["turn_started", "error"])
+
     async def test_cancelled_send_turn_cleans_up_private_files_and_spawn(self):
         for mode in ("session", "oneshot"):
             ready = asyncio.Event()
@@ -117,6 +145,46 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             await pending
             events = [validate_event(e) async for e in session]
             self.assertEqual([e["type"] for e in events], ["turn_started", "error"])
+
+    async def test_cancelled_first_close_does_not_abandon_one_shot_startup(self):
+        async def transport(spec, launch):
+            await asyncio.Event().wait()
+
+        session = create_session("codex", config("oneshot", spawnTransport=transport))
+        submit = asyncio.create_task(session.send_turn(TURN))
+        first = asyncio.create_task(session.close())
+        await asyncio.sleep(0)
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        await asyncio.wait_for(session.close(), 2)
+        await asyncio.wait_for(submit, 2)
+        events = [validate_event(e) async for e in session]
+        self.assertEqual([e["type"] for e in events], ["turn_started", "error"])
+
+    async def test_cancel_during_cli_reader_failure_cleanup_reaps_the_group(self):
+        draining, release = asyncio.Event(), asyncio.Event()
+        children = []
+
+        async def feed(child, stdin):
+            children.append(child)
+            self.addAsyncCleanup(stop_process_group, child, 0)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                draining.set()
+                await release.wait()
+
+        code = "import time; print('broken', flush=True); time.sleep(10)"
+        spec = {"command": sys.executable, "args": ["-c", code], "cwd": str(ROOT)}
+        with patch("exogent._cli._feed", feed):
+            pending = asyncio.create_task(run_cli(spec, line=json.loads))
+            await asyncio.wait_for(draining.wait(), 2)
+            pending.cancel()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(pending, 2)
+        self.assertIsNotNone(children[0].returncode)
 
     async def test_cli_reader_failure_stops_the_writer(self):
         code = "import time; print('broken', flush=True); time.sleep(10)"

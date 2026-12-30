@@ -49,6 +49,12 @@ class RegistryTests(unittest.TestCase):
             spec["env"].clear()
             self.assertEqual(result, {"command": "./" + target, "args": ["stdio"], "env": {"K": "a b"}})
 
+    def test_architecture_cannot_override_the_libc_selection(self):
+        for cpu in ("aarch64", "x86_64"):
+            entry = {**ENTRY, "distribution": {"binary": {f"linux-{cpu}-musl": ARCHIVE}}}
+            with self.assertRaisesRegex(TypeError, "architecture"):
+                parse(entry, {"platform": "linux", "arch": cpu + "-musl", "libc": "glibc"})
+
     def test_stable_only_offline_without_executing_or_substituting_runners(self):
         preview = {"version": "4.0.0-preview.1", "distribution": {"npx": {"package": "different"}}}
         with patch("socket.socket") as connect, patch("subprocess.Popen") as spawn:

@@ -201,6 +201,13 @@ class StreamTests(unittest.TestCase):
         _, _, result = self.parse("custom", {"usage": {"input_tokens": 3}}, {"result": "ok", "usage": {"input_tokens": 0}})
         self.assertEqual(result["usage"], {"inputTokens": 0})
 
+    def test_opencode_null_error_falls_back_to_step_message(self):
+        for value, code in ((None, "needs_auth"), ("", "process_failed"), ({"code": "cancelled"}, "cancelled")):
+            part = {"reason": "error", "error": value, "message": "HTTP 401 private"}
+            _, _, result = self.parse("opencode", {"type": "step_finish", "part": part})
+            self.assertEqual(result["error"]["code"], code)
+            self.assertNotIn("private", str(result))
+
     def test_codex_reconnect_snapshot_and_tool_events(self):
         notice = {"type": "error", "message": "Reconnecting... 1/5"}
         events, ids, result = self.parse(
@@ -369,6 +376,17 @@ elif sys.argv[1:] == ["auth", "status"]:
                                   "message": "Authentication required.", "version": "v1.2.3"})
         missing = await adapter.check_health({"command": "exogent-test-missing-cli"})
         self.assertEqual(missing["status"], "unavailable")
+
+    async def test_antigravity_null_quota_aliases_defer_to_the_next_reported_field(self):
+        script = """
+import os, sys
+print("v1.2.3" if sys.argv[1:] == ["--version"] else os.environ["USAGE"])
+"""
+        for alias, summary in ((None, "Quota remaining 80%"), ("Quota remaining 30%", "Quota remaining 30%")):
+            payload = {"status": "OK", "quotaSummary": None, "quota_summary": alias, "response": "Quota remaining 80%"}
+            profile = {"command": sys.executable, "commandArgs": ["-c", script], "env": {"USAGE": json.dumps(payload)}}
+            result = await get_builtin_adapter("antigravity").check_health(profile)
+            self.assertEqual(result, {"status": "ready", "available": True, "version": "v1.2.3", "quotaSummary": summary})
 
     async def test_opencode_health_fallback_and_quota_summary(self):
         script = """

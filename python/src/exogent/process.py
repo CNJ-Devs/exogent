@@ -163,6 +163,21 @@ class _Group:
 
 
 _owned = WeakKeyDictionary()
+_cleanups = set()
+
+
+def _track_cleanup(coro):
+    # Keep cleanup alive if a second cancellation interrupts the original waiter.
+    task = asyncio.create_task(coro)
+    _cleanups.add(task)
+
+    def finished(done):
+        _cleanups.discard(done)
+        if not done.cancelled():
+            done.exception()
+
+    task.add_done_callback(finished)
+    return task
 
 
 async def spawn_process_group(spec: dict, transport=None) -> asyncio.subprocess.Process:
@@ -172,6 +187,7 @@ async def spawn_process_group(spec: dict, transport=None) -> asyncio.subprocess.
     clear = spec.get("clearEnv", False)
     launches = []
     accepting = True
+    wrapper = None
 
     async def launch(wrapped):
         if not accepting:
@@ -193,8 +209,20 @@ async def spawn_process_group(spec: dict, transport=None) -> asyncio.subprocess.
         ))
         launches.append((start, wrapped["command"], wrapped["cwd"]))
         child = await asyncio.shield(start)
-        _owned[child] = _Group(child.pid)
+        _owned.setdefault(child, _Group(child.pid))
         return child
+
+    async def invoke_transport():
+        result = transport(spec, launch)
+        return await result if inspect.isawaitable(result) else result
+
+    async def collect_returned_child(children):
+        try:
+            returned = await wrapper
+        except (Exception, asyncio.CancelledError):
+            return
+        if isinstance(returned, asyncio.subprocess.Process) and returned not in children:
+            await _discard_launch(returned)
 
     async def rollback(reason):
         results = await asyncio.gather(*(start for start, _, _ in launches), return_exceptions=True)
@@ -206,17 +234,28 @@ async def spawn_process_group(spec: dict, transport=None) -> asyncio.subprocess.
             for result, (_, executable, cwd) in zip(results, launches):
                 if result is reason and reason.filename == executable == command and os.path.isdir(cwd):
                     reason.exogent_missing_executable = True
+        if wrapper is not None:
+            # A transport may suppress cancellation and return its own child much later.
+            collector = _track_cleanup(collect_returned_child(children))
+            done, _ = await asyncio.wait((collector,), timeout=0.1)
+            if done:
+                await collector
 
     try:
-        child = launch(spec) if transport is None else transport(spec, launch)
-        if inspect.isawaitable(child):
-            child = await child
+        if transport is None:
+            child = await launch(spec)
+        else:
+            wrapper = asyncio.create_task(invoke_transport())
+            child = await asyncio.shield(wrapper)
         _owned.setdefault(child, _Group(child.pid))
         return child
     except BaseException as reason:
         accepting = False
-        if launches:
-            await asyncio.shield(rollback(reason))
+        # The transport's finally block may itself wait for a launched child to exit.
+        if wrapper is not None:
+            wrapper.cancel()
+        if launches or wrapper is not None:
+            await asyncio.shield(_track_cleanup(rollback(reason)))
         raise
     finally:
         accepting = False
@@ -316,8 +355,8 @@ def _state_changes(path, changed):
                 fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
                 if fd >= 0:
                     stack.callback(os.close, fd)
-                    # IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE
-                    if libc.inotify_add_watch(fd, os.fsencode(path.parent), 0x38E) >= 0:
+                    # IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
+                    if libc.inotify_add_watch(fd, os.fsencode(path.parent), 0x3CE) >= 0:
                         loop.add_reader(fd, changed.set)
                         stack.callback(loop.remove_reader, fd)
             elif hasattr(select, "kqueue"):
@@ -347,26 +386,33 @@ async def watch_state_file(path, matches, timeout_ms: int = 30_000, signal: asyn
     deadline = loop.time() + _milliseconds(timeout_ms)
     path = Path(path).absolute()
     changed = asyncio.Event()
+
+    def snapshot():
+        try:
+            contents = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            contents = None
+        return bool(matches(contents))
+
     while True:
         if signal and signal.is_set():
             raise asyncio.CancelledError
         changed.clear()
         with _state_changes(path, changed):
-            try:
-                contents = path.read_text(encoding="utf-8")
-            except FileNotFoundError:
-                contents = None
-            if matches(contents):
+            if snapshot():
                 return True
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return False
             waits = [asyncio.create_task(changed.wait())]
             if signal:
                 waits.append(asyncio.create_task(signal.wait()))
             try:
-                await asyncio.wait(waits, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+                remaining = max(0, deadline - loop.time())
+                done, _ = await asyncio.wait(waits, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 for task in waits:
                     task.cancel()
                 await asyncio.gather(*waits, return_exceptions=True)
+        if signal and signal.is_set():
+            raise asyncio.CancelledError
+        # Watcher setup can consume the whole budget. Always take a final snapshot.
+        if not done or loop.time() >= deadline:
+            return snapshot()

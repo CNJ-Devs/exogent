@@ -10,7 +10,7 @@ from pathlib import Path
 from ._invocation import BUILDERS, claude_stream_args, codex_mcp_args, codex_profile_args, custom_template
 from ._output import TurnOutput, extract_usage, read_event, read_usage
 from .contracts import AdapterCapabilities
-from .core import failure, parse_cli_envelopes, recognize_cli_error, untrusted_workspace, verify_cli_output
+from .core import failure, first_non_null, parse_cli_envelopes, recognize_cli_error, untrusted_workspace, verify_cli_output
 
 
 @dataclass(frozen=True)
@@ -137,7 +137,7 @@ def _probe_status(probe, auth=None):
                    or payload.get("status") == "ready" or (not auth and isinstance(payload.get("version"), str)))
     if "payload" in probe:
         envelope = {"ok": True, **payload} if affirmative else payload
-        diagnostic = next((payload[k] for k in ("message", "response") if payload.get(k) is not None), probe["stderr"])
+        diagnostic = first_non_null(payload.get("message"), payload.get("response"), probe["stderr"])
     else:
         envelope, diagnostic = {"result": text}, text
     verdict = verify_cli_output({"exitCode": probe["exitCode"], "envelope": envelope, "stderr": text})
@@ -152,7 +152,8 @@ def _probe_status(probe, auth=None):
         logged_in = payload.get("loggedIn") is True if "payload" in probe else re.search(r"\b(logged in|authenticated)\b", text, re.I)
         if not logged_in:
             return _unavailable()
-    summary = payload.get("quotaSummary", payload.get("quota_summary", payload.get("response") if auth == "agy" else None))
+    summary = first_non_null(payload.get("quotaSummary"), payload.get("quota_summary"),
+                             payload.get("response") if auth == "agy" else None)
     quota = re.sub(r"\t+", " ", summary.strip().split("\n")[0])[:160] if isinstance(summary, str) else ""
     quota_table = verdict["ok"] and re.search(r"\bremaining\b", quota, re.I) and re.search(r"\d+%", quota)
     if error and not (error["code"] == "quota_exhausted" and quota_table):

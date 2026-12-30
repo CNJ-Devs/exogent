@@ -103,7 +103,10 @@ class ClaudeStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(replay.trace(), [SUBMIT, expected])
 
     async def test_missing_exceptional_or_invalid_decisions_deny(self):
-        for handler in (None, Mock(side_effect=RuntimeError("private")), lambda request: True):
+        cancelled = asyncio.get_running_loop().create_future()
+        cancelled.cancel()
+        for handler in (None, Mock(side_effect=RuntimeError("private")), lambda request: True,
+                        lambda request: cancelled.result(), lambda request: cancelled):
             with self.subTest(handler=handler):
                 replay = Replay(self, "permission", **({"onPermissionRequest": handler} if handler else {}))
                 self.assertEqual(await replay.run(), PROMPTED)
@@ -132,6 +135,21 @@ class ClaudeStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await read_turn(replay.iterator), STEER["events"][2:])
         await replay.session.close()
         self.assertEqual(replay.trace(), [SUBMIT, STEER["send"]])
+
+    async def test_buffered_withdrawal_or_result_precedes_immediate_grant(self):
+        grant = Mock(return_value="allow_once")
+        replay = Replay(self, "withdraw", onPermissionRequest=grant)
+        await replay.session.send_turn(TURN)
+        self.assertEqual([await replay.next() for _ in range(3)], [*PROMPTED[:2], STEER["events"][1]])
+        await replay.session.steer(STEER["input"])
+        self.assertEqual(await read_turn(replay.iterator), STEER["events"][2:])
+        await replay.session.close()
+        self.assertEqual(replay.trace(), [SUBMIT, STEER["send"]])
+        ended = Replay(self, "terminal-race", onPermissionRequest=grant)
+        self.assertEqual(await ended.run(), PROMPTED)
+        await ended.session.close()
+        self.assertEqual(ended.trace(), [SUBMIT, PERMISSION["deny"]])
+        self.assertEqual(grant.call_count, 2)
 
     async def test_terminal_revocation_prevents_reuse_of_an_old_grant(self):
         answer = asyncio.get_running_loop().create_future()

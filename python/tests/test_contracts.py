@@ -124,6 +124,27 @@ assert not [k for k in sys.modules if k.partition('.')[0] not in sys.stdlib_modu
 
 
 class CoreTests(unittest.TestCase):
+    def test_integral_json_http_statuses_override_success_at_every_depth(self):
+        for field, status, code, retry in (
+            ("code", 401.0, "needs_auth", False), ("status", 403.0, "permission_denied", False),
+            ("statusCode", 429.0, "quota_exhausted", True), ("status_code", 503.0, "transient_network", True),
+        ):
+            expected = core.failure(code, retry)
+            record = {"ok": True, field: status}
+            for envelope in (record, {"response": record}, {"structured_output": json.dumps(record)}):
+                with self.subTest(envelope=envelope):
+                    result = exogent.verify_cli_output({"exitCode": 0, "envelope": envelope})
+                    self.assertEqual(result, {"ok": False, "error": expected})
+            self.assertEqual(exogent.classify_cli_error({"message": "private", "error": record}), expected)
+        for status in (401.5, "401.0", "0401", True, [401], 200.0):
+            output = {"exitCode": 0, "envelope": {"status": status, "ok": True}}
+            self.assertEqual(exogent.verify_cli_output(output), {"ok": True})
+
+    def test_only_numeric_zero_is_a_clean_process_exit(self):
+        for value, expected in ((0, True), (0.0, True), (False, False), ("0", False), (0.5, False), (None, False)):
+            output = {"exitCode": value, "envelope": {"ok": True}}
+            self.assertEqual(exogent.verify_cli_output(output)["ok"], expected)
+
     def test_every_cli_error_and_output_vector(self):
         for case in fixture("cli-errors"):
             with self.subTest(case=case):

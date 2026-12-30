@@ -56,6 +56,14 @@ async def _reap(child):
     return code
 
 
+async def _cleanup(child, tasks):
+    child.stdin.close()
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await stop_process_group(child)
+
+
 async def run_cli(spec, transport=None, timeout_ms=None, stdin=None, started=None, line=None):
     tails = {"stdout": b"", "stderr": b""}
 
@@ -73,11 +81,14 @@ async def run_cli(spec, transport=None, timeout_ms=None, stdin=None, started=Non
             code, *_ = await asyncio.gather(*tasks)
             return code
         finally:
-            child.stdin.close()
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await stop_process_group(child)
+            # A caller may cancel just as a reader fails. The reaper owns cleanup
+            # from the first await and must outlive cancellation of this waiter.
+            cleanup = asyncio.create_task(_cleanup(child, tasks))
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                await asyncio.shield(cleanup)
+                raise
 
     try:
         timeout = None if timeout_ms is None else timeout_ms / 1000

@@ -14,10 +14,10 @@ sequence = 0
 requests = deque()
 
 
-def send(**frame):
+def send(flush=True, **frame):
     if acp:
         frame["jsonrpc"] = "2.0"
-    print(json.dumps(frame), end="\r\n", flush=True)
+    print(json.dumps(frame), end="\r\n", flush=flush)
 
 
 def update(kind, **extra):
@@ -91,14 +91,16 @@ def approvals():
 def ask_next():
     if requests:
         identifier, name, data = requests[0]
-        send(id=identifier, method=name, params=data)
-    elif prompt != "pending":
+        send(id=identifier, method=name, params=data, flush=prompt != "ended")
+        if prompt == "ended":
+            complete()
+    elif prompt not in ("pending", "ended"):
         complete()
 
 
 def stream():
     if prompt in ("permissions", "once-only", "ambiguous", "duplicate-kind", "stale",
-                  "human", "limited", "pending", "unknown", "legacy", "elicitation"):
+                  "human", "limited", "pending", "unknown", "legacy", "elicitation", "ended"):
         approvals()
         return
     if acp and prompt.startswith("stop="):

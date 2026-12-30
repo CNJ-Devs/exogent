@@ -5,7 +5,9 @@ import os
 import signal
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,6 +125,78 @@ class ProcessGroups(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(child.returncode)
         self.assertTrue(child.stdin.is_closing())
         self.assertTrue(child.stderr.at_eof())
+
+    async def test_cancel_reaps_group_before_wrapper_waits_for_exit_in_finally(self):
+        ready = asyncio.get_running_loop().create_future()
+        unwound = asyncio.Event()
+
+        async def transport(wrapped, launch):
+            child = await launch(wrapped)
+            ready.set_result(child)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await child.wait()
+                unwound.set()
+
+        spec = script("import time; time.sleep(8)")
+        pending = asyncio.create_task(process.spawn_process_group(spec, transport))
+        child = await asyncio.wait_for(ready, 3)
+        pending.cancel()
+        try:
+            done, _ = await asyncio.wait([pending], timeout=1)
+            self.assertIn(pending, done)
+            self.assertTrue(pending.cancelled())
+            self.assertTrue(unwound.is_set())
+            self.assertIsNotNone(child.returncode)
+            self.assertTrue(child.stdout.at_eof())
+        finally:
+            await process.stop_process_group(child, 0)
+            await asyncio.gather(pending, return_exceptions=True)
+
+    async def test_resistant_wrapper_cannot_delay_rollback_or_return_an_orphan(self):
+        ready = asyncio.get_running_loop().create_future()
+        release = asyncio.Event()
+        revoked = asyncio.Event()
+
+        async def transport(wrapped, launch):
+            child = await launch(wrapped)
+            # A custom transport may also return its own group leader.
+            external = await asyncio.create_subprocess_exec(
+                wrapped["command"], *wrapped["args"], start_new_session=os.name == "posix",
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            ready.set_result((child, external))
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+                try:
+                    unexpected = await launch(dict(wrapped, args=["-c", "pass"]))
+                    await unexpected.communicate()
+                except RuntimeError:
+                    revoked.set()
+                return external
+
+        pending = asyncio.create_task(process.spawn_process_group(script("import time; time.sleep(8)"), transport))
+        child, external = await asyncio.wait_for(ready, 3)
+        pending.cancel()
+        try:
+            done, _ = await asyncio.wait([pending], timeout=1)
+            self.assertIn(pending, done)
+            self.assertTrue(pending.cancelled())
+            self.assertIsNotNone(child.returncode)
+            release.set()
+            await asyncio.wait_for(revoked.wait(), 1)
+            await asyncio.wait_for(external.wait(), 1)
+            self.assertTrue(external.stdout.at_eof())
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await process.stop_process_group(child, 0)
+            if external.returncode is None:
+                external.kill()
+                await external.wait()
 
     async def test_transport_failure_reaps_every_launch_and_cannot_enable_fallback(self):
         launched = []
@@ -295,6 +369,33 @@ class StateFiles(unittest.IsolatedAsyncioTestCase):
             new.replace(self.path)
             await asyncio.sleep(0.01)
         self.assertTrue(await asyncio.wait_for(ready, 1))
+
+    async def test_moving_file_out_of_watched_directory_wakes_waiter(self):
+        self.path.write_text("pending")
+        destination = self.path.parent / "archive"
+        destination.mkdir()
+        waiting = asyncio.create_task(process.watch_state_file(self.path, lambda value: value is None, timeout_ms=5000))
+        await asyncio.sleep(0)
+        self.path.replace(destination / self.path.name)
+        self.assertTrue(await asyncio.wait_for(waiting, 1))
+
+    async def test_setup_exhausting_deadline_still_takes_a_final_snapshot(self):
+        @contextmanager
+        def slow_arm(path, changed):
+            time.sleep(0.02)
+            yield
+
+        snapshots = []
+
+        def matches(contents):
+            snapshots.append(contents)
+            if contents is None:
+                self.path.write_text("ready")
+            return contents == "ready"
+
+        with patch.object(process, "_state_changes", slow_arm):
+            self.assertTrue(await process.watch_state_file(self.path, matches, timeout_ms=10))
+        self.assertEqual(snapshots, [None, "ready"])
 
     async def test_cancel_timeout_final_snapshot_and_errors(self):
         seen = []

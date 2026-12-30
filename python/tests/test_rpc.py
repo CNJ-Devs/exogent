@@ -343,14 +343,25 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["toolName"] for r in asked][-1], "read")
         self.assertEqual(len(asked), 8)
 
+    async def test_queued_terminal_revokes_an_immediate_permission_grant(self):
+        for kind, expected in (("opencode", {"outcome": {"outcome": "cancelled"}}),
+                               ("codex", {"decision": "decline"})):
+            peer = Peer(self, kind, onPermissionRequest=lambda request: "allow_once")
+            events = await peer.run("ended")
+            self.assertEqual([e["type"] for e in events], ["turn_started", "permission_request", "turn_completed"])
+            self.assertEqual((await peer.run("after"))[-1]["output"], "after!")
+            self.assertEqual([row["result"] for row in peer.trace() if "result" in row], [expected])
+
     async def test_missing_exceptional_and_invalid_handler_decisions_fail_closed(self):
         async def broken(_request):
             raise RuntimeError("private exception")
 
+        cancelled = asyncio.get_running_loop().create_future()
+        cancelled.cancel()
         for kind in ("antigravity", "codex"):
             expected = ([{"outcome": {"outcome": "cancelled"}}] if kind == "antigravity" else
                         [{"decision": "decline"}, {"decision": "decline"}, {"permissions": {}, "scope": "turn"}])
-            for handler in (None, broken, lambda request: "yes"):
+            for handler in (None, broken, lambda request: "yes", lambda request: cancelled.result()):
                 peer = Peer(self, kind, **({"onPermissionRequest": handler} if handler else {}))
                 events = await peer.run("permissions")
                 self.assertEqual(events[-1]["type"], "turn_completed")

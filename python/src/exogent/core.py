@@ -66,6 +66,10 @@ def first_string(*values):
     return next((v for v in values if isinstance(v, str) and v), None)
 
 
+def first_non_null(*values):
+    return next((value for value in values if value is not None), None)
+
+
 def _structured(value, depth=0):
     if depth > 4:
         return None
@@ -79,15 +83,25 @@ def _structured(value, depth=0):
         return failure(value)
 
 
+_HTTP_STATUS = re.compile(r"[45][0-9]{2}")
+
+
+def _scalar_text(value):
+    # Integral JSON numbers have the same wire semantics with and without a decimal point.
+    if type(value) is float and value.is_integer():
+        return str(int(value))
+    return str(value) if type(value) in (str, int, float) or isinstance(value, Exception) else ""
+
+
 def _diagnostic(value, depth=0):
-    if isinstance(value, (str, int, float, Exception)):
-        return str(value)
-    if depth > 3 or not isinstance(value, dict):
+    if not isinstance(value, dict):
+        return _scalar_text(value)
+    if depth > 3:
         return ""
     parts = []
     for key in ("code", "status", "statusCode", "status_code", "subtype", "message", "detail", "error", "data"):
         text = _diagnostic(value.get(key), depth + 1)
-        if key.startswith(("code", "status")) and re.fullmatch(r"[45]\d\d", text):
+        if key.startswith(("code", "status")) and _HTTP_STATUS.fullmatch(text):
             text = "HTTP " + text
         if text:
             parts.append(text)
@@ -307,7 +321,7 @@ def _inspect(data, depth):
     # A nested status may describe the caller's task verdict, independent of CLI success.
     terminal = markers if not depth else markers[1:]
     failed = (
-        any(re.fullmatch(r"[45]\d\d", str(data.get(k))) for k in ("code", "status", "statusCode", "status_code"))
+        any(_HTTP_STATUS.fullmatch(_scalar_text(data.get(k))) for k in ("code", "status", "statusCode", "status_code"))
         or data.get("is_error") or data.get("isError") or data.get("ok") is False or data.get("success") is False
         or any(re.fullmatch(r"error(?:[_-].*)?|turn[._]failed", m) for m in markers)
         or any(m in ("failed", "failure", "cancelled", "canceled", "timed_out", "timeout", "blocked",
@@ -326,7 +340,7 @@ def _inspect(data, depth):
             if error:
                 return error
     if failed:
-        return classify_cli_error(data["result"] if data.get("result") is not None else data.get("response"))
+        return classify_cli_error(first_non_null(data.get("result"), data.get("response")))
 
 
 def verify_cli_output(output):
@@ -334,7 +348,7 @@ def verify_cli_output(output):
     error = _inspect(data, 0) if data is not None else None
     if error:
         return {"ok": False, "error": error}
-    if type(output.get("exitCode")) is not int or output["exitCode"] != 0:
+    if type(output.get("exitCode")) not in (int, float) or output["exitCode"] != 0:
         return {"ok": False, "error": classify_cli_error(output.get("stderr"))}
     if data and (
         data.get("ok") or data.get("success")

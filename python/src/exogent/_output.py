@@ -3,7 +3,9 @@
 import json
 import math
 
-from .core import CliEnvelopeReader, classify_cli_error, failure, first_string, recognize_cli_error, verify_cli_output
+from .core import (
+    CliEnvelopeReader, classify_cli_error, failure, first_non_null, first_string, recognize_cli_error, verify_cli_output,
+)
 
 
 def _obj(value):
@@ -126,7 +128,7 @@ def _read_opencode(record, sink):
         sink.tool(first_string(part.get("callID"), part.get("id")), part.get("tool"), phase)
     elif kind == "step_finish":
         if part.get("reason") == "error":
-            sink.fail(part.get("error", part.get("message")))
+            sink.fail(first_non_null(part.get("error"), part.get("message")))
         usage = extract_usage(record)
         if usage["kind"] == "step":
             sink.add_usage(usage["metrics"])

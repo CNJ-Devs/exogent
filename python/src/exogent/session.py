@@ -136,7 +136,7 @@ class OneshotSession(Session):
     def __init__(self, config, candidate, adapter):
         super().__init__(config, candidate)
         self._adapter = adapter
-        self._runner = None
+        self._runner = self._closing = None
         self._running = asyncio.Event()
         self._started = asyncio.Event()
 
@@ -204,17 +204,21 @@ class OneshotSession(Session):
         self._closed = True
         self._end()
 
+    async def _teardown(self):
+        if self._runner:
+            # Let the runner install its cleanup before cancelling a stalled launch.
+            await self._running.wait()
+            self._runner.cancel()
+            await self._runner
+        else:
+            self._end()
+
     async def close(self):
         if not self._closed:
             self._closed = True
-            if not self._runner:
-                self._end()
-            else:
-                # Let the runner install its cleanup before cancelling a stalled launch.
-                await self._running.wait()
-                self._runner.cancel()
-        if self._runner:
-            await asyncio.shield(self._runner)
+            self._closing = asyncio.create_task(self._teardown())
+        if self._closing:
+            await asyncio.shield(self._closing)
 
     cancel = close
 
@@ -287,12 +291,15 @@ class Turn:
         request = {"requestId": request_id, "toolName": name, "description": description}
         self._event("permission_request", **request)
         handler = self.session.config.get("onPermissionRequest")
-        if not handler or self.revoked.done():
-            return "deny"
         request.update(turnId=self.input["turnId"], adapter=self.session.route["agentId"],
                        sessionId=self.session_id, method=message["method"], params=deepcopy(message["params"]))
         try:
-            answer = handler(request)
+            try:
+                answer = handler(request) if handler and not self.revoked.done() else "deny"
+            except asyncio.CancelledError:
+                # A synchronous handler can inspect a cancelled future. Cancellation
+                # of this responder while awaiting a decision must still propagate.
+                answer = "deny"
             if inspect.isawaitable(answer):
                 # A caller-owned future can resolve after withdrawal. Never cancel or reuse it.
                 owned = not asyncio.isfuture(answer)
@@ -305,11 +312,30 @@ class Turn:
                 finally:
                     if owned and not future.done():
                         future.cancel()
-            if not self.revoked.done() and answer in ("allow_once", "allow_session"):
-                return answer
         except Exception:
-            pass
+            answer = "deny"
+        # A withdrawal or terminal frame in this same read wins even over an
+        # immediate host grant. The reader never waits for the host's decision.
+        await self.session.dispatched.wait()
+        if not self.revoked.done() and answer in ("allow_once", "allow_session"):
+            return answer
         return "deny"
+
+
+async def _batches(stream):
+    """Keep complete NDJSON frames from one pipe read together, including a partial final line."""
+    partial = bytearray()
+    while chunk := await stream.read(65536):
+        lines = chunk.split(b"\n")
+        partial.extend(lines[0])
+        if len(partial) > 16 * 1024 * 1024:
+            raise ExogentError("protocol_error")
+        if len(lines) > 1:
+            lines[0] = partial
+            partial = bytearray(lines.pop())
+            yield lines
+    if partial:
+        yield [partial]
 
 
 class NativeSession(Session):
@@ -319,6 +345,8 @@ class NativeSession(Session):
         self.active = self._client = self._child = None
         self._opening = self._spawning = self._closing = None
         self._tasks = set()
+        self.dispatched = asyncio.Event()
+        self.dispatched.set()
         self._received = 0
         self._files = InvocationFiles(config)
         self.stderr = ""
@@ -355,11 +383,19 @@ class NativeSession(Session):
 
     async def _read(self, child, client):
         try:
-            async for raw in child.stdout:
-                self._received += 1
-                if raw.strip():
-                    client.receive(decode_json(raw.decode("utf-8")))
-                    # Dispatch approvals in wire order without blocking on host decisions.
+            async for batch in _batches(child.stdout):
+                self.dispatched.clear()
+                for raw in batch:
+                    self._received += 1
+                    if not raw.strip():
+                        continue
+                    frame = decode_json(raw.decode("utf-8"))
+                    client.receive(frame)
+                    # Dispatch requests in wire order and let RPC replies advance setup.
+                    if "id" in frame or frame.get("type") == "control_request":
+                        await asyncio.sleep(0)
+                self.dispatched.set()
+                if self._child is child:
                     await asyncio.sleep(0)
         except (ValueError, RecursionError, TypeError, KeyError):
             raise ExogentError("protocol_error") from None
