@@ -177,6 +177,22 @@ describe("Claude bidirectional preflight", () => {
   const interactive = { nativeCancel: true, interactivePermission: true }
   const primary = { agentId: "claude", transport: "claude-stream-json", source: "profile" }
 
+  it.each(["close", "abort"])("settles a missing Claude launch on immediate %s without trying a bridge", async action => {
+    const controller = new AbortController()
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const { session, iterator } = fixture("claude", {
+      profile: { command: missing }, acpBridge, spawnTransport, signal: controller.signal,
+    })
+    const submitted = session.sendTurn(turn)
+    if (action === "abort") controller.abort()
+    else await session.close()
+    await submitted
+    expect((await iterator.next()).value).toMatchObject({ type: "turn_started" })
+    expect((await iterator.next()).value).toMatchObject({ type: "error", error: { retryable: false } })
+    expect((await iterator.next()).done).toBe(true)
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
   it.each([native, auto])("selects native Claude before a configured bridge in %j", async options => {
     const isTransportAvailable = vi.fn(() => true)
     const session = createSession("claude", { ...input, options, acpBridge, isTransportAvailable,
@@ -280,6 +296,18 @@ describe("Claude bidirectional preflight", () => {
     expect(() => createSession("claude", { ...config, resume: session.binding!, requiredCapabilities: interactive }))
       .toThrow(UnsupportedCapabilityError)
   })
+
+  it.each([["claude", "--no-session-persistence"], ["codex", "--ephemeral"]])(
+    "withholds the %s resume binding when a fixed launcher flag disables persistence", async (agent, flag) => {
+      const session = createSession(agent, { ...input,
+        profile: { ...fake, commandArgs: [...fake.commandArgs!, flag] },
+        envOverrides: { SCENARIO: "identify", STDOUT: lines({ session_id: "temporary", result: "done" }) },
+      })
+      await session.sendTurn(turn)
+      expect((await collect(session)).at(-1)).toMatchObject({ type: "turn_completed" })
+      expect(session.identity).toBeUndefined()
+      expect(session.binding).toBeUndefined()
+    })
 })
 
 describe("preflight transport selection", () => {

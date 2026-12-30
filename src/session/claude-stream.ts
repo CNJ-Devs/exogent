@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import { createInterface } from "node:readline"
 import { claudeAdapter, claudeStreamArgs } from "../adapters/claude.js"
 import { InvocationFiles } from "../adapters/files.js"
@@ -93,9 +94,9 @@ export class ClaudeStream {
 
   get pid() { return this.child.pid }
 
-  initialize(): Promise<void> {
-    // Wait for spawn so an asynchronous ENOENT is still a preflight failure.
-    return new Promise(resolve => this.child.once("spawn", resolve))
+  async initialize(): Promise<void> {
+    // Observe launch errors even when concurrent teardown has stopped stream notifications.
+    await once(this.child, "spawn")
   }
 
   private write(frame: object) {

@@ -88,10 +88,11 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
         throw error
       }
       const { turnId } = turn
+      const args = [...profile.commandArgs ?? [], ...invocation.args]
       // Raw profile switches can disable persistence even when no typed option was supplied.
       const temporaryFlag = adapter.kind === "claude" ? "--no-session-persistence"
         : adapter.kind === "codex" ? "--ephemeral" : undefined
-      const temporary = ephemeral || (temporaryFlag && splitArgs(invocation.args)[0].includes(temporaryFlag))
+      const temporary = ephemeral || (temporaryFlag && splitArgs(args)[0].includes(temporaryFlag))
       function identify(id: string) {
         if (session.handle) session.handle.sessionId = id
         if (!temporary && id.trim() && !id.startsWith("pending:")) {
@@ -101,7 +102,7 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
       const output = new TurnOutput(adapter, turnId, emit, identify)
       const failure = (reason?: unknown): AgentEvent => ({ type: "error", turnId, error: classifyCliError(reason) })
       emit({ type: "turn_started", turnId })
-      done = runCli({ command, args: [...profile.commandArgs ?? [], ...invocation.args], cwd, ...env }, {
+      done = runCli({ command, args, cwd, ...env }, {
         transport: spawnTransport, signal: controller.signal, timeoutMs, stdin: invocation.stdin,
         started(pid) {
           const startedAt = captureProcessStartTime(pid)
