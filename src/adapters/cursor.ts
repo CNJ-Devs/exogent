@@ -9,7 +9,7 @@ export const cursorAdapter: OneshotCliAdapter = {
   kind: "cursor",
   command: "cursor-agent",
   capabilities: capabilities(),
-  checkHealth: healthCheck("cursor-agent", ["status"]),
+  checkHealth: healthCheck("cursor-agent", ["status"], "cursor"),
   buildInvocation({ profile, model, cwd, sandbox, sessionId, turn }) {
     const managed = ["-p", "--output-format", "stream-json", "--workspace", cwd]
     if (sessionId) managed.push("--resume", sessionId)

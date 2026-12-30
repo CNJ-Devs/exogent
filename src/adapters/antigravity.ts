@@ -9,10 +9,11 @@ export const antigravityAdapter: OneshotCliAdapter = {
   kind: "antigravity",
   command: "agy",
   capabilities: capabilities(["none", "low", "medium", "high", "xhigh", "max"], true),
-  checkHealth: healthCheck("agy", ["usage", "--json"]),
+  checkHealth: healthCheck("agy", ["usage", "--json"], "antigravity"),
   readEvent: readMessage,
-  buildInvocation({ profile, sandbox, model, effort, sessionId, turn, writeJson }) {
+  buildInvocation({ profile, sandbox, model, effort, sessionId, turn, writeJson, isolated }) {
     const managed = ["--mode", mode[sandbox], "--output-format", "stream-json"]
+    if (isolated) managed.push("--no-server", "--disable-slash-commands")
     if (sessionId) managed.push("--resume", sessionId)
     if (model) managed.push("--model", model)
     if (effort) managed.push("--effort", effort)

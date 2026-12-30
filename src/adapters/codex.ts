@@ -22,6 +22,10 @@ function mcpConfig(server: AttachMcpServerSpec): string {
   return "mcp_servers." + server.name + "={ " + entries.join(", ") + " }"
 }
 
+export function codexMcpArgs(servers: readonly AttachMcpServerSpec[]): string[] {
+  return servers.flatMap(server => ["-c", mcpConfig(server)])
+}
+
 // -c is repeatable. Only model_reasoning_effort is a singleton within it.
 function codexExtras(extra: readonly string[] | undefined, effort: string | undefined): string[] {
   const [before, tail] = splitArgs(extra)
@@ -53,13 +57,14 @@ export const codexAdapter: OneshotCliAdapter = {
       && /^Reconnecting(?:\.\.\.|…)\s*\d+\/\d+\s*$/i.test(record.message)
       && Object.keys(record).every(key => key === "type" || key === "message")
   },
-  buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson }) {
+  buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson, isolated }) {
     const managed = ["--json"]
+    if (isolated) managed.push("--ignore-user-config", "-c", 'cli_auth_credentials_store="file"', "-c", 'mcp_oauth_credentials_store="file"')
     if (model) managed.push("-m", model)
     if (effort) managed.push("-c", "model_reasoning_effort=" + toml(effort))
     if (turn.outputSchema) managed.push("--output-schema", writeJson("schema", turn.outputSchema))
     if (ephemeral) managed.push("--ephemeral")
-    for (const server of mcpServers) managed.push("-c", mcpConfig(server))
+    managed.push(...codexMcpArgs(mcpServers))
     const extra = codexExtras(omitDisabled(profile.extraArgs, "--ephemeral", turn.ephemeral ?? profile.ephemeral), effort)
     const [before, tail] = splitArgs(extra)
     const options = flags(before, [...managed, "-s", sandbox], [

@@ -1,11 +1,14 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { setTimeout as delay } from "node:timers/promises"
+import { replacementEnvironment } from "./environment.js"
 import { processExists, validPid } from "./liveness.js"
 
 export interface SpawnSpec {
   command: string
   args?: readonly string[]
   cwd: string
+  /** Apply envOverrides to an empty environment instead of inheriting the host. */
+  clearEnv?: boolean
   /** Undefined removes an inherited variable. */
   envOverrides?: Readonly<Record<string, string | undefined>>
 }
@@ -16,14 +19,15 @@ export type SpawnTransport = (
 ) => ChildProcessWithoutNullStreams
 
 function launch(spec: SpawnSpec): ChildProcessWithoutNullStreams {
+  const inherited = spec.clearEnv ? {} : process.env
   // Windows spawn de-duplicates environment keys in lexical order, which can discard an override.
   const env = process.platform === "win32"
-    ? Object.fromEntries([...Object.entries(process.env), ...Object.entries(spec.envOverrides ?? {})]
+    ? Object.fromEntries([...Object.entries(inherited), ...Object.entries(spec.envOverrides ?? {})]
       .map(([name, value]) => [name.toUpperCase(), value]))
-    : { ...process.env, ...spec.envOverrides }
+    : { ...inherited, ...spec.envOverrides }
   return spawn(spec.command, spec.args ?? [], {
     cwd: spec.cwd,
-    env,
+    env: spec.clearEnv ? replacementEnvironment(env) : env,
     detached: true,
     windowsHide: true,
     shell: false,
@@ -40,7 +44,9 @@ const owned = new WeakMap<ChildProcessWithoutNullStreams, Group>()
 
 /** A custom transport must return its own isolated group leader. The caller owns the three pipes. */
 export function spawnProcessGroup(spec: SpawnSpec, transport?: SpawnTransport): ChildProcessWithoutNullStreams {
-  const child = transport ? transport(spec, launch) : launch(spec)
+  // Wrappers that reconstruct the spec may only know about command, args, cwd and envOverrides.
+  const start = spec.clearEnv ? (wrapped: SpawnSpec) => launch({ ...wrapped, clearEnv: true }) : launch
+  const child = transport ? transport(spec, start) : launch(spec)
   owned.set(child, { pid: child.pid })
   return child
 }
