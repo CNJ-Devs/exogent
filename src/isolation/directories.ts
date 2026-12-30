@@ -1,6 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path"
 
 const roots = ["home", "xdg", "xdg/config", "xdg/data", "xdg/cache", "tmp",
   "codex", "claude", "opencode", "antigravity", "cursor"]
@@ -74,10 +74,25 @@ function rejectRegistrations(dir: string, files: string[], pluginDirs: string[] 
   }
 }
 
-// These CLIs also discover registrations in the workspace, independently of HOME.
+// Cursor uses the Git worktree root for discovery even when started in a nested package.
+// Both .git directories and linked-worktree files mark the boundary without launching Git.
+function workspaceRoots(cwd: string): string[] {
+  const start = realpathSync.native(cwd)
+  let dir = start
+  while (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) {
+    const parent = dirname(dir)
+    if (parent === dir) return [start]
+    dir = parent
+  }
+  return dir === start ? [start] : [start, dir]
+}
+
 export function checkWorkspaceTools(kind: string, cwd: string): void {
-  if (kind === "cursor") rejectRegistrations(join(cwd, ".cursor"), ["mcp.json"])
-  if (kind === "antigravity") rejectRegistrations(join(cwd, ".agents"), ["mcp_config.json"], ["plugins"])
+  if (kind !== "cursor" && kind !== "antigravity") return
+  for (const root of workspaceRoots(cwd)) {
+    if (kind === "cursor") rejectRegistrations(join(root, ".cursor"), ["mcp.json"])
+    else rejectRegistrations(join(root, ".agents"), ["mcp_config.json"], ["plugins"])
+  }
 }
 
 function checkProfileTools(kind: string, root: string): void {

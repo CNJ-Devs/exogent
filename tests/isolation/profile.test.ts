@@ -176,6 +176,24 @@ describe("private profile preparation", () => {
     expect(readFileSync(file, "utf8")).toBe(registration)
   })
 
+  it.each(["directory", "gitfile"])("checks Cursor's enclosing worktree (%s) before construction and spawn", async marker => {
+    const { cwd, profile, isolation, traceFile } = fixture("cursor")
+    const nested = join(cwd, "packages", "app")
+    mkdirSync(nested, { recursive: true })
+    if (marker === "directory") mkdirSync(join(cwd, ".git"))
+    else writeFileSync(join(cwd, ".git"), "gitdir: ../repository/worktrees/app\n")
+    const spawnTransport = vi.fn<SpawnTransport>()
+    const input = { profile, cwd: nested, isolation, options, spawnTransport }
+    const session = createSession("cursor", input)
+    mkdirSync(join(cwd, ".cursor"))
+    writeFileSync(join(cwd, ".cursor/mcp.json"), '{"mcpServers":{"unrelated":{"command":"other"}}}')
+    await expect(session.sendTurn(turn)).rejects.toThrow(/MCP configuration/)
+    await session.close()
+    expect(() => createSession("cursor", input)).toThrow(/MCP configuration/)
+    expect(spawnTransport).not.toHaveBeenCalled()
+    expect(existsSync(traceFile)).toBe(false)
+  })
+
   it.each([
     ["antigravity", "home/.gemini/config/mcp_config.json"],
     ["antigravity", "home/.gemini/config/plugins/unrelated/plugin.json"],
