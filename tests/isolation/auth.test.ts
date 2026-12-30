@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createOneshotSession, getBuiltinAdapter } from "../../src/adapters/index.js"
 import { createIsolatedSignInSpec, prepareIsolatedProfile } from "../../src/isolation/index.js"
 import { createSession } from "../../src/session/index.js"
@@ -84,10 +84,40 @@ describe("isolated authentication", () => {
     }
   })
 
+  it("keeps OpenCode's fallback model probe inside the same profile", async () => {
+    const { isolation, profile, profileDir, trace } = fixture("opencode")
+    const result = await getBuiltinAdapter("opencode").checkHealth(profile, {
+      isolation, envOverrides: { TEST_NO_PROVIDERS: "1" },
+    })
+    expect(result.status).toBe("needs_auth")
+    expect(trace().map(call => call.args)).toEqual([["--version"], ["auth", "list"], ["models"]])
+    for (const child of trace()) {
+      expect(child.cwd).toBe(profileDir)
+      expect(child.values.HOME).toBe(join(profileDir, "home"))
+      expect(child.keys).not.toContain("OPENAI_API_KEY")
+    }
+  })
+
   it("requires an explicit sign-in command for custom CLIs and preserves launcher arguments", () => {
     const { profile, isolation } = fixture("custom")
     expect(() => createIsolatedSignInSpec("custom", isolation, profile)).toThrow("signIn")
     expect(createIsolatedSignInSpec("custom", isolation, { ...profile, signInArgs: ["auth", "interactive"] }).args)
       .toEqual([...profile.commandArgs!, "auth", "interactive"])
+  })
+
+  it("blocks implicit Node coverage inheritance in a direct sign-in launch and respects explicit opt-in", () => {
+    const { isolation, profileDir, host } = fixture("custom")
+    prepareIsolatedProfile(isolation)
+    vi.stubEnv("NODE_V8_COVERAGE", join(host, "coverage"))
+    const spec = createIsolatedSignInSpec("custom", isolation, {
+      command: process.execPath, signInArgs: ["-p", "String(process.env.NODE_V8_COVERAGE)"],
+    })
+    const read = (env: Record<string, string>) =>
+      execFileSync(spec.command, spec.args, { cwd: spec.cwd, env, encoding: "utf8" }).trim()
+    expect(read(spec.env)).toBe("undefined")
+    expect(existsSync(join(host, "coverage"))).toBe(false)
+    vi.stubEnv("NODE_V8_COVERAGE", join(profileDir, "coverage"))
+    const allowed = createIsolatedSignInSpec("codex", { ...isolation, envAllowlist: ["NODE_V8_COVERAGE"] })
+    expect(read(allowed.env)).toBe(join(profileDir, "coverage"))
   })
 })

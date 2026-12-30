@@ -7,6 +7,8 @@ export interface IsolatedAppConfig {
   envOverrides?: Readonly<Record<string, string | undefined>>
   disableGlobalMcp?: true
   allowHostAuthFallback?: false
+  /** Cursor on macOS uses a fixed Keychain identity. Set only when the caller provides a separate OS Keychain. */
+  isolatedKeychain?: true
 }
 
 export interface IsolatedProfile {

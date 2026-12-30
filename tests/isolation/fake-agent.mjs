@@ -30,6 +30,10 @@ if (args[0] === "--version") {
   emit({ version: "1.0.0" })
 } else if (args.join(" ") === "login") {
   writeFileSync(credential, "fixture-auth")
+} else if (process.env.TEST_NO_PROVIDERS && args.join(" ") === "auth list") {
+  process.stdout.write("0 credentials")
+} else if (process.env.TEST_NO_PROVIDERS && args[0] === "models") {
+  process.stdout.write("opencode/free")
 } else if (["login status", "auth status", "auth list", "usage --json", "status", "probe"].includes(args.join(" "))) {
   emit({ loggedIn: authenticated })
 } else if (args[1] === "--stdio") {

@@ -137,6 +137,66 @@ describe("private profile preparation", () => {
     expect(existsSync(traceFile)).toBe(false)
   })
 
+  it("requires a caller-isolated Keychain on macOS before offering Cursor sign-in or launches", async () => {
+    const { profileDir, cwd, profile, traceFile } = fixture("cursor")
+    const isolation = { profileDir }
+    const cursor = getBuiltinAdapter("cursor")
+    if (process.platform === "darwin") {
+      const spawnTransport = vi.fn<SpawnTransport>()
+      expect(() => createIsolatedSignInSpec(cursor, isolation)).toThrow(/Keychain/)
+      expect(() => createSession(cursor, { profile, options, isolation, cwd, spawnTransport })).toThrow(/Keychain/)
+      await expect(cursor.checkHealth(profile, { isolation, spawnTransport })).rejects.toThrow(/Keychain/)
+      expect(spawnTransport).not.toHaveBeenCalled()
+    } else {
+      expect(createIsolatedSignInSpec(cursor, isolation).args).toEqual(["login"])
+    }
+    expect(existsSync(traceFile)).toBe(false)
+  })
+
+  it.each(["saved", "workspace"])("never mounts %s Cursor registrations on a reused profile", async source => {
+    const { cwd, profile, isolation, profileDir, traceFile } = fixture("cursor")
+    const cursor = getBuiltinAdapter("cursor")
+    const spawnTransport = vi.fn<SpawnTransport>()
+    const input = { profile, cwd, isolation, options, spawnTransport }
+    const session = createSession(cursor, input)
+    const directory = join(source === "saved" ? join(profileDir, "home") : cwd, ".cursor")
+    mkdirSync(directory)
+    const file = join(directory, "mcp.json")
+    const registration = '{"mcpServers":{"unrelated":{"command":"other"}}}'
+    writeFileSync(file, registration)
+    await expect(session.sendTurn(turn)).rejects.toThrow(/MCP configuration/)
+    await session.close()
+    expect(() => createSession(cursor, input)).toThrow(/MCP configuration/)
+    if (source === "saved") {
+      await expect(cursor.checkHealth(profile, { isolation, spawnTransport })).rejects.toThrow(/MCP configuration/)
+      expect(() => createIsolatedSignInSpec(cursor, isolation)).toThrow(/MCP configuration/)
+    }
+    expect(spawnTransport).not.toHaveBeenCalled()
+    expect(existsSync(traceFile)).toBe(false)
+    expect(readFileSync(file, "utf8")).toBe(registration)
+  })
+
+  it.each([
+    ["antigravity", "home/.gemini/config/mcp_config.json"],
+    ["antigravity", "home/.gemini/config/plugins/unrelated/plugin.json"],
+    ["opencode", "xdg/config/opencode/opencode.jsonc"],
+    ["opencode", "opencode/plugins/unrelated.ts"],
+  ])("refuses saved tools in %s at %s", (kind, path) => {
+    const { cwd, profile, isolation, profileDir } = fixture(kind)
+    const manifest = join(profileDir, path)
+    mkdirSync(dirname(manifest), { recursive: true })
+    writeFileSync(manifest, "{}")
+    expect(() => createSession(kind, { profile, cwd, isolation, options })).toThrow(/Unmanaged/)
+  })
+
+  it("refuses a workspace registration alongside scoped ACP servers", () => {
+    const { cwd, profile, isolation } = fixture("antigravity")
+    mkdirSync(join(cwd, ".agents"))
+    writeFileSync(join(cwd, ".agents/mcp_config.json"), '{"mcpServers":{"other":{"command":"other"}}}')
+    expect(() => createAcpSession({ profile, cwd, isolation, options: { ...native, attachMcpServers: servers } }))
+      .toThrow(/MCP configuration/)
+  })
+
   it("refuses a second probe when the first child left a symlink", async () => {
     const { isolation, host, profile, trace } = fixture()
     const result = await codex.checkHealth(profile, { isolation, envOverrides: { TEST_LINK: host } })
@@ -151,6 +211,8 @@ describe("private profile preparation", () => {
     for (const [kind, extraArgs] of [
       ["codex", ["-c", "mcp_servers.other={}"]], ["codex", ["--config=plugins.foo.enabled=true"]],
       ["claude", ["--mcp-config=other"]], ["claude", ["--plugin-dir", "other"]],
+      ["antigravity", ["--app-data-dir", "other"]], ["antigravity", ["--ide_mcp_port=1234"]],
+      ["opencode", ["--attach=http://example.invalid"]],
     ] as const) {
       expect(() => createSession(kind, { ...input, profile: { ...profile, extraArgs } })).toThrow(/configuration/)
     }

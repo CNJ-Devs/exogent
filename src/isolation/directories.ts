@@ -61,7 +61,42 @@ export function directoryPath(root: string, create = false): boolean {
   return true
 }
 
-export function profileDirectory(path: string, create: boolean): string {
+function rejectRegistrations(dir: string, files: string[], pluginDirs: string[] = []): void {
+  if (!directory(dir, false, false)) return
+  for (const file of files) {
+    if (inspect(join(dir, file))) throw new TypeError("Unmanaged MCP configuration in isolated launch")
+  }
+  for (const name of pluginDirs) {
+    const plugins = join(dir, name)
+    if (directory(plugins, false, false) && readdirSync(plugins).length) {
+      throw new TypeError("Unmanaged plugins in isolated launch")
+    }
+  }
+}
+
+// These CLIs also discover registrations in the workspace, independently of HOME.
+export function checkWorkspaceTools(kind: string, cwd: string): void {
+  if (kind === "cursor") rejectRegistrations(join(cwd, ".cursor"), ["mcp.json"])
+  if (kind === "antigravity") rejectRegistrations(join(cwd, ".agents"), ["mcp_config.json"], ["plugins"])
+}
+
+function checkProfileTools(kind: string, root: string): void {
+  checkWorkspaceTools(kind, root)
+  if (kind === "cursor") {
+    rejectRegistrations(join(root, "home/.cursor"), ["mcp.json"])
+    rejectRegistrations(join(root, "cursor"), ["mcp.json"])
+  } else if (kind === "antigravity") {
+    for (const path of ["home/.gemini/config", "home/.gemini/antigravity-cli"]) {
+      rejectRegistrations(join(root, path), ["mcp_config.json"], ["plugins"])
+    }
+  } else if (kind === "opencode") {
+    for (const path of ["xdg/config/opencode", "opencode"]) {
+      rejectRegistrations(join(root, path), ["config.json", "opencode.json", "opencode.jsonc"], ["plugin", "plugins"])
+    }
+  }
+}
+
+export function profileDirectory(path: string, create: boolean, kind: string): string {
   if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0") || path.split(/[/\\]/).includes("..")) {
     throw new TypeError("Expected an absolute isolation.profileDir without NUL or parent traversal")
   }
@@ -76,6 +111,7 @@ export function profileDirectory(path: string, create: boolean): string {
   }
   if (!directoryPath(root, create)) return root
   checkTree(root)
+  checkProfileTools(kind, root)
   directory(root, create, true)
   for (const name of roots) directory(join(root, name), create, true)
   const configPath = join(root, "codex", "config.toml")

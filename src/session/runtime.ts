@@ -118,9 +118,9 @@ export function createNativeSession(input: CreateSessionOptions, protocol: Proto
     clientCapabilities: structuredClone(input.clientCapabilities ?? {}) }
   const command = profile.command ?? protocol.command
   if (!command) throw new TypeError("Missing CLI command")
-  const args = [...profile.commandArgs ?? [], subcommand, "--stdio", ...profile.extraArgs ?? [],
-    ...protocol.mcpArgs?.(servers) ?? []]
-  const environment = sessionEnvironment(adapter, input)
+  const args = [...profile.commandArgs ?? [], subcommand, "--stdio", ...protocol.mcpArgs?.(servers) ?? [],
+    ...profile.extraArgs ?? []]
+  const environment = sessionEnvironment(adapter, input, cwd)
   const events = new Readable({ objectMode: true, read() {} })
   let rpc: JsonRpc | undefined
   let opening: Promise<string> | undefined

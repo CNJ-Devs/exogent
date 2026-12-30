@@ -1,8 +1,9 @@
 import { createInterface } from "node:readline"
 import type { SessionOptions } from "../contracts/index.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
-import { profileDirectory } from "../isolation/directories.js"
+import { checkWorkspaceTools, profileDirectory } from "../isolation/directories.js"
 import { prepareIsolatedProfile } from "../isolation/profile.js"
+import { replacementEnvironment } from "../process/environment.js"
 import { spawnProcessGroup, stopProcessGroup, type SpawnSpec, type SpawnTransport } from "../process/index.js"
 import type { AdapterProfile, CreateSessionInput, HealthCheckOptions } from "./types.js"
 
@@ -15,36 +16,43 @@ export function scopedServers(options: SessionOptions, supported: boolean) {
   return servers
 }
 
-export function launchEnvironment(kind: string, profile: AdapterProfile, options: HealthCheckOptions) {
+export function launchEnvironment(kind: string, profile: AdapterProfile, options: HealthCheckOptions, cwd?: string) {
   const envOverrides = { ...profile.env, ...options.envOverrides }
   if (options.isolation === undefined) return { prepare: () => ({ envOverrides }) }
   const { profileDir, env } = prepareIsolatedProfile(options.isolation, kind, envOverrides)
+  if (cwd) checkWorkspaceTools(kind, cwd)
   return {
     profileDir,
     prepare() {
       // Sessions launch lazily. Earlier probes may also have changed the profile.
-      profileDirectory(profileDir, true)
-      return { clearEnv: true, envOverrides: { ...env } }
+      profileDirectory(profileDir, true, kind)
+      if (cwd) checkWorkspaceTools(kind, cwd)
+      return { clearEnv: true, envOverrides: replacementEnvironment({ ...env }) }
     },
   }
 }
 
-export function sessionEnvironment(kind: string, input: CreateSessionInput) {
+export function sessionEnvironment(kind: string, input: CreateSessionInput, cwd: string) {
   const { trustProfile } = input.options
   if (trustProfile !== "host-workspace" && !(trustProfile === "isolated-app" && input.isolation)
     && !(trustProfile === "external-sandbox" && typeof input.spawnTransport === "function")) {
     throw new UnsupportedCapabilityError(trustProfile)
   }
   if (input.isolation) {
-    const unmanaged = kind === "codex" ? /^(?:-[cp]|--(?:config|profile|enable|remote)(?:=|$))/
-      : kind === "claude" ? /^--(?:mcp-config|plugin-dir|plugin-url|settings|setting-sources)(?:=|$)/
-      : undefined
+    const unmanaged = unmanagedConfigFlags.get(kind)
     if (unmanaged && input.profile.extraArgs?.some(arg => unmanaged.test(arg))) {
       throw new TypeError("Unmanaged CLI configuration in isolated profile")
     }
   }
-  return launchEnvironment(kind, input.profile, input)
+  return launchEnvironment(kind, input.profile, input, cwd)
 }
+
+const unmanagedConfigFlags = new Map([
+  ["codex", /^(?:-[cp]|--(?:config|profile|enable|remote)(?:=|$))/],
+  ["claude", /^--(?:mcp-config|plugin-dir|plugin-url|settings|setting-sources)(?:=|$)/],
+  ["antigravity", /^--(?:app[-_]data[-_]dir|cli[-_]dir[-_]name|ide[-_]mcp[-_]port|settings)(?:=|$)/],
+  ["opencode", /^--attach(?:=|$)/],
+])
 
 interface RunOptions {
   transport?: SpawnTransport | undefined

@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import type { AdapterProfile, OneshotCliAdapter } from "../adapters/types.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
+import { replacementEnvironment } from "../process/environment.js"
 import { profileDirectory } from "./directories.js"
 import type { IsolatedAppConfig, IsolatedProfile } from "./types.js"
 
@@ -43,6 +44,9 @@ export function isolatedProfile(config: IsolatedAppConfig, kind: string, overrid
   if ((config.allowHostAuthFallback ?? false) !== false || (config.disableGlobalMcp ?? true) !== true) {
     throw new TypeError("An isolated profile cannot inherit host auth or global MCP")
   }
+  if (kind === "cursor" && process.platform === "darwin" && config.isolatedKeychain !== true) {
+    throw new UnsupportedCapabilityError("Cursor requires a caller-isolated macOS Keychain")
+  }
   const { baseEnvKeys = baseline, envAllowlist = [] } = config
   if (!Array.isArray(baseEnvKeys) || !Array.isArray(envAllowlist) || baseEnvKeys.some(name => !baseline.includes(key(name)))) {
     throw new TypeError("Invalid isolated environment allowlist")
@@ -62,8 +66,11 @@ export function isolatedProfile(config: IsolatedAppConfig, kind: string, overrid
       else env.set(variable, value)
     }
   }
-  const profileDir = profileDirectory(config.profileDir, create)
-  return { profileDir, env: { ...Object.fromEntries(env), ...locations(profileDir, kind) } }
+  if (kind === "opencode" && (env.has("OPENCODE_CONFIG") || env.has("OPENCODE_CONFIG_CONTENT"))) {
+    throw new TypeError("Unmanaged OpenCode configuration in isolated launch")
+  }
+  const profileDir = profileDirectory(config.profileDir, create, kind)
+  return { profileDir, env: replacementEnvironment({ ...Object.fromEntries(env), ...locations(profileDir, kind) }) }
 }
 
 export function prepareIsolatedProfile(config: IsolatedAppConfig,

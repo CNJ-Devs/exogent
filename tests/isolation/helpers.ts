@@ -65,7 +65,8 @@ export function fixture(kind = "codex") {
     commandArgs: [fileURLToPath(new URL("./fake-agent.mjs", import.meta.url)), traceFile, kind],
     ...(kind === "custom" && { healthcheckArgs: ["probe"] }),
   }
-  const isolation = { profileDir, baseEnvKeys: [] }
+  // The fixture executable uses only the test's mock file store on every platform.
+  const isolation = { profileDir, baseEnvKeys: [], ...(kind === "cursor" && { isolatedKeychain: true as const }) }
   function authenticate() {
     mkdirSync(join(profileDir, "home"), { recursive: true })
     writeFileSync(join(profileDir, "home", ".auth"), "fixture-auth")

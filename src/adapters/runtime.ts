@@ -28,7 +28,7 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
   const command = profile.command ?? adapter.command
   if (!command) throw new TypeError("Missing CLI command")
   const cwd = resolve(input.cwd)
-  const environment = sessionEnvironment(adapter.kind, input)
+  const environment = sessionEnvironment(adapter.kind, input, cwd)
   const controller = new AbortController()
   const events = new Readable({ objectMode: true, read() {} })
   const emit = (event: AgentEvent) => { events.push(event) }

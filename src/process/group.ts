@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { setTimeout as delay } from "node:timers/promises"
+import { replacementEnvironment } from "./environment.js"
 import { processExists, validPid } from "./liveness.js"
 
 export interface SpawnSpec {
@@ -18,17 +19,15 @@ export type SpawnTransport = (
 ) => ChildProcessWithoutNullStreams
 
 function launch(spec: SpawnSpec): ChildProcessWithoutNullStreams {
-  // Node copies NODE_V8_COVERAGE even into a replacement environment unless it has an own entry.
-  const inherited = spec.clearEnv ? { NODE_V8_COVERAGE: undefined } : process.env
+  const inherited = spec.clearEnv ? {} : process.env
   // Windows spawn de-duplicates environment keys in lexical order, which can discard an override.
   const env = process.platform === "win32"
     ? Object.fromEntries([...Object.entries(inherited), ...Object.entries(spec.envOverrides ?? {})]
       .map(([name, value]) => [name.toUpperCase(), value]))
     : { ...inherited, ...spec.envOverrides }
-  if (spec.clearEnv) Object.setPrototypeOf(env, null)
   return spawn(spec.command, spec.args ?? [], {
     cwd: spec.cwd,
-    env,
+    env: spec.clearEnv ? replacementEnvironment(env) : env,
     detached: true,
     windowsHide: true,
     shell: false,
