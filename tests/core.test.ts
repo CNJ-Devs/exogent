@@ -3,9 +3,8 @@ import { describe, expect, it } from "vitest"
 import { exogentErrorCodes, type AdapterCapabilities, type AgentEvent } from "../src/contracts/index.js"
 import {
   assertCapabilities, classifyCliError, composeFlags, deduplicateFlags, flagValue, parseCliEnvelope, parseCliEnvelopes, resolveFlag,
-  UnsupportedCapabilityError, verifyCliOutput,
+  recognizeCliError, UnsupportedCapabilityError, verifyCliOutput,
 } from "../src/core/index.js"
-import { recognizeCliError } from "../src/core/errors.js"
 import { loadGoldenFixtures } from "../src/testing/index.js"
 
 const fixtures = loadGoldenFixtures()
@@ -118,6 +117,17 @@ describe("capability checks", () => {
 describe("normalized errors", () => {
   it.each(fixtures.cliErrors)("classifies $input as $code", ({ input, code, retryable }) => {
     expect(classifyCliError(input)).toMatchObject({ code, retryable })
+  })
+
+  it("normalizes an untrusted workspace without echoing CLI details", () => {
+    const diagnostic = "\x1b[31mNot inside a trusted directory\x1b[0m: /Users/private/project token=secret"
+    const error = recognizeCliError({ error: { message: diagnostic } })
+    expect(error).toStrictEqual({
+      code: "permission_denied", retryable: false, message: "Run from a trusted Git repository or worktree.",
+    })
+    expect(verifyCliOutput({ exitCode: 1, stderr: diagnostic, envelope: undefined })).toStrictEqual({ ok: false, error })
+    expect(recognizeCliError({ code: "process_failed", message: diagnostic })?.code).toBe("process_failed")
+    expect(recognizeCliError("Using a trusted directory with --skip-git-repo-check")).toBeUndefined()
   })
 
   it.each(["401 tokens", "429 tokens", "503 ms", "403 items"])("ignores parenthesized counts like (%s)", count => {

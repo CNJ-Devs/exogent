@@ -18,6 +18,10 @@ export function failure(code: ExogentErrorCode, retryable = code === "transient_
   return { code, message: messages[code], retryable }
 }
 
+export function untrustedWorkspace(): ExogentError {
+  return { ...failure("permission_denied"), message: "Run from a trusted Git repository or worktree." }
+}
+
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -52,6 +56,9 @@ export function recognizeCliError(input: unknown): ExogentError | undefined {
   const structured = structuredError(input)
   if (structured) return structured
   const text = diagnostic(input).replace(/\x1b\[[0-9;]*m/g, "").replace(/[_-]+/g, " ").trim()
+  if (/\b(?:not inside a trusted (?:directory|workspace)|(?:directory|workspace) is not trusted|skip git repo check was not specified)\b/i.test(text)) {
+    return untrustedWorkspace()
+  }
   // An unlabelled parenthesized status must occupy the whole group to exclude counts and timings.
   const match = /(?:^|\b(?:http(?:\/\d(?:\.\d)?)?|status(?: ?code)?|code|error)\s*[:=]?\s*)([45]\d\d)\b|\(\s*([45]\d\d)\s*\)/i.exec(text)
   const http = match?.[1] ?? match?.[2]

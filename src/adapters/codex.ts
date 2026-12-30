@@ -1,5 +1,7 @@
+import { lstatSync, realpathSync } from "node:fs"
+import { dirname, join } from "node:path"
 import type { AttachMcpServerSpec } from "../contracts/index.js"
-import { isObject } from "../core/errors.js"
+import { isObject, untrustedWorkspace } from "../core/errors.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
 import { applyToggles, capabilities, flags, flagValue, option, splitArgs, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
@@ -26,6 +28,28 @@ export function codexMcpArgs(servers: readonly AttachMcpServerSpec[]): string[] 
   return servers.flatMap(server => ["-c", mcpConfig(server)])
 }
 
+const singletons = [
+  option("-m", "--model"), option("-s", "--sandbox"), toggle("--json"), toggle("--ephemeral"),
+  option("--output-schema"), toggle("--ignore-user-config"),
+]
+
+function profileArgs(args?: readonly string[]) {
+  const [before, tail] = splitArgs(args)
+  // Bind option-like values and validate repeatable configs before applying managed overrides.
+  return { extra: flags(before, [], [...singletons, option("-c", "--config")]), tail }
+}
+
+function hasGitMarker(cwd: string): boolean {
+  let dir = realpathSync.native(cwd)
+  while (true) {
+    const marker = lstatSync(join(dir, ".git"), { throwIfNoEntry: false })
+    if (marker?.isDirectory() || marker?.isFile()) return true
+    const parent = dirname(dir)
+    if (parent === dir) return false
+    dir = parent
+  }
+}
+
 // -c is repeatable. Only a managed effort overrides model_reasoning_effort entries.
 function codexExtras(before: readonly string[], effort: string | undefined): readonly string[] {
   if (!effort) return before
@@ -49,6 +73,19 @@ export const codexAdapter: OneshotCliAdapter = {
   capabilities: capabilities(["low", "medium", "high", "xhigh", "ultra", "persistent"], true, true),
   supportsMcp: true,
   checkHealth: healthCheck("codex", ["login", "status"]),
+  preflight({ cwd, profile }) {
+    try {
+      if (profileArgs(profile?.extraArgs).extra.includes("--skip-git-repo-check")) return { ok: true }
+    } catch {
+      return { ok: false, error: { code: "unsupported_capability", message: "Check Codex option values.", retryable: false } }
+    }
+    try {
+      if (hasGitMarker(cwd)) return { ok: true }
+    } catch {
+      return { ok: false, error: { code: "permission_denied", message: "Check access to the Git workspace.", retryable: false } }
+    }
+    return { ok: false, error: untrustedWorkspace() }
+  },
   isReconnectNotice(record) {
     return record.type === "error" && typeof record.message === "string"
       && /^Reconnecting(?:\.\.\.|…)\s*\d+\/\d+\s*$/i.test(record.message)
@@ -62,13 +99,7 @@ export const codexAdapter: OneshotCliAdapter = {
     if (turn.outputSchema) managed.push(...flagValue("--output-schema", writeJson("schema", turn.outputSchema)))
     if (ephemeral) managed.push("--ephemeral")
     managed.push(...codexMcpArgs(mcpServers))
-    const [before, tail] = splitArgs(profile.extraArgs)
-    const singletons = [
-      option("-m", "--model"), option("-s", "--sandbox"), toggle("--json"), toggle("--ephemeral"),
-      option("--output-schema"), toggle("--ignore-user-config"),
-    ]
-    // Validate repeatable config pairs before removing effort overrides or appending generated configs.
-    const extra = flags(before, [], [...singletons, option("-c", "--config")])
+    const { extra, tail } = profileArgs(profile.extraArgs)
     const composed = flags(codexExtras(extra, effort), [...managed, "-s", sandbox], singletons)
     const options = applyToggles(composed, turn.ephemeral ?? profile.ephemeral, "--ephemeral")
     if (!tail.length && sessionId?.startsWith("-")) tail.push("--")

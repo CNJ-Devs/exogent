@@ -4,7 +4,8 @@ import { codexAdapter } from "./codex.js"
 import { cursorAdapter } from "./cursor.js"
 import { customAdapter } from "./custom.js"
 import { opencodeAdapter } from "./opencode.js"
-import type { OneshotCliAdapter } from "./types.js"
+import { preflightWorkspace } from "./runtime.js"
+import type { OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
 
 export * from "./types.js"
 export { extractUsage, readUsage } from "./usage.js"
@@ -18,6 +19,12 @@ export function getBuiltinAdapter(kind: string): OneshotCliAdapter {
   const adapter = builtins.find(candidate => candidate.kind === kind)
   if (!adapter) throw new RangeError("Unknown adapter: " + kind)
   return adapter
+}
+
+/** Check the local workspace before dispatch. Session creation and CLI health probes remain independent. */
+export function preflight(adapterOrKind: OneshotCliAdapter | string, input: PreflightInput): PreflightResult {
+  const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
+  return preflightWorkspace(adapter, input)
 }
 
 export function createAdapterRegistry(): Map<string, OneshotCliAdapter> {
