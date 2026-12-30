@@ -1,12 +1,67 @@
 import { describe, expect, it } from "vitest"
+import { extractUsage, parseCliEnvelope, parseCliEnvelopes, readUsage } from "../../src/adapters/index.js"
 import { loadGoldenFixtures } from "../../src/testing/index.js"
-import { kinds, lines, run, turn } from "./helpers.js"
+import { fake, kinds, lines, run, turn } from "./helpers.js"
 
 const turnId = turn.turnId
 const started = { type: "turn_started", turnId }
 const delta = (text: string) => ({ type: "output_delta", turnId, delta: text })
 const tool = (toolCallId: string, toolName: string, phase: string) => ({ type: "tool_event", turnId, toolCallId, toolName, phase })
 const completed = { type: "turn_completed", turnId }
+
+describe("standalone usage extraction", () => {
+  it("keeps the provider snapshot intact while normalizing only valid measurements", () => {
+    const usage = Object.freeze({
+      prompt_tokens: 0, completion_tokens: 4, input_tokens_details: { cached_tokens: 0, vendor: 9 },
+      output_tokens_details: { reasoning_tokens: 3 }, cache_creation_input_tokens: 15, cost: "unrounded",
+      duration_ms: 17, time_to_first_token_ms: 0.25,
+    })
+    const record = Object.freeze({ type: "result", usage, duration_ms: 0 })
+    const metrics = { inputTokens: 0, outputTokens: 4, cachedInputTokens: 0, reasoningTokens: 3, durationMs: 0, ttftMs: 0.25 }
+    expect(extractUsage(record)).toStrictEqual({ kind: "snapshot", raw: usage, metrics })
+    expect(extractUsage(record).raw).toBe(usage)
+    expect(readUsage(record)).toStrictEqual(metrics)
+    expect(readUsage(usage)).toStrictEqual({ ...metrics, durationMs: 17 })
+    expect(readUsage({ input_tokens: -1, output_tokens: 0.3, cachedInputTokens: Infinity, reasoningTokens: "0",
+      duration_ms: NaN, ttftMs: -1 })).toStrictEqual({})
+  })
+
+  it("retains per-step details for inspection and uses the same additive counters as the live adapter", async () => {
+    const tokens = { input: 3, output: 0, reasoning: 1, cache: { read: 0, write: 9 }, vendor: "raw" }
+    const stdout = lines({ type: "text", part: { text: "ok" } }, { type: "step_finish", part: { tokens } },
+      { type: "step_finish", tokens })
+    const records = parseCliEnvelopes(stdout)
+    const step = { kind: "step", raw: tokens, metrics: { inputTokens: 3, outputTokens: 0, reasoningTokens: 1, cachedInputTokens: 0 } }
+    expect(records.slice(1).map(extractUsage)).toStrictEqual([step, step])
+    expect((await run("opencode", { envOverrides: { STDOUT: stdout } })).at(-1)).toStrictEqual({
+      ...completed, output: "ok", usage: { inputTokens: 6, outputTokens: 0, reasoningTokens: 2, cachedInputTokens: 0 },
+    })
+  })
+
+  it("exposes the original single JSON envelope separately from the normalized turn", async () => {
+    const record = { type: "result", result: "original", structured_output: { ok: true, additional: [false, 0] },
+      usage: { input_tokens: 0, output_tokens: 2, service_tier: "fixture" } }
+    const STDOUT = JSON.stringify(record, null, 2)
+    const envelope = parseCliEnvelope(STDOUT)!
+    expect(envelope).toStrictEqual(record)
+    const events = await run("claude", { profile: { ...fake, outputFormat: "json" }, envOverrides: { STDOUT } })
+    expect(events.at(-1)).toStrictEqual({ ...completed, output: JSON.stringify(record.structured_output), usage: readUsage(envelope) })
+  })
+
+  it("shares multiline framing for inline fields, nested braces and escaped quotes", async () => {
+    const result = 'a } "quoted" \\ { }'
+    const record = { usage: { input_tokens: 0 }, type: "result", result }
+    const STDOUT = ['{"usage":{"input_tokens":0}', ', "type":"result",', ' "result":' + JSON.stringify(result), "}"].join("\r\n")
+    expect(parseCliEnvelopes("banner\n" + STDOUT + "\n{}")).toStrictEqual([record, {}])
+    const profile = { ...fake, outputFormat: "json" } as const
+    const events = await run("cursor", { profile, envOverrides: { STDOUT } })
+    expect(events.at(-1)).toStrictEqual({ ...completed, output: result, usage: { inputTokens: 0 } })
+    const truncated = await run("cursor", { profile, envOverrides: { STDOUT: STDOUT.slice(0, -1) } })
+    expect(truncated.at(-1)).toMatchObject({ type: "error", error: { code: "protocol_error" } })
+    const interrupted = await run("cursor", { envOverrides: { STDOUT: '{"part":\n{"result":"done"}' } })
+    expect(interrupted.at(-1)).toMatchObject({ type: "error", error: { code: "protocol_error" } })
+  })
+})
 
 describe("CLI protocols", () => {
   it("decodes split UTF-8, handles snapshots, and retains zero-valued measurements without inventing fields", async () => {

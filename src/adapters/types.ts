@@ -16,6 +16,8 @@ export interface AdapterProfile {
   effort?: string
   ephemeral?: boolean
   sandbox?: SandboxMode
+  /** Claude, Cursor and Antigravity print mode. Omit for streaming output. */
+  outputFormat?: "json" | "stream-json"
   /** Select print for agy releases with a top-level -p and no chat subcommand. */
   antigravityCommand?: "chat" | "print"
   /** Custom CLI argv templates. The prompt goes to stdin when omitted from argv. */
@@ -34,7 +36,19 @@ interface LaunchOptions {
   spawnTransport?: SpawnTransport
 }
 
-export type HealthCheckOptions = LaunchOptions
+export interface HealthProbeObservation {
+  phase: "version" | "auth" | "models"
+  exitCode: number | null
+  stopped: boolean
+  stdout: string
+  stderr: string
+  payload?: Record<string, unknown>
+}
+
+export interface HealthCheckOptions extends LaunchOptions {
+  /** Sensitive, unredacted diagnostics. Each stream retains its last 64 Ki UTF-16 code units. */
+  onProbe?(observation: HealthProbeObservation): void
+}
 
 export interface HealthCheckResult {
   status: "ready" | "needs_auth" | "unavailable"

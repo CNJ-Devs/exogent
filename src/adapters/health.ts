@@ -1,31 +1,16 @@
-import { verifyCliOutput } from "../core/index.js"
-import { isObject, recognizeCliError } from "../core/errors.js"
-import type { SpawnSpec, SpawnTransport } from "../process/index.js"
+import { parseCliEnvelopes, verifyCliOutput } from "../core/index.js"
+import { recognizeCliError } from "../core/errors.js"
+import type { SpawnSpec } from "../process/index.js"
 import { launchEnvironment, runCli } from "./child.js"
-import type { AdapterProfile, HealthCheckOptions, HealthCheckResult } from "./types.js"
+import type { AdapterProfile, HealthCheckOptions, HealthCheckResult, HealthProbeObservation } from "./types.js"
 
 const unavailable: HealthCheckResult = { status: "unavailable", available: false, message: "CLI unavailable." }
 
-async function probe(spec: SpawnSpec, transport?: SpawnTransport) {
-  let stdout = ""
-  const exit = await runCli(spec, {
-    timeoutMs: 5000, transport,
-    line(line) { stdout = (stdout + line + "\n").slice(-64 * 1024) },
-  })
-  const text = (stdout + exit.stderr).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").trim()
-  let payload: Record<string, unknown> | undefined
-  for (const raw of [stdout, ...stdout.trim().split("\n").reverse()]) {
-    if (!raw.trimStart().startsWith("{")) continue
-    try {
-      const value: unknown = JSON.parse(raw)
-      if (isObject(value)) {
-        payload = value
-        break
-      }
-    } catch {
-      // Some versions print a banner before their JSON status.
-    }
-  }
+async function probe(spec: SpawnSpec, phase: HealthProbeObservation["phase"], options: HealthCheckOptions) {
+  const exit = await runCli(spec, { timeoutMs: 5000, transport: options.spawnTransport })
+  const text = (exit.stdout + "\n" + exit.stderr).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").trim()
+  const payload = parseCliEnvelopes(exit.stdout).at(-1)
+  options.onProbe?.({ phase, ...exit, ...(payload && { payload: structuredClone(payload) }) })
   return { ...exit, text, payload }
 }
 
@@ -60,20 +45,20 @@ export function healthCheck(defaultCommand: string, authArgs?: readonly string[]
     if (!command) return { ...unavailable }
     const environment = launchEnvironment(kind, profile, options)
     const cwd = environment.profileDir ?? process.cwd()
-    const check = (args: readonly string[]) => probe({
+    const check = (phase: HealthProbeObservation["phase"], args: readonly string[]) => probe({
       command, args: [...profile.commandArgs ?? [], ...args], cwd, ...environment.prepare(),
-    }, options.spawnTransport)
+    }, phase, options)
     try {
-      const versionProbe = await check(profile.healthcheckArgs ?? ["--version"])
+      const versionProbe = await check("version", profile.healthcheckArgs ?? ["--version"])
       const versionStatus = status(versionProbe)
       if (!versionStatus.available) return versionStatus
       const version = /\bv?\d+(?:\.\d+)+(?:[-+][\w.-]+)?\b/.exec(versionProbe.text)?.[0]
       let result = versionStatus
       if (authArgs) {
-        const auth = await check(authArgs)
+        const auth = await check("auth", authArgs)
         result = status(auth, defaultCommand)
         if (defaultCommand === "opencode" && result.available && /\b0 credentials?\b/i.test(auth.text)) {
-          const models = await check(["models"])
+          const models = await check("models", ["models"])
           if (models.exitCode !== 0 || models.stopped) result = status(models)
           else if (!/^(?!opencode\/)\S+\/\S+/m.test(models.text)) {
             result = { status: "needs_auth", available: false, message: "No provider configured." }

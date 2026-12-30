@@ -7,6 +7,8 @@ import { opencodeAdapter } from "./opencode.js"
 import type { OneshotCliAdapter } from "./types.js"
 
 export * from "./types.js"
+export { extractUsage, readUsage } from "./usage.js"
+export { composeFlags, flagValue, parseCliEnvelope, parseCliEnvelopes } from "../core/index.js"
 export { createOneshotSession } from "./runtime.js"
 export { antigravityAdapter, claudeAdapter, codexAdapter, cursorAdapter, customAdapter, opencodeAdapter }
 

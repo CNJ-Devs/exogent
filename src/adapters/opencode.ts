@@ -1,9 +1,9 @@
 import { isObject } from "../core/errors.js"
-import { capabilities, flags, option } from "./flags.js"
+import { capabilities, flags, flagValue, option } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { firstString } from "./output.js"
 import type { OneshotCliAdapter } from "./types.js"
-import { readUsage } from "./usage.js"
+import { extractUsage } from "./usage.js"
 
 export const opencodeAdapter: OneshotCliAdapter = {
   kind: "opencode",
@@ -12,9 +12,9 @@ export const opencodeAdapter: OneshotCliAdapter = {
   checkHealth: healthCheck("opencode", ["auth", "list"]),
   buildInvocation({ profile, sessionId, model, sandbox, effort, turn }) {
     const managed = ["--format", "json", "--agent", sandbox === "read-only" ? "plan" : "build"]
-    if (sessionId) managed.push("--session", sessionId)
-    if (model) managed.push("--model", model)
-    if (effort) managed.push("--variant", effort)
+    if (sessionId) managed.push(...flagValue("--session", sessionId))
+    if (model) managed.push(...flagValue("--model", model))
+    if (effort) managed.push(...flagValue("--variant", effort))
     const args = flags(profile.extraArgs, managed, [
       option("--format"), option("--agent"), option("-s", "--session"), option("-m", "--model"), option("--variant"),
     ], [turn.prompt])
@@ -34,13 +34,8 @@ export const opencodeAdapter: OneshotCliAdapter = {
     }
     if (record.type === "step_finish") {
       if (part.reason === "error") sink.fail(part.error ?? part.message)
-      const tokens = isObject(part.tokens) ? part.tokens : record.tokens
-      if (isObject(tokens)) {
-        sink.addUsage(readUsage({
-          inputTokens: tokens.input, outputTokens: tokens.output, reasoningTokens: tokens.reasoning,
-          cachedInputTokens: isObject(tokens.cache) ? tokens.cache.read : undefined,
-        }))
-      }
+      const usage = extractUsage(record)
+      if (usage.kind === "step") sink.addUsage(usage.metrics)
       return true
     }
     return false

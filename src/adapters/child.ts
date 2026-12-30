@@ -7,6 +7,8 @@ import { replacementEnvironment } from "../process/environment.js"
 import { spawnProcessGroup, stopProcessGroup, type SpawnSpec, type SpawnTransport } from "../process/index.js"
 import type { AdapterProfile, CreateSessionInput, HealthCheckOptions } from "./types.js"
 
+const diagnosticLimit = 64 * 1024
+
 export function scopedServers(options: SessionOptions, supported: boolean) {
   const servers = structuredClone(options.attachMcpServers ?? [])
   if (servers.length && !supported) throw new UnsupportedCapabilityError("attachMcpServers")
@@ -60,17 +62,19 @@ interface RunOptions {
   timeoutMs?: number | undefined
   stdin?: string | undefined
   started?(pid: number): void
-  line(line: string): void
+  line?(line: string): void
 }
 
 export interface CliExit {
   exitCode: number | null
+  stdout: string
   stderr: string
   stopped: boolean
 }
 
 export async function runCli(spec: SpawnSpec, options: RunOptions): Promise<CliExit> {
   const child = spawnProcessGroup(spec, options.transport)
+  let stdout = ""
   let stderr = ""
   let failed = false
   let stopping: Promise<void> | undefined
@@ -88,18 +92,21 @@ export async function runCli(spec: SpawnSpec, options: RunOptions): Promise<CliE
   }
 
   // Drain both pipes through close. A reaped leader may leave a descendant holding stdout.
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
-  lines.on("line", line => {
+  const lines = options.line && createInterface({ input: child.stdout, crlfDelay: Infinity })
+  lines?.on("line", line => {
     if (stopping) return
     try {
-      options.line(line)
+      options.line?.(line)
     } catch {
       stop()
     }
   })
-  lines.on("error", stop)
+  lines?.on("error", stop)
+  if (!lines) child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    stdout = (stdout + chunk).slice(-diagnosticLimit)
+  }).on("error", stop)
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr = (stderr + chunk).slice(-64 * 1024)
+    stderr = (stderr + chunk).slice(-diagnosticLimit)
   }).on("error", stop)
   child.stdin.on("error", () => { failed = true })
   const timer = options.timeoutMs === undefined ? undefined : setTimeout(stop, options.timeoutMs)
@@ -110,10 +117,10 @@ export async function runCli(spec: SpawnSpec, options: RunOptions): Promise<CliE
     child.stdin.end(options.stdin)
     const code = await closed
     await stopping
-    return { exitCode: failed ? null : code, stderr, stopped: !!stopping }
+    return { exitCode: failed ? null : code, stdout, stderr, stopped: !!stopping }
   } finally {
     clearTimeout(timer)
     options.signal?.removeEventListener("abort", stop)
-    lines.close()
+    lines?.close()
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { getBuiltinAdapter } from "../../src/adapters/index.js"
+import { getBuiltinAdapter, type HealthProbeObservation } from "../../src/adapters/index.js"
 import { fake, kinds } from "./helpers.js"
 
 const probes = {
@@ -19,6 +19,67 @@ function check(kind: keyof typeof probes, response: unknown, models?: string) {
 }
 
 describe("read-only health probes", () => {
+  it("exposes unredacted diagnostics only to the opt-in observer", async () => {
+    const payload = { loggedIn: false, token: "fixture-sensitive-token", metadata: { enabled: false, count: 0 } }
+    const stdout = "banner\r\n{}\r\n" + JSON.stringify(payload)
+    const stderr = "\x1b[31mHTTP 401\x1b[0m\r\nBearer fixture-sensitive-secret"
+    const PROBES = JSON.stringify({ "--version": { stdout: "v1.2.3\r\n" }, "auth status": { stdout, stderr, code: 3 } })
+    const observations: HealthProbeObservation[] = []
+    const adapter = getBuiltinAdapter("claude")
+    const result = await adapter.checkHealth({ ...fake, env: { PROBES } }, {
+      onProbe: probe => observations.push(probe),
+    })
+    expect(observations).toStrictEqual([
+      { phase: "version", exitCode: 0, stopped: false, stdout: "v1.2.3\r\n", stderr: "" },
+      { phase: "auth", exitCode: 3, stopped: false, stdout, stderr, payload },
+    ])
+    expect(result).toStrictEqual({ status: "needs_auth", available: false, message: "Authentication required.", version: "v1.2.3" })
+    expect(JSON.stringify(result)).not.toContain("fixture-sensitive")
+    expect(await adapter.checkHealth({ ...fake, env: { PROBES } })).toStrictEqual(result)
+  })
+
+  it("uses a separate observation object for decisions and reports every OpenCode fallback probe", async () => {
+    const PROBES = JSON.stringify({
+      "--version": { stdout: 'banner\n{\n  "version": "1.2.3"\n}' }, "auth list": { stdout: "0 credentials" },
+      models: { stdout: "local/model\n" },
+    })
+    const phases: string[] = []
+    const result = await getBuiltinAdapter("opencode").checkHealth({ ...fake, env: { PROBES } }, {
+      onProbe(probe) {
+        phases.push(probe.phase)
+        probe.exitCode = 1
+        if (probe.payload) probe.payload.error = "HTTP 401"
+      },
+    })
+    expect(phases).toEqual(["version", "auth", "models"])
+    expect(result).toStrictEqual({ status: "ready", available: true, version: "1.2.3" })
+  })
+
+  it("stops after a failed version probe and keeps malformed payloads out of public errors", async () => {
+    const observations: HealthProbeObservation[] = []
+    const stdout = '{"token":"sensitive"'
+    const PROBES = JSON.stringify({ "--version": { stdout, code: 1, stderr: "sensitive network failure\n" } })
+    const result = await getBuiltinAdapter("codex").checkHealth({ ...fake, env: { PROBES } }, {
+      onProbe: probe => observations.push(probe),
+    })
+    expect(observations).toStrictEqual([
+      { phase: "version", stopped: false, exitCode: 1, stdout, stderr: "sensitive network failure\n" },
+    ])
+    expect(result).toMatchObject({ status: "unavailable", available: false })
+    expect(JSON.stringify(result)).not.toContain("sensitive")
+  })
+
+  it("does not let an interrupted NDJSON row hide a later auth failure", async () => {
+    const stdout = '{"loggedIn":true}\n{"progress":"interrupted"\n{"loggedIn":false}'
+    const PROBES = JSON.stringify({ "--version": version, "auth status": { stdout } })
+    const probes: HealthProbeObservation[] = []
+    const result = await getBuiltinAdapter("claude").checkHealth({ ...fake, env: { PROBES } }, {
+      onProbe: probe => probes.push(probe),
+    })
+    expect(result).toMatchObject({ status: "needs_auth", available: false })
+    expect(probes.at(-1)).toMatchObject({ phase: "auth", stdout, payload: { loggedIn: false } })
+  })
+
   it.each(kinds)("runs the %s probe and returns a version when ready", async kind => {
     const result = await check(kind, ready[kind])
     expect(result).toMatchObject({ status: "ready", available: true, version: "v1.2.3" })
