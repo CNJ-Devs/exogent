@@ -6,7 +6,7 @@ import { assertCapabilities, classifyCliError, UnsupportedCapabilityError } from
 import { failure, isObject } from "../core/errors.js"
 import { captureProcessStartTime, type SpawnSpec } from "../process/index.js"
 import { claude, ClaudeStream } from "./claude-stream.js"
-import { JsonRpc, type Params, type ServerRequest } from "./jsonrpc.js"
+import { RpcProcess, type Connect, type Params, type Rpc, type ServerRequest } from "./jsonrpc.js"
 import type {
   CreateSessionOptions, PermissionDecision, PermissionRequestHandler, SessionBinding,
   SessionRoute, SessionTransport,
@@ -17,14 +17,15 @@ export const clientInfo = { name: metadata.name, version: metadata.version }
 export interface Protocol {
   transport: "acp-v1" | "codex-app-server"
   capabilities: AdapterCapabilities
+  connect?: Connect
   mcpArgs?(servers: readonly AttachMcpServerSpec[]): string[]
-  initialize(rpc: JsonRpc, config: CreateSessionOptions): Promise<void>
-  open(rpc: JsonRpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
-  submit(rpc: JsonRpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
+  initialize(rpc: Rpc, config: CreateSessionOptions): Promise<void>
+  open(rpc: Rpc, config: CreateSessionOptions, ephemeral: boolean): Promise<string>
+  submit(rpc: Rpc, turn: Turn, timeoutMs: number | undefined): Promise<void>
   notification(turn: Turn, method: string, params: Params): void
   request(turn: Turn | undefined, message: ServerRequest): Promise<Params | undefined>
-  cancel(rpc: JsonRpc, turn: Turn): Promise<void> | void
-  steer?(rpc: JsonRpc, turn: Turn, input: string): Promise<void>
+  cancel(rpc: Rpc, turn: Turn): Promise<void> | void
+  steer?(rpc: Rpc, turn: Turn, input: string): Promise<void>
 }
 
 export class HandshakeCapabilityError extends UnsupportedCapabilityError {}
@@ -177,7 +178,7 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
   }
 
   function connectRpc(spec: SpawnSpec, protocol: Protocol, onFailure: (reason: unknown) => void): NativeClient {
-    const rpc = new JsonRpc(spec, spawnTransport, protocol.transport === "acp-v1", {
+    const rpc = new RpcProcess(spec, spawnTransport, protocol.connect, {
       failed: onFailure,
       notification(method, params) {
         // Ignore replay during load. Codex may send live items before the turn/start response.
@@ -196,11 +197,11 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
     }, requestTimeoutMs)
     return {
       pid: rpc.pid, requestTimeoutMs: rpc.requestTimeoutMs,
-      initialize: () => protocol.initialize(rpc, config),
-      open: temporary => protocol.open(rpc, config, temporary),
-      submit: turn => protocol.submit(rpc, turn, timeoutMs),
-      cancel: turn => protocol.cancel(rpc, turn),
-      ...(protocol.steer && { steer: (turn, text) => protocol.steer!(rpc, turn, text) }),
+      initialize: () => protocol.initialize(rpc.client, config),
+      open: temporary => protocol.open(rpc.client, config, temporary),
+      submit: turn => protocol.submit(rpc.client, turn, timeoutMs),
+      cancel: turn => protocol.cancel(rpc.client, turn),
+      ...(protocol.steer && { steer: (turn, text) => protocol.steer!(rpc.client, turn, text) }),
       close: () => rpc.close(),
     }
   }

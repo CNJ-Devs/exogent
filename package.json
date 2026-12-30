@@ -52,6 +52,9 @@
     "smoke": "npm run build && node scripts/verify-exports.mjs",
     "prepack": "npm run build"
   },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.16.1"
+  },
   "devDependencies": {
     "@types/node": "20.19.43",
     "ajv": "8.20.0",

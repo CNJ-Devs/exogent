@@ -1,3 +1,4 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { createInterface } from "node:readline"
 import { failure, isObject } from "../core/errors.js"
 import { spawnProcessGroup, stopProcessGroup, type SpawnSpec, type SpawnTransport } from "../process/index.js"
@@ -16,35 +17,69 @@ interface Handlers {
   failed(reason: unknown): void
 }
 
-interface Pending {
-  resolve(result: Params): void
-  reject(reason: unknown): void
-  timer: NodeJS.Timeout
+export interface Rpc {
+  request(method: string, params: Params, timeoutMs?: number): Promise<Params>
+  notify(method: string, params: Params): Promise<void> | void
+  close(): void
 }
 
-export class JsonRpc {
-  private readonly child
-  private readonly lines
-  private readonly pending = new Map<number, Pending>()
-  private nextId = 1
-  private stopping?: Promise<void>
-  private stderr = ""
+export type Connect = (child: ChildProcessWithoutNullStreams, handlers: Handlers, requestTimeoutMs: number) => Rpc
 
-  constructor(spec: SpawnSpec, transport: SpawnTransport | undefined, private readonly versioned: boolean,
-    private readonly handlers: Handlers, readonly requestTimeoutMs = 30_000) {
+export class RpcProcess {
+  private readonly child
+  private stopping?: Promise<void>
+  readonly client: Rpc
+
+  constructor(spec: SpawnSpec, transport: SpawnTransport | undefined, connect: Connect | undefined,
+    handlers: Handlers, readonly requestTimeoutMs = 30_000) {
     const child = this.child = spawnProcessGroup(spec, transport)
+    let stderr = ""
     const failed = (reason?: unknown) => {
-      if (!this.stopping) handlers.failed(this.stderr || reason)
+      if (this.stopping) return
+      // Diagnostic text may explain a broken pipe, but cannot override an invalid protocol frame.
+      handlers.failed(isObject(reason) && reason.code === "protocol_error" ? reason : stderr || reason)
     }
     child.on("error", failed)
     // An orphaned descendant may keep both pipes open after its leader exits.
     child.once("exit", () => failed())
     child.stdin.on("error", failed)
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
-      this.stderr = (this.stderr + text).slice(-64 * 1024)
+      stderr = (stderr + text).slice(-64 * 1024)
     }).on("error", failed)
+    const callbacks = { ...handlers, failed }
+    this.client = connect ? connect(child, callbacks, requestTimeoutMs) : new JsonRpc(child, callbacks, requestTimeoutMs)
+  }
+
+  get pid() { return this.child.pid }
+
+  close(): Promise<void> {
+    if (this.stopping) return this.stopping
+    this.stopping = stopProcessGroup(this.child)
+    this.client.close()
+    this.child.stdin.destroy()
+    this.child.stdout.destroy()
+    this.child.stderr.destroy()
+    return this.stopping
+  }
+}
+
+interface Pending {
+  resolve(result: Params): void
+  reject(reason: unknown): void
+  timer: NodeJS.Timeout
+}
+
+// Codex App Server uses unversioned JSON-RPC over stdio.
+class JsonRpc implements Rpc {
+  private readonly lines
+  private readonly pending = new Map<number, Pending>()
+  private nextId = 1
+  private stopping = false
+
+  constructor(private readonly child: ChildProcessWithoutNullStreams, private readonly handlers: Handlers,
+    private readonly requestTimeoutMs: number) {
     this.lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
-    this.lines.on("error", failed).once("close", () => failed())
+    this.lines.on("error", handlers.failed).once("close", () => handlers.failed(undefined))
     this.lines.on("line", line => {
       if (this.stopping || !line.trim()) return
       try {
@@ -55,13 +90,9 @@ export class JsonRpc {
     })
   }
 
-  get pid() { return this.child.pid }
-
   private write(message: Params): void {
     if (this.stopping) throw failure("process_failed")
-    // Codex omits the JSON-RPC version header on stdio. ACP v1 requires it.
-    const frame = this.versioned ? { jsonrpc: "2.0", ...message } : message
-    this.child.stdin.write(JSON.stringify(frame) + "\n")
+    this.child.stdin.write(JSON.stringify(message) + "\n")
   }
 
   notify(method: string, params: Params): void {
@@ -81,7 +112,7 @@ export class JsonRpc {
   }
 
   private receive(frame: unknown): void {
-    if (!isObject(frame) || ((this.versioned || "jsonrpc" in frame) && frame.jsonrpc !== "2.0")) {
+    if (!isObject(frame) || ("jsonrpc" in frame && frame.jsonrpc !== "2.0")) {
       throw failure("protocol_error")
     }
     const { id, method, params = {} } = frame
@@ -114,18 +145,13 @@ export class JsonRpc {
       : { id: message.id, result })
   }
 
-  close(): Promise<void> {
-    if (this.stopping) return this.stopping
-    this.stopping = stopProcessGroup(this.child)
+  close(): void {
+    this.stopping = true
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
       pending.reject(failure("process_failed"))
     }
     this.pending.clear()
     this.lines.close()
-    this.child.stdin.destroy()
-    this.child.stdout.destroy()
-    this.child.stderr.destroy()
-    return this.stopping
   }
 }
