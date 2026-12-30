@@ -1,14 +1,16 @@
-import { join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import { getBuiltinAdapter } from "../../src/adapters/index.js"
 import { UnsupportedCapabilityError } from "../../src/core/index.js"
 import { captureProcessStartTime, type SpawnTransport } from "../../src/process/index.js"
 import {
-  createAcpSession, createCodexAppServerSession, createSession, type CreateSessionOptions, type SessionRoute,
+  createAcpSession, createClaudeStreamSession, createCodexAppServerSession, createSession, type CreateSessionOptions, type SessionRoute,
 } from "../../src/session/index.js"
 import { collect, fake, lines } from "../adapters/helpers.js"
-import { fixture as isolated } from "../isolation/helpers.js"
+import { fixture as isolated, servers as scoped } from "../isolation/helpers.js"
+import gold from "../../fixtures/claude-stream.json" with { type: "json" }
 import { fixture, native, turn } from "./helpers.js"
 
 vi.mock("../../src/process/index.js", { spy: true })
@@ -44,14 +46,16 @@ describe("capability-aware routing", () => {
     }
   })
 
-  it.each(["claude", "custom"])("rejects native requests on %s before launch", kind => {
+  it.each(["claude", "custom"])("rejects unavailable native requests on %s before launch", kind => {
     const spawnTransport = vi.fn<SpawnTransport>()
+    const isTransportAvailable = (route: SessionRoute) => route.transport !== "claude-stream-json"
     for (const settings of [
       { options: native }, { requiredCapabilities: { midTurnSteer: true } },
       { requiredCapabilities: { nativeCancel: true } }, { requiredCapabilities: { interactivePermission: true } },
       { onPermissionRequest: () => "deny" as const },
     ]) {
-      expect(() => createSession(kind, { ...input, ...settings, spawnTransport })).toThrow(UnsupportedCapabilityError)
+      expect(() => createSession(kind, { ...input, ...settings, spawnTransport, isTransportAvailable }))
+        .toThrow(UnsupportedCapabilityError)
     }
     expect(spawnTransport).not.toHaveBeenCalled()
   })
@@ -168,6 +172,115 @@ describe("capability-aware routing", () => {
 const server = fileURLToPath(new URL("./fake-server.mjs", import.meta.url))
 const acpBridge = { command: process.execPath, args: [server, "acp"], env: { BRIDGE: "yes" } }
 const missing = "missing-exogent-session-executable"
+
+describe("Claude bidirectional preflight", () => {
+  const interactive = { nativeCancel: true, interactivePermission: true }
+  const primary = { agentId: "claude", transport: "claude-stream-json", source: "profile" }
+
+  it.each([native, auto])("selects native Claude before a configured bridge in %j", async options => {
+    const isTransportAvailable = vi.fn(() => true)
+    const session = createSession("claude", { ...input, options, acpBridge, isTransportAvailable,
+      requiredCapabilities: { ...interactive, midTurnSteer: true } })
+    expect(session.route).toEqual(primary)
+    expect(isTransportAvailable).toHaveBeenCalledExactlyOnceWith(primary)
+    expect(session.capabilities).toMatchObject({ ...interactive, session: true, midTurnSteer: true })
+    await session.close()
+  })
+
+  it("reserves the plain auto path for oneshot and requires every capability on a fallback", async () => {
+    const plain = createSession("claude", { ...input, acpBridge })
+    expect(plain.route?.transport).toBe("oneshot")
+    await plain.close()
+    const isTransportAvailable = vi.fn((route: SessionRoute) => route.source === "acpBridge")
+    const config = { ...input, acpBridge, isTransportAvailable, requiredCapabilities: interactive }
+    const fallback = createSession("claude", config)
+    expect(isTransportAvailable.mock.calls.flat()).toEqual([primary, {
+      agentId: "claude", transport: "acp-v1", source: "acpBridge",
+    }])
+    expect(fallback.steer).toBeUndefined()
+    await fallback.close()
+    for (const overrides of [
+      { requiredCapabilities: { midTurnSteer: true } }, { sessionId: "saved" },
+      { transport: "claude-stream-json" as const }, { options: oneshot },
+    ]) expect(() => createSession("claude", { ...config, ...overrides })).toThrow(UnsupportedCapabilityError)
+  })
+
+  it.each([true, false])("handles missing Claude before submission with bridge configured %s", async permitted => {
+    const { session, run, pids } = fixture("claude", {
+      profile: { command: missing }, requiredCapabilities: interactive, ...(permitted && { acpBridge }),
+    })
+    const result = (await run()).at(-1)
+    if (!permitted) {
+      expect(result).toMatchObject({ type: "error", error: { code: "unsupported_capability", retryable: false } })
+      expect(pids).toHaveLength(0)
+      return
+    }
+    expect(result).toMatchObject({ type: "turn_completed" })
+    expect(session.route?.source).toBe("acpBridge")
+    expect(session.identity).toEqual({ agent: "claude", transport: "acp-v1", nativeSessionId: "acp-session" })
+    expect(pids).toHaveLength(1)
+  })
+
+  it("retains a private Claude configuration, scoped tools and managed flags for a native launch", async () => {
+    const { cwd, isolation, profileDir } = isolated("claude")
+    const spawnTransport = vi.fn<SpawnTransport>((spec, start) => start(spec))
+    const profile = {
+      command: process.execPath, commandArgs: [fileURLToPath(new URL("./fake-claude.mjs", import.meta.url))],
+      extraArgs: ["--input-format=text", "--output-format", "json", "--permission-prompt-tool", "other"],
+    }
+    const { session, run } = fixture("claude", {
+      cwd, isolation, profile, spawnTransport, options: { ...native, trustProfile: "isolated-app", attachMcpServers: scoped },
+    }, createClaudeStreamSession)
+    expect((await run(gold.turn)).at(-1)).toMatchObject({ type: "turn_completed" })
+    const spec = spawnTransport.mock.calls[0]![0]
+    expect(spec.clearEnv).toBe(true)
+    expect(spec.envOverrides?.CLAUDE_CONFIG_DIR).toBe(join(profileDir, "claude"))
+    expect(spec.envOverrides).not.toHaveProperty("ANTHROPIC_API_KEY")
+    const args = spec.args!
+    expect(args).toContain("--strict-mcp-config")
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("")
+    expect(args).not.toContain("--input-format=text")
+    const file = args[args.indexOf("--mcp-config") + 1]!
+    expect(dirname(dirname(file))).toBe(join(profileDir, "tmp"))
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+      mcpServers: Object.fromEntries(scoped.map(({ name, ...server }) => [name, server])),
+    })
+    await session.close()
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it("prevents an explicit route, isolation wrapper, or capability mismatch from becoming a retry", async () => {
+    const spawnTransport = vi.fn<SpawnTransport>(() => {
+      throw Object.assign(new Error("private"), { code: "ENOENT", syscall: "spawn wrapper", path: "wrapper" })
+    })
+    const { session, run } = fixture("claude", {
+      options: { ...native, trustProfile: "external-sandbox" }, acpBridge, spawnTransport,
+    })
+    for (const settings of [{ effort: "high" }, { outputSchema: {} }, { ephemeral: true }]) {
+      await expect(session.sendTurn({ ...turn, ...settings })).rejects.toThrow(UnsupportedCapabilityError)
+    }
+    expect(() => createClaudeStreamSession({ ...input, transport: "acp-v1" })).toThrow(UnsupportedCapabilityError)
+    expect(spawnTransport).not.toHaveBeenCalled()
+    expect((await run()).at(-1)).toMatchObject({ type: "error", error: { code: "process_failed" } })
+    expect(spawnTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps a Claude oneshot identity and binding even without process observation", async () => {
+    vi.mocked(captureProcessStartTime).mockReturnValueOnce(undefined)
+    const config = { ...input, envOverrides: {
+      SCENARIO: "identify", STDOUT: lines({ type: "system", subtype: "init", session_id: "saved" }, { result: "ok" }),
+    } }
+    const session = createSession("claude", config)
+    await session.sendTurn(turn)
+    expect((await collect(session)).at(-1)).toMatchObject({ type: "turn_completed" })
+    expect(session.handle).toBeUndefined()
+    expect(session.process).toBeUndefined()
+    expect(session.identity).toEqual({ agent: "claude", transport: "oneshot", nativeSessionId: "saved" })
+    expect(session.binding).toMatchObject({ sessionId: "saved", transport: "oneshot" })
+    expect(() => createSession("claude", { ...config, resume: session.binding!, requiredCapabilities: interactive }))
+      .toThrow(UnsupportedCapabilityError)
+  })
+})
 
 describe("preflight transport selection", () => {
   it("uses only an explicit transport, even when another capable route is available", async () => {

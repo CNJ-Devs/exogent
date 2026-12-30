@@ -11,6 +11,7 @@ const messages: Record<ExogentErrorCode, string> = {
   unsupported_capability: "Requested capability unavailable.",
   process_failed: "Executor process failed.",
   protocol_error: "Invalid executor response.",
+  cancelled: "Turn cancelled.",
 }
 
 export function failure(code: ExogentErrorCode, retryable = code === "transient_network"): ExogentError {

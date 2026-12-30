@@ -3,10 +3,10 @@ import { Ajv2020 } from "ajv/dist/2020.js"
 import { describe, expect, expectTypeOf, it } from "vitest"
 import {
   executionModes, exogentErrorCodes, schemaUrls, trustProfiles,
-  type AgentEvent, type ExogentSession, type TurnInput, type UsageMetrics,
+  type AgentEvent, type ExogentSession, type ProcessIdentity, type SessionIdentity, type TurnInput, type UsageMetrics,
 } from "../src/contracts/index.js"
 import { loadGoldenFixtures } from "../src/testing/index.js"
-import { UnsupportedCapabilityError } from "../src/core/index.js"
+import { classifyCliError, UnsupportedCapabilityError } from "../src/core/index.js"
 
 function compile(url: URL) {
   return new Ajv2020({ strict: true }).compile(JSON.parse(readFileSync(url, "utf8")))
@@ -34,6 +34,30 @@ describe("cross-language fixtures", () => {
     for (const key of Object.keys(samples.session.capabilities)) {
       expect(session({ capabilities: { ...samples.session.capabilities, [key]: undefined } })).toBe(false)
     }
+  })
+
+  it("serializes a resumable identity and a process fingerprint independently of the legacy handle", () => {
+    const { capabilities } = samples.session
+    const identity: SessionIdentity = { agent: "claude", transport: "claude-stream-json", nativeSessionId: "native" }
+    const process: ProcessIdentity = { pid: 4242, startedAt: "opaque" }
+    expectTypeOf<ExogentSession["identity"]>().toEqualTypeOf<SessionIdentity | undefined>()
+    expectTypeOf<ExogentSession["process"]>().toEqualTypeOf<ProcessIdentity | undefined>()
+    for (const fields of [{ identity }, { process }, { identity, process }]) {
+      expect(session({ capabilities, ...fields })).toBe(true)
+    }
+    for (const change of [{ agent: "" }, { transport: undefined }, { transport: " " }, { nativeSessionId: null },
+      { nativeSessionId: " " }, { pid: 4242 }, { startedAt: "opaque" }]) {
+      expect(session({ capabilities, identity: { ...identity, ...change } })).toBe(false)
+    }
+    for (const change of [{ pid: 1 }, { pid: 2 ** 31 }, { pid: 2.5 }, { startedAt: "" }, { nativeSessionId: "id" }]) {
+      expect(session({ capabilities, process: { ...process, ...change } })).toBe(false)
+    }
+  })
+
+  it("represents an interrupted turn as a non-retryable cancellation", () => {
+    const error = classifyCliError({ code: "cancelled" })
+    expect(error).toMatchObject({ code: "cancelled", retryable: false })
+    expect(event({ type: "error", turnId: "t", error })).toBe(true)
   })
 
   it("rejects unsafe PIDs, unresolved modes, missing identities and persistence fields", () => {

@@ -1,20 +1,21 @@
 import { statSync } from "node:fs"
 import { Readable } from "node:stream"
 import metadata from "../../package.json" with { type: "json" }
-import type { AdapterCapabilities, AgentEvent, AttachMcpServerSpec, TransientHandle, TurnInput, UsageMetrics } from "../contracts/index.js"
+import type { AdapterCapabilities, AgentEvent, AttachMcpServerSpec, ProcessIdentity, TransientHandle, TurnInput, UsageMetrics } from "../contracts/index.js"
 import { assertCapabilities, classifyCliError, UnsupportedCapabilityError } from "../core/index.js"
 import { failure, isObject } from "../core/errors.js"
 import { captureProcessStartTime, type SpawnSpec } from "../process/index.js"
+import { claude, ClaudeStream } from "./claude-stream.js"
 import { JsonRpc, type Params, type ServerRequest } from "./jsonrpc.js"
 import type {
   CreateSessionOptions, PermissionDecision, PermissionRequestHandler, SessionBinding,
-  SessionProtocol, SessionRoute, SessionTransport,
+  SessionRoute, SessionTransport,
 } from "./types.js"
 
 export const clientInfo = { name: metadata.name, version: metadata.version }
 
 export interface Protocol {
-  transport: Exclude<SessionProtocol, "oneshot">
+  transport: "acp-v1" | "codex-app-server"
   capabilities: AdapterCapabilities
   mcpArgs?(servers: readonly AttachMcpServerSpec[]): string[]
   initialize(rpc: JsonRpc, config: CreateSessionOptions): Promise<void>
@@ -30,9 +31,20 @@ export class HandshakeCapabilityError extends UnsupportedCapabilityError {}
 
 export interface NativeCandidate {
   route: SessionRoute
-  protocol: Protocol
+  protocol: Protocol | typeof claude
   prepare(): SpawnSpec
   scope: string
+}
+
+interface NativeClient {
+  readonly pid: number | undefined
+  readonly requestTimeoutMs: number
+  initialize(): Promise<void>
+  open?(temporary: boolean): Promise<string>
+  submit(turn: Turn): Promise<void>
+  cancel(turn: Turn): Promise<void> | void
+  steer?(turn: Turn, text: string): Promise<void>
+  close(): Promise<void>
 }
 
 export class Turn {
@@ -47,7 +59,7 @@ export class Turn {
 
   constructor(readonly input: TurnInput, private readonly adapter: string,
     private readonly handler: PermissionRequestHandler | undefined,
-    private readonly emit: (event: AgentEvent) => void) {}
+    readonly emit: (event: AgentEvent) => void) {}
 
   delta(delta: string): void {
     this.output += delta
@@ -65,8 +77,8 @@ export class Turn {
     this.emit({ type: "tool_event", turnId: this.input.turnId, toolCallId: id, toolName, phase })
   }
 
-  async permission(message: ServerRequest, toolName: string, description: string): Promise<PermissionDecision> {
-    const { signal } = this.controller
+  async permission(message: ServerRequest, toolName: string, description: string,
+    signal: AbortSignal = this.controller.signal): Promise<PermissionDecision> {
     const request = { turnId: this.input.turnId, requestId: String(message.id), toolName, description }
     if (!request.requestId) return "deny"
     this.emit({ type: "permission_request", ...request })
@@ -127,8 +139,9 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
   let binding: SessionBinding | undefined
 
   const events = new Readable({ objectMode: true, read() {} })
-  let rpc: JsonRpc | undefined
-  let opening: Promise<string> | undefined
+  let client: NativeClient | undefined
+  let processIdentity: ProcessIdentity | undefined
+  let opening: Promise<void> | undefined
   let ephemeral: boolean | undefined
   let active: Turn | undefined
   let deadline: NodeJS.Timeout | undefined
@@ -139,8 +152,9 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
     if (closing) return closing
     signal?.removeEventListener("abort", abort)
     // The transport can abort synchronously before returning the child to the runtime.
-    closing = Promise.resolve().then(() => rpc?.close())
-    active?.fail(reason)
+    closing = Promise.resolve().then(() => client?.close())
+    const interrupted = current.protocol.transport === claude.transport && active?.cancelling
+    active?.fail(reason ?? (interrupted ? failure("cancelled") : undefined))
     events.push(null)
     return closing
   }
@@ -152,73 +166,102 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
 
   function abort() { failed(failure("process_failed")) }
 
+  function identify(id: string) {
+    if (!id.trim() || (sessionId && id !== sessionId) || (binding && id !== binding.sessionId)) {
+      throw failure("protocol_error")
+    }
+    if (closing) return
+    if (active) active.sessionId = id
+    binding ??= Object.freeze({ ...current.route, scope: current.scope, sessionId: id })
+    if (processIdentity) session.handle ??= { ...processIdentity, sessionId: id, adapter, mode: "session", cwd }
+  }
+
+  function connectRpc(spec: SpawnSpec, protocol: Protocol, onFailure: (reason: unknown) => void): NativeClient {
+    const rpc = new JsonRpc(spec, spawnTransport, protocol.transport === "acp-v1", {
+      failed: onFailure,
+      notification(method, params) {
+        // Ignore replay during load. Codex may send live items before the turn/start response.
+        const turn = active
+        if (!turn?.ready) return
+        void turn.ready.then(() => {
+          if (active === turn) protocol.notification(turn, method, params)
+        }).catch(failed)
+      },
+      async request(message) {
+        const turn = active
+        if (!turn?.ready) return protocol.request(undefined, message)
+        await turn.ready
+        return protocol.request(active === turn ? turn : undefined, message)
+      },
+    }, requestTimeoutMs)
+    return {
+      pid: rpc.pid, requestTimeoutMs: rpc.requestTimeoutMs,
+      initialize: () => protocol.initialize(rpc, config),
+      open: temporary => protocol.open(rpc, config, temporary),
+      submit: turn => protocol.submit(rpc, turn, timeoutMs),
+      cancel: turn => protocol.cancel(rpc, turn),
+      ...(protocol.steer && { steer: (turn, text) => protocol.steer!(rpc, turn, text) }),
+      close: () => rpc.close(),
+    }
+  }
+
   function initialize(spec: SpawnSpec) {
     const { protocol } = current
     let initializing = true
-    return new Promise<string | undefined>((resolve, reject) => {
-      rpc = new JsonRpc(spec, spawnTransport, protocol.transport === "acp-v1", {
-        failed(reason) {
-          if (initializing) reject(reason)
-          else failed(reason)
-        },
-        notification(method, params) {
-          // Ignore replay during load. Codex may send live items before the turn/start response.
-          const turn = active
-          if (!turn?.ready) return
-          void turn.ready.then(() => {
-            if (active === turn) protocol.notification(turn, method, params)
-          }).catch(failed)
-        },
-        async request(message) {
-          const turn = active
-          if (!turn?.ready) return protocol.request(undefined, message)
-          await turn.ready
-          return protocol.request(active === turn ? turn : undefined, message)
-        },
-      }, requestTimeoutMs)
+    return new Promise<void>((resolve, reject) => {
+      function onFailure(reason: unknown) {
+        if (initializing) reject(reason)
+        else failed(reason)
+      }
+      client = protocol.transport === claude.transport
+        ? new ClaudeStream(spec, config, identify, onFailure)
+        : connectRpc(spec, protocol, onFailure)
       if (closing) return reject(failure("process_failed"))
-      const startedAt = rpc.pid ? captureProcessStartTime(rpc.pid) : undefined
-      protocol.initialize(rpc, config).then(() => resolve(startedAt), reject)
+      const { pid } = client
+      const startedAt = pid && captureProcessStartTime(pid)
+      processIdentity = pid && startedAt ? Object.freeze({ pid, startedAt }) : undefined
+      client.initialize().then(resolve, reject)
     }).finally(() => { initializing = false })
   }
 
   async function open(temporary: boolean) {
-    let startedAt: string | undefined
     for (;;) {
       const spec = current.prepare()
       try {
-        startedAt = await initialize(spec)
+        await initialize(spec)
         break
       } catch (reason) {
-        if (!next || closing || !active) throw reason
         // Filesystem errors inside an isolation wrapper and missing working directories are terminal.
-        const missing = !rpc?.pid && isObject(reason) && reason.code === "ENOENT"
+        const missing = !client?.pid && isObject(reason) && reason.code === "ENOENT"
           && reason.syscall === "spawn " + spec.command && reason.path === spec.command
           && statSync(spec.cwd, { throwIfNoEntry: false })?.isDirectory()
-        if (!missing && !(reason instanceof HandshakeCapabilityError)) throw reason
-        await rpc?.close()
-        rpc = undefined
+        if (closing || !active || (!missing && !(reason instanceof HandshakeCapabilityError))) throw reason
+        await client?.close()
+        client = undefined
+        processIdentity = undefined
         if (closing || !active) throw reason
-        const fallback = next()
-        if (!fallback) throw reason
+        const fallback = next?.()
+        if (!fallback) {
+          if (missing && adapter === "claude") throw new UnsupportedCapabilityError(current.route.transport)
+          throw reason
+        }
         assertCapabilities(fallback.protocol.capabilities, active.input)
         current = fallback
       }
     }
-    // Sending a create or resume request commits the route even if its reply never arrives.
-    if (closing || !rpc) throw failure("process_failed")
-    const pid = rpc.pid
-    const id = await current.protocol.open(rpc, config, temporary)
-    if (!id.trim() || (sessionId && id !== sessionId)) throw failure("protocol_error")
-    binding = Object.freeze({ ...current.route, scope: current.scope, sessionId: id })
-    if (pid && startedAt && !closing) session.handle = { pid, startedAt, sessionId: id, adapter, mode: "session", cwd }
-    return id
+    // A create/resume request or first Claude user frame commits the route even if its reply never arrives.
+    if (closing || !client) throw failure("process_failed")
+    if (client.open) identify(await client.open(temporary))
   }
 
   const session: SessionTransport & { handle?: TransientHandle } = {
     get capabilities() { return current.protocol.capabilities },
     get route() { return current.route },
     get binding() { return binding },
+    get process() { return processIdentity },
+    get identity() {
+      if (binding && !ephemeral) return { agent: adapter, transport: binding.transport, nativeSessionId: binding.sessionId }
+    },
     async *[Symbol.asyncIterator]() {
       try {
         yield* events
@@ -252,10 +295,11 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
       try {
         ephemeral ??= temporary
         opening ??= open(temporary)
-        turn.sessionId = await opening
-        if (turn !== active || !rpc) return
+        await opening
+        if (turn !== active || !client) return
+        turn.sessionId = binding?.sessionId ?? ""
         assertCapabilities(current.protocol.capabilities, submission)
-        turn.ready = current.protocol.submit(rpc, turn, timeoutMs)
+        turn.ready = client.submit(turn)
         await turn.ready
       } catch (reason) {
         failed(reason)
@@ -265,13 +309,15 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
       const turn = active
       if (!turn) return
       turn.controller.abort()
-      if (!turn.ready || !rpc) return turn.fail(failure("process_failed"))
-      const client = rpc
+      if (!turn.ready || !client) {
+        return turn.fail(failure(current.protocol.transport === claude.transport ? "cancelled" : "process_failed"))
+      }
+      const connection = client
       turn.cancelling ??= turn.ready.then(async () => {
         if (active !== turn) return
         // A cancel acknowledgement alone does not guarantee that a terminal event will arrive.
-        cancelDeadline = setTimeout(() => failed(failure("protocol_error")), client.requestTimeoutMs)
-        await current.protocol.cancel(client, turn)
+        cancelDeadline = setTimeout(() => failed(failure("protocol_error")), connection.requestTimeoutMs)
+        await connection.cancel(turn)
       }).catch(reason => {
         if (active === turn) failed(reason)
       })
@@ -280,17 +326,17 @@ export function createNativeSession(input: CreateSessionOptions, first: NativeCa
   }
   async function steerTurn(text: string) {
     const turn = active
-    const { steer } = current.protocol
-    if (!turn?.ready || !rpc || !steer) throw new Error("No active turn")
+    const connection = client
+    if (!turn?.ready || !connection?.steer) throw new Error("No active turn")
     try {
       await turn.ready
       if (active !== turn || turn.controller.signal.aborted) throw failure("session_gone")
-      await steer(rpc, turn, text)
+      await connection.steer(turn, text)
     } catch (reason) {
       throw classifyCliError(reason)
     }
   }
-  Object.defineProperty(session, "steer", { get: () => current.protocol.steer && steerTurn })
+  Object.defineProperty(session, "steer", { get: () => current.protocol.capabilities.midTurnSteer ? steerTurn : undefined })
   if (signal?.aborted) abort()
   else signal?.addEventListener("abort", abort, { once: true })
   return session

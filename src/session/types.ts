@@ -17,7 +17,7 @@ export type PermissionRequestHandler = (req: PermissionRequest) => Promise<Permi
 export type SessionRequiredCapabilities = Partial<Pick<AdapterCapabilities,
   "interactivePermission" | "midTurnSteer" | "nativeCancel" | "outputSchema" | "ephemeral">>
 
-export type SessionProtocol = "oneshot" | "acp-v1" | "codex-app-server"
+export type SessionProtocol = "oneshot" | "acp-v1" | "codex-app-server" | "claude-stream-json"
 
 export interface SessionLaunchSpec {
   command: string
@@ -39,7 +39,7 @@ export interface SessionBinding extends SessionRoute {
 
 export interface CreateSessionOptions extends CreateSessionInput {
   transport?: SessionProtocol
-  /** Complete ACP entrypoint, or the App Server entrypoint when that protocol is explicit. */
+  /** Complete ACP entrypoint, or a native command override when its protocol is explicit. */
   launch?: SessionLaunchSpec
   /** Supplying a bridge authorizes that specific ACP launch for this agent. */
   acpBridge?: SessionLaunchSpec
@@ -60,7 +60,7 @@ export interface CreateSessionOptions extends CreateSessionInput {
 /** Consume native turns on one iterator. Leaving the iterator also closes the session. */
 export interface SessionTransport extends ExogentSession {
   readonly route?: SessionRoute
-  /** Available after native negotiation or when a oneshot handle reports a non-provisional ID. */
+  /** Available when the agent confirms a native session ID, independently of process observation. */
   readonly binding?: SessionBinding | undefined
   /** Ends the stream and releases the process. Native cancel only interrupts the current turn. */
   close(): Promise<void>

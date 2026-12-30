@@ -6,9 +6,10 @@ import type { AdapterCapabilities } from "../contracts/index.js"
 import { isObject } from "../core/errors.js"
 import { assertCapabilities, UnsupportedCapabilityError } from "../core/index.js"
 import { acp } from "./acp.js"
+import { claude } from "./claude-stream.js"
 import { codex } from "./codex-app-server.js"
 import { launchSpec } from "./launch.js"
-import { createNativeSession, requirements, type NativeCandidate, type Protocol } from "./runtime.js"
+import { createNativeSession, requirements, type NativeCandidate } from "./runtime.js"
 import type { CreateSessionOptions, SessionLaunchSpec, SessionRoute, SessionTransport } from "./types.js"
 
 const adapters = createAdapterRegistry()
@@ -32,9 +33,11 @@ function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions, route:
   else signal?.addEventListener("abort", abort, { once: true })
   const transport: SessionTransport = {
     route,
+    get identity() { return session.identity },
+    get process() { return session.process },
     get binding() {
-      const sessionId = session.handle?.sessionId
-      if (sessionId && !sessionId.startsWith("pending:")) return { ...route, scope, sessionId }
+      const sessionId = session.identity?.nativeSessionId
+      if (sessionId) return { ...route, scope, sessionId }
     },
     capabilities: session.capabilities,
     async sendTurn(turn) {
@@ -57,8 +60,9 @@ function oneshot(adapter: OneshotCliAdapter, input: CreateSessionOptions, route:
 
 function scopeKey(input: CreateSessionOptions, route: SessionRoute, launch: SessionLaunchSpec) {
   const { profileId, profile, isolation, envOverrides, options } = input
+  const sandbox = profile.sandbox ?? input.sandbox
   const scope = [route, profileId, input.cwd, options.trustProfile, isolation, profile,
-    profile.sandbox ?? input.sandbox ?? "workspace-write",
+    route.transport === claude.transport ? [sandbox, profile.model ?? input.model] : sandbox ?? "workspace-write",
     envOverrides, options.attachMcpServers ?? [], launch]
   // Object key order may change in storage. An explicit env deletion must remain distinct from omission.
   const data = JSON.stringify(scope, (_, value) => isObject(value)
@@ -67,7 +71,7 @@ function scopeKey(input: CreateSessionOptions, route: SessionRoute, launch: Sess
 }
 
 interface NativeChoice {
-  protocol: Protocol
+  protocol: NativeCandidate["protocol"]
   source: SessionRoute["source"]
   defaultArgs?: readonly string[]
 }
@@ -76,17 +80,21 @@ function nativeChoices(agentId: string, input: CreateSessionOptions) {
   const choices: NativeChoice[] = []
   const { transport, launch, acpBridge, sessionId, resume } = input
   const selected = transport ?? resume?.transport
+  if (agentId === "claude") {
+    const override = launch && (transport === claude.transport || resume?.source === "launch")
+    choices.push({ protocol: claude, source: override ? "launch" : "profile" })
+  }
   // A saved protocol alone cannot distinguish an App Server override from an alternate ACP launch.
   const appLaunch = launch && (transport === codex.transport
     || (resume?.transport === codex.transport && resume.source === "launch"))
-  if (agentId === "codex" || appLaunch) {
+  if (agentId === "codex" || (appLaunch && agentId !== "claude")) {
     // Ephemeral is a thread/start setting. A persisted thread cannot be resumed as ephemeral.
     const protocol = sessionId ? { ...codex, capabilities: Object.freeze({ ...codex.capabilities, ephemeral: false }) } : codex
     choices.push({ protocol, source: appLaunch ? "launch" : "profile", defaultArgs: ["app-server", "--stdio"] })
   }
-  if (launch) choices.push({ protocol: acp, source: "launch" })
+  if (launch && (agentId !== "claude" || selected === acp.transport)) choices.push({ protocol: acp, source: "launch" })
   else if (nativeAcp.has(agentId)) choices.push({ protocol: acp, source: "profile", defaultArgs: ["acp"] })
-  else if (selected === acp.transport && input.profile.command && !acpBridge) {
+  else if (selected === acp.transport && input.profile.command && !acpBridge && agentId !== "claude") {
     choices.push({ protocol: acp, source: "profile" })
   }
   if (acpBridge) choices.push({ protocol: acp, source: "acpBridge" })
@@ -101,7 +109,8 @@ function snapshot(input: CreateSessionOptions, agentId: string): CreateSessionOp
   for (const spec of [config.launch, config.acpBridge]) {
     if (spec !== undefined && !isObject(spec)) throw new TypeError("Invalid session launch")
   }
-  if (transport !== undefined && transport !== "oneshot" && transport !== "acp-v1" && transport !== "codex-app-server") {
+  if (transport !== undefined && transport !== "oneshot" && transport !== "acp-v1"
+    && transport !== "codex-app-server" && transport !== claude.transport) {
     throw new UnsupportedCapabilityError("transport")
   }
   if (resume !== undefined) {
@@ -173,7 +182,7 @@ export function createSession(adapterOrKind: OneshotCliAdapter | string, input: 
       const override = source === "profile" ? undefined : config[source]
       const launch = override ? launchSpec(override.command, override.args, override.env)
         : launchSpec(profile.command ?? adapter?.command, [...profile.commandArgs ?? [], ...defaultArgs ?? []])
-      const managed = protocol.mcpArgs?.(servers) ?? []
+      const managed = protocol.transport === claude.transport ? [] : protocol.mcpArgs?.(servers) ?? []
       if (!override && agentId === "antigravity" && config.isolation) {
         managed.push("--app-data-dir", join(config.isolation.profileDir, "antigravity"))
       }
@@ -208,4 +217,9 @@ export function createAcpSession(input: CreateSessionOptions & { agentId?: strin
 export function createCodexAppServerSession(input: CreateSessionOptions): SessionTransport {
   if (input.transport !== undefined && input.transport !== codex.transport) throw new UnsupportedCapabilityError(input.transport)
   return createSession("codex", { ...input, transport: "codex-app-server" })
+}
+
+export function createClaudeStreamSession(input: CreateSessionOptions): SessionTransport {
+  if (input.transport !== undefined && input.transport !== claude.transport) throw new UnsupportedCapabilityError(input.transport)
+  return createSession("claude", { ...input, transport: claude.transport })
 }

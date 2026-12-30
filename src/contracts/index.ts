@@ -15,10 +15,20 @@ export interface AdapterCapabilities {
   supportedEfforts: readonly string[]
 }
 
-export interface TransientHandle {
+export interface SessionIdentity {
+  readonly agent: string
+  readonly transport: string
+  readonly nativeSessionId: string
+}
+
+export interface ProcessIdentity {
   pid: number
   /** Opaque OS start fingerprint. Wall-clock submission time cannot identify a process. */
   startedAt: string
+}
+
+/** Legacy combined handle. Its sessionId can be provisional until the agent identifies itself. */
+export interface TransientHandle extends ProcessIdentity {
   sessionId: string
   adapter: string
   mode: Exclude<ExecutionMode, "auto">
@@ -47,7 +57,7 @@ export interface TurnInput {
 
 export const exogentErrorCodes = [
   "needs_auth", "quota_exhausted", "session_gone", "permission_denied", "model_unsupported",
-  "context_overflow", "transient_network", "unsupported_capability", "process_failed", "protocol_error",
+  "context_overflow", "transient_network", "unsupported_capability", "process_failed", "protocol_error", "cancelled",
 ] as const
 export type ExogentErrorCode = typeof exogentErrorCodes[number]
 
@@ -92,6 +102,9 @@ export type AgentEvent =
 
 export interface SessionDescriptor {
   readonly capabilities: AdapterCapabilities
+  /** A resumable native ID remains available even when the OS cannot fingerprint the process. */
+  readonly identity?: SessionIdentity | undefined
+  readonly process?: ProcessIdentity | undefined
   readonly handle?: TransientHandle
 }
 
