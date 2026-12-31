@@ -4,6 +4,12 @@ Exogent drives external coding agents on behalf of an application. Keep protocol
 
 Callers own persistence, coordination, business policy, and host interfaces. Expose serializable process identities and let callers supply isolation through the spawn transport. Keep sandbox implementation outside the library. Keep runtime dependencies minimal and pure, and leave logging and standard output to the caller.
 
+## Adapter & Testing Invariants
+
+- Resolve multi-version CLI behavior and available models through cached binary-fingerprinted capability probing and dynamic discovery rather than hardcoded model catalogs or semver tables; fail closed whenever a probed CLI lacks a requested sandbox or permission capability instead of silently downgrading to a more permissive mode.
+- Keep shared probing and healthcheck layers provider-agnostic; confine CLI flag parsing, permission mapping, model-list parsing, and credential fallbacks strictly to each provider's own adapter module.
+- Keep adapter unit tests hermetic by injecting help snapshots or isolating `PATH` so test outcomes never depend on CLI binaries installed on the host.
+
 ## Documentation & Governance Rules (`ofidd`)
 
 This repository follows [OFIDD](https://github.com/CNJ-Devs/ofidd). When writing changes, updating docs, comments, or code anchors, managing Issues, preparing PR evidence, or checking for drift, load and follow the `ofidd` skill as the sole authoritative rule source. If it is not installed locally, install it (e.g., `npx skills add CNJ-Devs/ofidd`) or read the canonical specification under `skills/ofidd/` at the link above.
