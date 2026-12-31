@@ -170,7 +170,9 @@ export function parseAntigravityQuotaJson(
   if (typeof payload.status === "string" && payload.status.toUpperCase() === "ERROR") return undefined
   const command = isObject(payload.command) ? payload.command : undefined
   const data = command && isObject(command.data) ? command.data : undefined
-  const groups = data && Array.isArray(data.groups) ? data.groups : undefined
+  const hasGroups = data !== undefined && "groups" in data
+  const groups = hasGroups && Array.isArray(data.groups) ? data.groups : undefined
+  if (hasGroups && !groups) return undefined
 
   if (groups) {
     const windows: QuotaWindow[] = []
@@ -263,6 +265,9 @@ export const antigravityAdapter: OneshotCliAdapter = {
     if (helpOutcome.status === "unavailable") {
       return quotaUnavailable("antigravity", "quota", "CLI unavailable.", checkedAt)
     }
+    if (helpOutcome.status === "failed") {
+      return classifyQuotaDiagnostic("antigravity", "quota", helpOutcome.text, checkedAt)
+    }
     let supportsJson = true
     if (helpOutcome.status === "ok") {
       const help = helpOutcome.text
@@ -285,6 +290,11 @@ export const antigravityAdapter: OneshotCliAdapter = {
     if (payload) {
       const parsed = parseAntigravityQuotaJson(payload, checkedAt)
       if (parsed) return parsed
+      const isErrorEnvelope = typeof payload.status === "string" && payload.status.toUpperCase() === "ERROR"
+      const hasQuotaGroups = isObject(payload.command) && isObject(payload.command.data) && "groups" in payload.command.data
+      if (!isErrorEnvelope && hasQuotaGroups) {
+        return quotaError("antigravity", "quota", "Invalid executor response.", checkedAt)
+      }
       const diagnostic = payload.response ?? payload.message ?? payload.error ?? payload
       return classifyQuotaDiagnostic(
         "antigravity", "quota", diagnostic, checkedAt, agyUsageUnsupportedNote,

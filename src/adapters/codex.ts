@@ -208,10 +208,12 @@ function isCodexUnsupportedMethodError(error: unknown): boolean {
     isObject(data) ? data.message : undefined,
     isObject(data) ? data.detail : undefined,
   ].filter((part): part is string => typeof part === "string").join(" ")
-  if (/\b(?:method not found|unknown (?:variant|method)|unsupported method)\b/i.test(detail)) {
+  if (/\b(?:method not found|unknown method|unsupported method)\b/i.test(detail)) {
     return true
   }
-  return error.code === -32600 && /account\/rateLimits\/read|expected one of/i.test(detail)
+  return error.code === -32600
+    && /account\/rateLimits\/read/i.test(detail)
+    && /\b(?:unknown variant|expected one of|invalid request)\b/i.test(detail)
 }
 
 function classifyCodexRpcError(error: unknown, checkedAt: string): QuotaProbeResult {

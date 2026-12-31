@@ -32,6 +32,7 @@ export type QuotaHelpProbeOutcome =
   | { status: "skipped" }
   | { status: "timed_out" }
   | { status: "unavailable" }
+  | { status: "failed"; text: string }
 
 export function nowIso(): string {
   return new Date().toISOString()
@@ -237,9 +238,11 @@ export function probeQuotaHelp(
     env: launch.commandEnv,
     cwd: launch.cwd,
     timeoutMs,
+    cacheNonZero: false,
   })
   if (outcome.status === "ok") return { status: "ok", text: outcome.text }
   if (outcome.status === "timed_out") return { status: "timed_out" }
+  if (outcome.status === "failed") return { status: "failed", text: outcome.text }
   return { status: "unavailable" }
 }
 

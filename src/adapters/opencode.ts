@@ -213,6 +213,9 @@ export const opencodeAdapter: OneshotCliAdapter = {
     if (helpOutcome.status === "unavailable") {
       return quotaUnavailable("opencode", "usage_stats", "CLI unavailable.", checkedAt)
     }
+    if (helpOutcome.status === "failed") {
+      return classifyQuotaDiagnostic("opencode", "usage_stats", helpOutcome.text, checkedAt)
+    }
     const help = helpOutcome.status === "ok" ? helpOutcome.text : undefined
     if (help !== undefined) {
       if (isUnknownSubcommandText(help)) {

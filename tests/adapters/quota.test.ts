@@ -700,7 +700,7 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     writeFileSync(malformedAgy, `
       const args = process.argv.slice(2).join(" ")
       if (args === "usage --help") process.stdout.write("Usage: agy usage\\n  --json\\n")
-      else process.stdout.write('{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"id":"b"}]}]}}}\\n')
+      else process.stdout.write('{"status":"SUCCESS","response":"Please log in\\\\nGemini Models\\\\tWeekly\\\\t51%","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":null}]}}}\\n')
     `)
     const malformedRes = await probeQuota("antigravity", { command: process.execPath, commandArgs: [malformedAgy] })
     expect(malformedRes).toMatchObject({
@@ -825,6 +825,11 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
               id: msg.id,
               error: { code: -32600, message: "Invalid request: unknown variant \`account/rateLimits/read\`" },
             }) + "\\n")
+          } else if (scenario === "internal-decode-error") {
+            process.stdout.write(JSON.stringify({
+              id: msg.id,
+              error: { code: -32603, message: "Internal error: unknown variant \`prolite\`" },
+            }) + "\\n")
           } else if (scenario === "unauthorized") {
             process.stdout.write(JSON.stringify({ id: msg.id, error: { codexErrorInfo: "unauthorized", message: "token-leak" } }) + "\\n")
           } else {
@@ -859,6 +864,12 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
       expect(unsupportedMethod).toMatchObject({ adapter: "codex", status: "unsupported", kind: "unsupported", windows: [] })
     }
 
+    // Internal -32603 decode errors mentioning "unknown variant" stay status: "error", NOT unsupported.
+    const internalDecode = await probeQuota("codex", {
+      command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "internal-decode-error" },
+    })
+    expect(internalDecode).toMatchObject({ adapter: "codex", status: "error", kind: "quota", windows: [] })
+
     // Unauthorized RPC error -> needs_auth (redacted).
     const unauth = await probeQuota("codex", {
       command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "unauthorized" },
@@ -872,11 +883,11 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     })
     expect(noSub).toMatchObject({ adapter: "codex", status: "unsupported", kind: "unsupported", windows: [] })
 
-    // Timeout tears down hanging server and stubborn grandchild (using dedicated PID file).
+    // Timeout tears down hanging server and grandchild (using dedicated PID file).
     const timedOut = await probeQuota(
       "codex",
       { command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "hang", PID_FILE: timeoutPidFile } },
-      { timeoutMs: 800 },
+      { timeoutMs: 3000 },
     )
     expect(timedOut).toMatchObject({
       adapter: "codex", status: "unavailable", kind: "quota", error: "Quota probe timed out.",
@@ -902,7 +913,7 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     const cancelPids = JSON.parse(readFileSync(cancelPidFile, "utf8")) as { serverPid: number; grandchildPid: number }
     expect(await waitUntilDead(cancelPids.serverPid)).toBe(true)
     if (process.platform !== "win32") expect(await waitUntilDead(cancelPids.grandchildPid)).toBe(true)
-  })
+  }, 15_000)
 
   it("probes Claude auth status, OpenCode stats (including --days and isolated --standalone), and Custom unsupported", async () => {
     const dir = makeTempDir()
@@ -1068,6 +1079,30 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
         adapter: kind, status: "unavailable", error: "CLI unavailable.",
       })
     }
+
+    // Transient non-zero help error (e.g. ENOSPC) is NOT cached as unsupported; recovery succeeds on retry.
+    const flakyFlag = join(dir, "flaky-recovered")
+    const flakyCursor = join(dir, "flaky-cursor.mjs")
+    writeFileSync(flakyCursor, `
+      import { existsSync, writeFileSync } from "node:fs"
+      const args = process.argv.slice(2).join(" ")
+      if (args === "usage --help") {
+        if (!existsSync(${JSON.stringify(flakyFlag)})) {
+          writeFileSync(${JSON.stringify(flakyFlag)}, "1")
+          process.stderr.write("Error: ENOSPC: no space left on device\\n")
+          process.exit(1)
+        }
+        process.stdout.write("Usage: grok usage [OPTIONS]\\n  --json  Print usage as JSON\\n")
+      } else if (args === "usage --json") {
+        process.stdout.write(${JSON.stringify(JSON.stringify(CURSOR_JSON_PAYLOAD))} + "\\n")
+      } else {
+        process.exit(1)
+      }
+    `)
+    const transientFail = await probeQuota("cursor", { command: process.execPath, commandArgs: [flakyCursor] })
+    expect(transientFail).toMatchObject({ adapter: "cursor", status: "error", kind: "quota", windows: [] })
+    const recovered = await probeQuota("cursor", { command: process.execPath, commandArgs: [flakyCursor] })
+    expect(recovered).toMatchObject({ adapter: "cursor", status: "ok", kind: "quota", plan: "Pro+" })
 
     // Runtime unknown option maps to unsupported.
     const unknownOptScript = join(dir, "unknown-opt.mjs")

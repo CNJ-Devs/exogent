@@ -270,7 +270,14 @@ class QuotaParserTests(unittest.TestCase):
         self.assertFalse(near_zero["exhausted"])
         self.assertEqual(near_zero["windows"][0]["remainingPercent"], 0)
 
-        # Malformed or huge-int buckets fail closed.
+        # Malformed or huge-int buckets (including buckets: None) fail closed without falling back to response text.
+        self.assertIsNone(parse_antigravity_quota_json({
+            "status": "SUCCESS",
+            "response": "Gemini Models\tWeekly Limit Remaining\t51%\t",
+            "command": {"name": "usage", "data": {"groups": [
+                {"name": "Group A", "buckets": None},
+            ]}},
+        }, FIXED_CHECKED_AT))
         self.assertIsNone(parse_antigravity_quota_json({
             "status": "SUCCESS",
             "command": {"name": "usage", "data": {"groups": [
@@ -536,6 +543,18 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(auth_res["status"], "needs_auth")
             self.assertNotIn("secret-xyz", json.dumps(auth_res))
 
+            malformed = root / "agy-malformed.py"
+            malformed.write_text(
+                "import sys\n"
+                "args = ' '.join(sys.argv[1:])\n"
+                "if args == 'usage --help': print('Usage: agy usage\\n  --json')\n"
+                "else: print('{\"status\":\"SUCCESS\",\"response\":\"Please log in\\\\nGemini Models\\\\tWeekly\\\\t51%\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"G\",\"buckets\":null}]}}}')\n",
+                encoding="utf-8",
+            )
+            mal_res = await probe_quota("antigravity", {"command": sys.executable, "commandArgs": [str(malformed)]})
+            self.assertEqual(mal_res["status"], "error")
+            self.assertEqual(mal_res["error"], "Invalid executor response.")
+
     async def test_cursor_grok_path_text_legacy_and_transport(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -621,6 +640,8 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 f"            print(json.dumps({{'id': msg['id'], 'error': {{'code': -32601, 'message': 'Method not found'}}}}), flush=True)\n"
                 f"        elif scenario == 'unsupported-serde':\n"
                 f"            print(json.dumps({{'id': msg['id'], 'error': {{'code': -32600, 'message': 'Invalid request: unknown variant `account/rateLimits/read`'}}}}), flush=True)\n"
+                f"        elif scenario == 'internal-decode-error':\n"
+                f"            print(json.dumps({{'id': msg['id'], 'error': {{'code': -32603, 'message': 'Internal error: unknown variant `prolite`'}}}}), flush=True)\n"
                 f"        elif scenario == 'unauthorized':\n"
                 f"            print(json.dumps({{'id': msg['id'], 'error': {{'codexErrorInfo': 'unauthorized', 'message': 'secret-leak'}}}}), flush=True)\n"
                 f"        elif scenario == 'deep-json':\n"
@@ -650,6 +671,12 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertEqual(unsup["status"], "unsupported")
 
+            internal_decode = await probe_quota("codex", {
+                "command": sys.executable, "commandArgs": [str(fake_codex)],
+                "env": {"CODEX_SCENARIO": "internal-decode-error"},
+            })
+            self.assertEqual(internal_decode["status"], "error")
+
             unauth = await probe_quota("codex", {
                 "command": sys.executable, "commandArgs": [str(fake_codex)],
                 "env": {"CODEX_SCENARIO": "unauthorized"},
@@ -676,7 +703,7 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                     "commandArgs": [str(fake_codex)],
                     "env": {"CODEX_SCENARIO": "hang", "PID_FILE": str(timeout_pid_file)},
                 },
-                {"timeoutMs": 800},
+                {"timeoutMs": 3000},
             )
             self.assertEqual(timed_out["status"], "unavailable")
             self.assertEqual(timed_out["error"], "Quota probe timed out.")
@@ -820,6 +847,30 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(help_empty["status"], "unavailable")
                 self.assertEqual(help_empty["error"], "CLI unavailable.")
+
+            # Transient non-zero help error (e.g. ENOSPC) is NOT cached as unsupported; recovery succeeds on retry.
+            flaky_flag = root / "flaky-recovered"
+            flaky_cursor = root / "flaky-cursor.py"
+            flaky_cursor.write_text(
+                f"import pathlib, sys\n"
+                f"args = ' '.join(sys.argv[1:])\n"
+                f"flag = pathlib.Path({str(flaky_flag)!r})\n"
+                f"if args == 'usage --help':\n"
+                f"    if not flag.exists():\n"
+                f"        flag.write_text('1')\n"
+                f"        sys.stderr.write('Error: ENOSPC: no space left on device\\n')\n"
+                f"        sys.exit(1)\n"
+                f"    print('Usage: grok usage [OPTIONS]\\n  --json  JSON')\n"
+                f"elif args == 'usage --json':\n"
+                f"    print({json.dumps(CURSOR_JSON_PAYLOAD)!r})\n"
+                f"else: sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            transient_fail = await probe_quota("cursor", {"command": sys.executable, "commandArgs": [str(flaky_cursor)]})
+            self.assertEqual(transient_fail["status"], "error")
+            recovered = await probe_quota("cursor", {"command": sys.executable, "commandArgs": [str(flaky_cursor)]})
+            self.assertEqual(recovered["status"], "ok")
+            self.assertEqual(recovered["plan"], "Pro+")
 
             # Runtime unknown option maps to unsupported.
             unknown_opt = root / "unknown-opt.py"

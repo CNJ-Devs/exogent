@@ -13,6 +13,12 @@ _ZERO_WIDTH = re.compile(r"[\u200B-\u200D\uFEFF]")
 _HELP_MAX_BYTES = 512 * 1024
 _DEFAULT_HELP_TIMEOUT_MS = 3000
 _MAX_CACHE_ENTRIES = 256
+_USAGE_OR_HELP_OUTPUT = re.compile(
+    r"\b(?:usage:|options:|flags:|commands:|unknown (?:sub)?command|unrecognized (?:sub)?command|"
+    r"invalid (?:sub)?command|no such (?:sub)?command|unknown (?:option|flag)|unrecognized arguments?|"
+    r"unsupported (?:option|flag))\b",
+    re.I,
+)
 
 _help_cache: dict[tuple, dict[str, str]] = {}
 
@@ -135,6 +141,7 @@ def probe_cli_help_outcome_sync(
     env: Mapping[str, str] | None = None,
     cwd: str | None = None,
     timeout_ms: int = _DEFAULT_HELP_TIMEOUT_MS,
+    cache_non_zero: bool = True,
 ) -> dict[str, str]:
     """Run a bounded, cached CLI help probe and distinguish timeouts/unavailability from empty failures."""
     effective_env = dict(os.environ) if env is None else dict(env)
@@ -170,6 +177,9 @@ def probe_cli_help_outcome_sync(
     # Treat an empty non-zero exit (e.g. unknown probe) as unprobed instead of caching a failure.
     if proc.returncode != 0 and not text.strip():
         return {"status": "empty_failure"}
+    # Never cache transient non-zero runtime errors (e.g. ENOSPC) when strict help probing is requested.
+    if proc.returncode != 0 and not cache_non_zero and _USAGE_OR_HELP_OUTPUT.search(text) is None:
+        return {"status": "failed", "text": text}
     entry = {"commandPath": command_path, "text": text}
     if len(_help_cache) >= _MAX_CACHE_ENTRIES:
         _help_cache.pop(next(iter(_help_cache)))

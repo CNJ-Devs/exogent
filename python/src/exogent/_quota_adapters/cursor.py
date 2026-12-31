@@ -193,6 +193,8 @@ async def probe_quota(profile: dict, options: dict) -> dict:
         return quota_unavailable("cursor", "quota", "Quota probe timed out.", checked_at)
     if help_outcome["status"] == "unavailable":
         return quota_unavailable("cursor", "quota", "CLI unavailable.", checked_at)
+    if help_outcome["status"] == "failed":
+        return classify_quota_diagnostic("cursor", "quota", help_outcome["text"], checked_at)
 
     supports_json = True
     if help_outcome["status"] == "ok":

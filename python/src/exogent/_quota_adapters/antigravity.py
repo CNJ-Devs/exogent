@@ -119,7 +119,10 @@ def parse_antigravity_quota_json(payload: dict, checked_at: str | None = None) -
 
     command = payload.get("command") if isinstance(payload.get("command"), dict) else None
     data = command.get("data") if command and isinstance(command.get("data"), dict) else None
-    groups = data.get("groups") if data and isinstance(data.get("groups"), list) else None
+    has_groups = data is not None and "groups" in data
+    groups = data.get("groups") if has_groups and isinstance(data.get("groups"), list) else None
+    if has_groups and groups is None:
+        return None
 
     if groups is not None:
         windows: list[dict] = []
@@ -129,7 +132,7 @@ def parse_antigravity_quota_json(payload: dict, checked_at: str | None = None) -
             if not isinstance(raw_group, dict):
                 malformed = True
                 continue
-            if "buckets" in raw_group and raw_group["buckets"] is not None and not isinstance(raw_group["buckets"], list):
+            if "buckets" in raw_group and not isinstance(raw_group["buckets"], list):
                 malformed = True
                 continue
             group_name = non_empty_string(raw_group.get("name"))
@@ -207,6 +210,8 @@ async def probe_quota(profile: dict, options: dict) -> dict:
         return quota_unavailable("antigravity", "quota", "Quota probe timed out.", checked_at)
     if help_outcome["status"] == "unavailable":
         return quota_unavailable("antigravity", "quota", "CLI unavailable.", checked_at)
+    if help_outcome["status"] == "failed":
+        return classify_quota_diagnostic("antigravity", "quota", help_outcome["text"], checked_at)
 
     supports_json = True
     if help_outcome["status"] == "ok":
@@ -236,6 +241,13 @@ async def probe_quota(profile: dict, options: dict) -> dict:
         parsed = parse_antigravity_quota_json(payload, checked_at)
         if parsed is not None:
             return parsed
+        status = payload.get("status")
+        is_error_envelope = isinstance(status, str) and status.upper() == "ERROR"
+        cmd = payload.get("command")
+        cmd_data = cmd.get("data") if isinstance(cmd, dict) else None
+        has_quota_groups = isinstance(cmd_data, dict) and "groups" in cmd_data
+        if not is_error_envelope and has_quota_groups:
+            return quota_error("antigravity", "quota", "Invalid executor response.", checked_at)
         diagnostic = (
             payload["response"] if payload.get("response") is not None
             else payload["message"] if payload.get("message") is not None

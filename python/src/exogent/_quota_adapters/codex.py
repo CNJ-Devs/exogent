@@ -153,9 +153,13 @@ def _is_unsupported_method_error(error) -> bool:
         data.get("detail") if isinstance(data, dict) else None,
     ]
     detail = " ".join(part for part in parts if isinstance(part, str))
-    if re.search(r"\b(?:method not found|unknown (?:variant|method)|unsupported method)\b", detail, re.I):
+    if re.search(r"\b(?:method not found|unknown method|unsupported method)\b", detail, re.I):
         return True
-    return error.get("code") == -32600 and re.search(r"account/rateLimits/read|expected one of", detail, re.I) is not None
+    return (
+        error.get("code") == -32600
+        and re.search(r"account/rateLimits/read", detail, re.I) is not None
+        and re.search(r"\b(?:unknown variant|expected one of|invalid request)\b", detail, re.I) is not None
+    )
 
 
 def _classify_rpc_error(error, checked_at: str) -> dict:

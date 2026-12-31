@@ -300,11 +300,14 @@ def probe_quota_help(launch: dict, help_args: list[str] | tuple[str, ...], optio
         env=launch["commandEnv"],
         cwd=launch["cwd"],
         timeout_ms=timeout_ms,
+        cache_non_zero=False,
     )
     if outcome["status"] == "ok":
         return {"status": "ok", "text": outcome["text"]}
     if outcome["status"] == "timed_out":
         return {"status": "timed_out"}
+    if outcome["status"] == "failed":
+        return {"status": "failed", "text": outcome["text"]}
     return {"status": "unavailable"}
 
 

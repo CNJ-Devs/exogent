@@ -14,6 +14,8 @@ export interface ProbeCliHelpOptions {
   env?: NodeJS.ProcessEnv | undefined
   cwd?: string | undefined
   timeoutMs?: number | undefined
+  /** When false, generic non-zero runtime errors (non-usage stderr) are neither cached nor treated as help output. */
+  cacheNonZero?: boolean | undefined
 }
 
 export interface ProbeCliHelpResult {
@@ -26,6 +28,9 @@ export type ProbeCliHelpOutcome =
   | { status: "timed_out" }
   | { status: "unavailable" }
   | { status: "empty_failure" }
+  | { status: "failed"; text: string }
+
+const usageOrHelpOutputPattern = /\b(?:usage:|options:|flags:|commands:|unknown (?:sub)?command|unrecognized (?:sub)?command|invalid (?:sub)?command|no such (?:sub)?command|unknown (?:option|flag)|unrecognized arguments?|unsupported (?:option|flag))\b/i
 
 const helpCache = new Map<string, ProbeCliHelpResult>()
 
@@ -164,6 +169,7 @@ export function probeCliHelpOutcomeSync(
   const result = spawnSync(commandPath, [...commandArgs, ...helpArgs], {
     encoding: "utf8",
     timeout,
+    killSignal: "SIGKILL",
     maxBuffer: helpMaxBuffer,
     stdio: ["ignore", "pipe", "pipe"],
     env,
@@ -179,6 +185,10 @@ export function probeCliHelpOutcomeSync(
   const text = stripAnsi(combined)
   // Treat an empty non-zero exit (e.g. unknown probe) as unprobed instead of caching an empty failure.
   if (result.status !== 0 && !text.trim()) return { status: "empty_failure" }
+  // Never cache transient non-zero runtime errors (e.g. ENOSPC) when strict help probing is requested.
+  if (result.status !== 0 && options.cacheNonZero === false && !usageOrHelpOutputPattern.test(text)) {
+    return { status: "failed", text }
+  }
 
   const entry: ProbeCliHelpResult = { commandPath, text }
   if (helpCache.size >= maxCacheEntries) {

@@ -151,6 +151,8 @@ async def probe_quota(profile: dict, options: dict) -> dict:
         return quota_unavailable("opencode", "usage_stats", "Quota probe timed out.", checked_at)
     if help_outcome["status"] == "unavailable":
         return quota_unavailable("opencode", "usage_stats", "CLI unavailable.", checked_at)
+    if help_outcome["status"] == "failed":
+        return classify_quota_diagnostic("opencode", "usage_stats", help_outcome["text"], checked_at)
 
     help_text = help_outcome["text"] if help_outcome["status"] == "ok" else None
     if help_text is not None:

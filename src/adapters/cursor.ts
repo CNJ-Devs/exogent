@@ -366,6 +366,9 @@ export const cursorAdapter: OneshotCliAdapter = {
     if (helpOutcome.status === "unavailable") {
       return quotaUnavailable("cursor", "quota", "CLI unavailable.", checkedAt)
     }
+    if (helpOutcome.status === "failed") {
+      return classifyQuotaDiagnostic("cursor", "quota", helpOutcome.text, checkedAt)
+    }
     let supportsJson = true
     if (helpOutcome.status === "ok") {
       const caps = parseCursorUsageHelp(helpOutcome.text)
