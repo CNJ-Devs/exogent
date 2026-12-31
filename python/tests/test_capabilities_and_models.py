@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 import sys
@@ -12,7 +13,7 @@ from exogent import (
     probe_cli_help_sync, resolve_executable_path, strip_ansi, strip_zero_width,
 )
 from exogent.adapters import (
-    claude_stream_args, parse_antigravity_models, parse_cursor_models, parse_opencode_models,
+    TurnOutput, claude_stream_args, parse_antigravity_models, parse_cursor_models, parse_opencode_models,
 )
 
 AGY_MODERN_HELP = """
@@ -63,6 +64,59 @@ Options:
   --output-format <format>   Output format
   --sandbox <mode>           Sandbox (choices: "enabled", "disabled")
   --workspace <path>         Workspace directory
+"""
+
+GROK_UNIFIED_HELP = """
+Grok Build TUI
+
+Usage: grok [OPTIONS] [PROMPT]... [COMMAND]
+
+Options:
+      --always-approve
+          Auto-approve all tool executions
+      --cwd <CWD>
+          Working directory
+      --include-partial-messages
+          Emit incremental text and thinking deltas alongside whole messages
+      --json-schema <SCHEMA>
+          JSON Schema for structured output
+  -m, --model <MODEL>
+          Model ID to use
+      --output-format <OUTPUT_FORMAT>
+          Output format for headless mode [default: plain] [possible values: plain, json, streaming-json, streaming-messages-json, stream-json]
+  -p, --single [<PROMPT>]
+          Single-turn prompt. Prints the response to stdout and exits
+      --permission-mode <MODE>
+          Permission mode [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]
+  -r, --resume [<SESSION_ID_OR_TITLE>]
+          Resume a session by ID or title, or the most recent if omitted
+      --reasoning-effort <EFFORT>
+          Reasoning effort for reasoning models [aliases: --effort]
+      --sandbox <PROFILE>
+          Sandbox profile for filesystem and network access, or `enabled` / `disabled` [env: GROK_SANDBOX=]
+"""
+
+GROK_UNIFIED_NO_AUTO_HELP = """
+Usage: grok [OPTIONS] [PROMPT]...
+
+Options:
+      --cwd <CWD>
+          Working directory
+      --output-format <OUTPUT_FORMAT>
+          Output format [possible values: plain, json, stream-json]
+      --permission-mode <MODE>
+          Permission mode [default: default] [possible values: default, acceptEdits, dontAsk, bypassPermissions, plan]
+      --sandbox <PROFILE>
+          Sandbox profile
+"""
+
+GROK_UNIFIED_CHOICES_FALLBACK_HELP = """
+Options:
+  --output-format <format>   Output format
+  --permission-mode <mode>   Permission mode (choices: "auto", "plan", "bypassPermissions")
+  --workspace <path>         Workspace directory
+  --effort <level>           Reasoning effort (choices: "low", "high")
+  --sandbox <mode>           Sandbox
 """
 
 OPENCODE_V1_HELP = """
@@ -244,17 +298,146 @@ class CapabilityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            only_agent, both, empty = root / "only-agent", root / "both", root / "empty"
-            for d in (only_agent, both, empty):
+            only_grok, agent_and_grok, all_three, empty = (
+                root / "only-grok", root / "agent-and-grok", root / "all-three", root / "empty",
+            )
+            for d in (only_grok, agent_and_grok, all_three, empty):
                 d.mkdir()
-            for target in (only_agent / "agent", both / "agent", both / "cursor-agent"):
+            for target in (
+                only_grok / "grok",
+                agent_and_grok / "grok", agent_and_grok / "agent",
+                all_three / "grok", all_three / "agent", all_three / "cursor-agent",
+            ):
                 target.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
                 if os.name == "posix":
                     target.chmod(stat.S_IRWXU)
-            self.assertEqual(cursor.resolve_command({}, {"PATH": str(both)}), "cursor-agent")
-            self.assertEqual(cursor.resolve_command({}, {"PATH": str(only_agent)}), "agent")
+            self.assertEqual(cursor.resolve_command({}, {"PATH": str(all_three)}), "cursor-agent")
+            self.assertEqual(cursor.resolve_command({}, {"PATH": str(agent_and_grok)}), "agent")
+            self.assertEqual(cursor.resolve_command({}, {"PATH": str(only_grok)}), "grok")
             self.assertEqual(cursor.resolve_command({}, {"PATH": str(empty)}), "cursor-agent")
-            self.assertEqual(cursor.resolve_command({"command": ""}, {"PATH": str(only_agent)}), "")
+            self.assertEqual(cursor.resolve_command({"command": ""}, {"PATH": str(only_grok)}), "")
+
+    def test_cursor_unified_grok_v2_capabilities_and_invocation(self):
+        cursor = get_builtin_adapter("cursor")
+        ws = cursor.build_invocation(_ctx(
+            sandbox="workspace-write", effort="low", model="grok-4.7", sessionId="ses-1",
+            cliHelp=GROK_UNIFIED_HELP,
+            profile={"extraArgs": [
+                "--single", "--workspace", "/old", "--cwd", "/older", "--permission-mode", "bypassPermissions",
+                "--mode", "plan", "--effort", "high", "--reasoning-effort=xhigh", "--always-approve", "--always-approve",
+                "--trust", "--trust", "--include-partial-messages", "--stream-partial-output", "-m", "old", "-r", "old",
+            ]},
+        ))
+        ws_before = ws["args"][:ws["args"].index("--")]
+        self.assertEqual(ws_before[ws_before.index("--cwd") + 1], "/workspace")
+        self.assertNotIn("--workspace", ws_before)
+        self.assertNotIn("--single", ws_before)
+        self.assertNotIn("--mode", ws_before)
+        self.assertNotIn("--force", ws_before)
+        self.assertNotIn("--stream-partial-output", ws_before)
+        self.assertNotIn("--json-schema", ws_before)
+        self.assertEqual(ws_before[ws_before.index("--permission-mode") + 1], "auto")
+        self.assertEqual(ws_before[ws_before.index("--sandbox") + 1], "enabled")
+        self.assertEqual(ws_before[ws_before.index("--reasoning-effort") + 1], "low")
+        self.assertEqual([a for a in ws_before if a == "--effort" or a.startswith("--effort=")], [])
+        self.assertEqual([a for a in ws_before if a == "--include-partial-messages"], ["--include-partial-messages"])
+        self.assertEqual([a for a in ws_before if a == "--always-approve"], ["--always-approve"])
+        self.assertEqual([a for a in ws_before if a == "--trust"], ["--trust"])
+        self.assertEqual(ws["args"][ws["args"].index("--"):], ["--", "fix tests"])
+
+        json_ws = cursor.build_invocation(_ctx(
+            sandbox="workspace-write", effort="medium", cliHelp=GROK_UNIFIED_HELP,
+            profile={"outputFormat": "json", "extraArgs": ["--include-partial-messages", "--stream-partial-output"]},
+        ))
+        self.assertEqual(json_ws["args"], [
+            "-p", "--output-format", "json", "--cwd", "/workspace", "--reasoning-effort", "medium",
+            "--permission-mode", "auto", "--sandbox", "enabled", "--", "fix tests",
+        ])
+
+        ro = cursor.build_invocation(_ctx(
+            sandbox="read-only", cliHelp=GROK_UNIFIED_HELP,
+            profile={"extraArgs": ["-f", "--force", "--yolo", "--always-approve", "--permission-mode", "auto", "--", "--always-approve"]},
+        ))
+        self.assertEqual(ro["args"], [
+            "-p", "--output-format", "stream-json", "--cwd", "/workspace",
+            "--permission-mode", "plan", "--sandbox", "enabled", "--include-partial-messages",
+            "--", "--always-approve", "fix tests",
+        ])
+
+        danger = cursor.build_invocation(_ctx(sandbox="danger-full-access", cliHelp=GROK_UNIFIED_NO_AUTO_HELP))
+        self.assertEqual(danger["args"], [
+            "-p", "--output-format", "stream-json", "--cwd", "/workspace",
+            "--permission-mode", "bypassPermissions", "--sandbox", "disabled", "--", "fix tests",
+        ])
+
+        with self.assertRaisesRegex(UnsupportedCapabilityError, "does not support --permission-mode auto"):
+            cursor.build_invocation(_ctx(sandbox="workspace-write", cliHelp=GROK_UNIFIED_NO_AUTO_HELP))
+
+        fallback = cursor.build_invocation(_ctx(
+            sandbox="workspace-write", effort="high", cliHelp=GROK_UNIFIED_CHOICES_FALLBACK_HELP,
+        ))
+        self.assertEqual(fallback["args"], [
+            "-p", "--output-format", "stream-json", "--workspace", "/workspace", "--effort", "high",
+            "--permission-mode", "auto", "--sandbox", "enabled", "--", "fix tests",
+        ])
+
+        self.assertFalse(cursor.capabilities["outputSchema"])
+        self.assertEqual(cursor.capabilities["supportedEfforts"], [])
+        caps_unified = cursor.capabilities_for({}, None, {"cliHelp": GROK_UNIFIED_HELP})
+        self.assertFalse(caps_unified["outputSchema"])
+        self.assertEqual(caps_unified["supportedEfforts"], ["low", "medium", "high", "xhigh"])
+        self.assertEqual(
+            cursor.capabilities_for({}, None, {"cliHelp": GROK_UNIFIED_CHOICES_FALLBACK_HELP})["supportedEfforts"],
+            ["low", "high"],
+        )
+        self.assertEqual(cursor.capabilities_for({}, None, {"cliHelp": CURSOR_MODERN_HELP})["supportedEfforts"], [])
+        self.assertEqual(cursor.capabilities_for({}, None, {"skipCliProbe": True})["supportedEfforts"], [])
+
+    def test_cursor_unified_grok_stream_and_json_output_parsing(self):
+        cursor = get_builtin_adapter("cursor")
+        events, ids = [], []
+        out = TurnOutput(cursor, "t1", events.append, ids.append)
+        for rec in (
+            {"type": "system", "subtype": "init", "session_id": "grok-s"},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "count"}]}},
+            {"type": "thinking", "subtype": "delta", "text": "secret reasoning", "timestamp_ms": 1},
+            {"type": "thinking", "subtype": "completed", "timestamp_ms": 2},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "1 "}]}, "timestamp_ms": 3},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "2"}]}, "timestamp_ms": 4},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "1 2"}]}},
+            {
+                "type": "result", "subtype": "success", "duration_ms": 42, "is_error": False, "result": "1 2",
+                "session_id": "grok-s",
+                "usage": {"inputTokens": 100, "outputTokens": 12, "cacheReadTokens": 40, "reasoningTokens": 8},
+            },
+        ):
+            out.record(rec)
+        done = out.finish(0, "")
+        self.assertEqual([e["delta"] for e in events], ["1 ", "2"])
+        self.assertEqual(done, {
+            "type": "turn_completed", "turnId": "t1", "output": "1 2",
+            "usage": {"inputTokens": 100, "cachedInputTokens": 40, "outputTokens": 12, "reasoningTokens": 8, "durationMs": 42},
+        })
+        self.assertIn("grok-s", ids)
+
+        # Truncated thinking-only stream must fail closed.
+        fail_out = TurnOutput(cursor, "t2", lambda _e: None, lambda _id: None)
+        fail_out.record({"type": "thinking", "subtype": "delta", "text": "still thinking", "timestamp_ms": 1})
+        self.assertEqual(fail_out.finish(0, "")["error"]["code"], "protocol_error")
+
+        # Single-object --output-format json response.
+        json_events, json_ids = [], []
+        json_out = TurnOutput(cursor, "t3", json_events.append, json_ids.append)
+        json_out.record({
+            "text": "done", "stopReason": "end_turn", "sessionId": "grok-json",
+            "usage": {"inputTokens": 20, "outputTokens": 5, "cacheReadTokens": 4, "reasoningTokens": 2},
+        })
+        self.assertEqual(json_ids, ["grok-json"])
+        self.assertEqual([e["delta"] for e in json_events], ["done"])
+        self.assertEqual(json_out.finish(0, ""), {
+            "type": "turn_completed", "turnId": "t3", "output": "done",
+            "usage": {"inputTokens": 20, "cachedInputTokens": 4, "outputTokens": 5, "reasoningTokens": 2},
+        })
 
     def test_opencode_v1_and_v2_invocations(self):
         opencode = get_builtin_adapter("opencode")
@@ -321,6 +504,30 @@ class ModelDiscoveryAndHealthTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertEqual(
+            parse_cursor_models([
+                "You are logged in with cursor.com.",
+                "",
+                "Default model: grok-4.7",
+                "",
+                "\x1b[1mAvailable models:\x1b[0m",
+                "  - default",
+                "  \x1b[32m*\x1b[0m \x1b[1mgrok-4.7\x1b[0m (default)\u200b",
+                "  - grok-4.7",
+                "  - grok-4.6",
+                "  - composer-2.5 (current)",
+                "  * claude-opus-5-6",
+                "  - Run grok login to switch accounts",
+                "  - Note:",
+            ]),
+            [
+                {"id": "default"},
+                {"id": "grok-4.7", "default": True},
+                {"id": "grok-4.6"},
+                {"id": "composer-2.5"},
+                {"id": "claude-opus-5-6", "default": True},
+            ],
+        )
+        self.assertEqual(
             parse_opencode_models([
                 "No plugins were active in /work after 5s, so the result would be incomplete",
                 "ollama/llama3.2:3b",
@@ -348,6 +555,20 @@ elif args == "models":
             "supported": True,
             "models": [{"id": "gemini-4-neon-high", "label": "Gemini Neon (High)", "efforts": ["high"]}],
         })
+        grok_models_script = """
+print("You are logged in with cursor.com.\\n\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  - default\\n  * grok-4.7 (default)\\n  - claude-opus-5-6")
+"""
+        self.assertEqual(
+            await list_models("cursor", {"command": sys.executable, "commandArgs": ["-c", grok_models_script]}),
+            {
+                "supported": True,
+                "models": [
+                    {"id": "default"},
+                    {"id": "grok-4.7", "default": True},
+                    {"id": "claude-opus-5-6"},
+                ],
+            },
+        )
         self.assertEqual(await list_models("opencode", profile), {
             "supported": True,
             "models": [
@@ -400,7 +621,7 @@ elif args == "status":
             "Token has expired",
             "Unauthorized",
         )
-        for key in ("CURSOR_API_KEY", "GROK_BUILD_API_KEY"):
+        for key in ("CURSOR_API_KEY", "GROK_BUILD_API_KEY", "XAI_API_KEY"):
             ok = await get_builtin_adapter("cursor").check_health(
                 {"command": sys.executable, "commandArgs": ["-c", cursor_script], "env": {key: "sk-test"}},
             )
@@ -411,13 +632,64 @@ elif args == "status":
                      "env": {key: "sk-bad", "STATUS_ERR": message, "STATUS_CODE": "1"}},
                 )
                 self.assertFalse(bad["available"], message)
-        with patch.dict(os.environ, {"GROK_BUILD_API_KEY": "host-only"}):
+        with patch.dict(os.environ, {"GROK_BUILD_API_KEY": "host-only", "XAI_API_KEY": "host-xai"}):
             with tempfile.TemporaryDirectory() as tmp:
                 isolated = await get_builtin_adapter("cursor").check_health(
                     {"command": sys.executable, "commandArgs": ["-c", cursor_script]},
                     {"isolation": {"profileDir": str(Path(tmp).resolve() / "p"), "isolatedKeychain": True}},
                 )
                 self.assertEqual(isolated["status"], "needs_auth")
+
+    async def test_cursor_unified_grok_oneshot_session_probed_efforts(self):
+        script = f"""
+import json, sys
+args = sys.argv[1:]
+if "--help" in args:
+    sys.stdout.write({GROK_UNIFIED_HELP!r})
+else:
+    print(json.dumps({{"text": json.dumps(args), "stopReason": "end_turn", "sessionId": "grok-py-1"}}))
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = str(Path(tmp).resolve())
+            session = create_oneshot_session("cursor", {
+                "profile": {"command": sys.executable, "commandArgs": ["-c", script]},
+                "cwd": root,
+                "options": {"executionMode": "oneshot", "trustProfile": "host-workspace"},
+            })
+            try:
+                self.assertFalse(session.capabilities["outputSchema"])
+                self.assertEqual(session.capabilities["supportedEfforts"], ["low", "medium", "high", "xhigh"])
+                with self.assertRaises(UnsupportedCapabilityError):
+                    await session.send_turn({"turnId": "bad-s", "prompt": "hi", "outputSchema": {"type": "object"}})
+                with self.assertRaises(UnsupportedCapabilityError):
+                    await session.send_turn({"turnId": "bad-e", "prompt": "hi", "effort": "max"})
+                await session.send_turn({"turnId": "ok", "prompt": "hi", "effort": "low"})
+                events = [event async for event in session]
+                done = events[-1]
+                self.assertEqual(done["type"], "turn_completed")
+                self.assertEqual(json.loads(done["output"]), [
+                    "-p", "--output-format", "stream-json", "--cwd", root, "--reasoning-effort", "low",
+                    "--permission-mode", "auto", "--sandbox", "enabled", "--include-partial-messages", "--", "hi",
+                ])
+                self.assertEqual(session.identity, {
+                    "agent": "cursor", "transport": "oneshot", "nativeSessionId": "grok-py-1",
+                })
+            finally:
+                await session.close()
+
+            # Under spawnTransport, host CLI probing is skipped so capabilities stay conservative.
+            sandboxed = create_oneshot_session("cursor", {
+                "profile": {"command": sys.executable, "commandArgs": ["-c", script]},
+                "cwd": root,
+                "spawnTransport": lambda spec, launch: launch(spec),
+                "options": {"executionMode": "oneshot", "trustProfile": "external-sandbox"},
+            })
+            try:
+                self.assertEqual(sandboxed.capabilities["supportedEfforts"], [])
+                with self.assertRaises(UnsupportedCapabilityError):
+                    await sandboxed.send_turn({"turnId": "no-probe", "prompt": "hi", "effort": "low"})
+            finally:
+                await sandboxed.close()
 
     async def test_empty_command_and_spawn_transport_command_resolution_parity(self):
         with tempfile.TemporaryDirectory() as tmp:

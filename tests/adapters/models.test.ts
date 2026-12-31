@@ -46,8 +46,8 @@ describe("dynamic CLI model discovery (#30)", () => {
     ])
   })
 
-  it("parses real Cursor models output stripping ANSI, zero-width spaces, (default), and (current)", () => {
-    const raw = [
+  it("parses real Cursor models output in both legacy and unified grok 2.0 bulleted formats", () => {
+    const legacy = [
       "\x1b[1mAvailable models\x1b[0m",
       "",
       "⠋ Loading models...",
@@ -58,11 +58,34 @@ describe("dynamic CLI model discovery (#30)", () => {
       "",
       "Tip: use --model <id> to switch.",
     ]
-    expect(parseCursorModels(raw)).toEqual([
+    expect(parseCursorModels(legacy)).toEqual([
       { id: "auto", label: "Auto", default: true },
       { id: "composer-2.5", label: "Composer 2.5" },
       { id: "grok-4.7-low-fast", label: "Grok 4.7 Low Fast" },
       { id: "claude-fable-5-thinking-high", label: "Claude Fable 5 1M Thinking (NO ZDR)" },
+    ])
+
+    const unified = [
+      "You are logged in with cursor.com.",
+      "",
+      "Default model: grok-4.7",
+      "",
+      "\x1b[1mAvailable models:\x1b[0m",
+      "  - default",
+      "  \x1b[32m*\x1b[0m \x1b[1mgrok-4.7\x1b[0m (default)\u200b",
+      "  - grok-4.7",
+      "  - grok-4.6",
+      "  - composer-2.5 (current)",
+      "  * claude-opus-5-6",
+      "  - Run grok login to switch accounts",
+      "  - Note:",
+    ]
+    expect(parseCursorModels(unified)).toEqual([
+      { id: "default" },
+      { id: "grok-4.7", default: true },
+      { id: "grok-4.6" },
+      { id: "composer-2.5" },
+      { id: "claude-opus-5-6", default: true },
     ])
   })
 
@@ -97,6 +120,20 @@ describe("dynamic CLI model discovery (#30)", () => {
       models: [
         { id: "auto", label: "Auto", default: true },
         { id: "grok-4.7-high-fast", label: "Grok 4.7 High Fast" },
+      ],
+    })
+
+    const grokProbes = JSON.stringify({
+      models: {
+        stdout: "You are logged in with cursor.com.\n\nDefault model: grok-4.7\n\nAvailable models:\n  - default\n  * grok-4.7 (default)\n  - claude-opus-5-6\n",
+      },
+    })
+    expect(await listModels("cursor", { ...fake, env: { PROBES: grokProbes } })).toEqual({
+      supported: true,
+      models: [
+        { id: "default" },
+        { id: "grok-4.7", default: true },
+        { id: "claude-opus-5-6" },
       ],
     })
 

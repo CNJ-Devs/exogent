@@ -1,4 +1,5 @@
 import hashlib
+import inspect
 import json
 import os
 from copy import deepcopy
@@ -76,6 +77,23 @@ def _choices(agent, config, selected):
         yield Acp, "acpBridge", []
 
 
+def _adapter_capabilities(adapter, profile, session_id=None, context=None):
+    fn = getattr(adapter, "capabilities_for", None)
+    if not callable(fn):
+        return adapter.capabilities
+    if context is not None:
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "context" in params or any(
+            p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+            for p in params.values()
+        ):
+            return fn(profile, session_id, context)
+    return fn(profile, session_id)
+
+
 def _candidates(agent, adapter, config):
     options, profile = config["options"], config["profile"]
     mode = options["executionMode"]
@@ -150,11 +168,18 @@ def _candidates(agent, adapter, config):
     if (mode != "session" and selected in (None, "oneshot") and not interactive
             and adapter and can_attach and command):
         route = {"agentId": agent, "source": "profile", "transport": "oneshot"}
-        caps = (adapter.capabilities_for(profile, config.get("sessionId"))
-                if hasattr(adapter, "capabilities_for") else adapter.capabilities)
+        caps = _adapter_capabilities(adapter, profile, config.get("sessionId"), {"skipCliProbe": True})
         scope = eligible(route, caps, {"command": command})
         if scope:
-            yield Candidate(route, scope, caps, command, [], session_environment(agent, config), None)
+            prepare = session_environment(agent, config)
+            if config.get("spawnTransport") is None:
+                prepared_env = prepare()
+                probe_env = merge_probe_env(None, prepared_env.get("envOverrides"), bool(prepared_env.get("clearEnv")))
+                caps = _adapter_capabilities(adapter, profile, config.get("sessionId"), {
+                    "cwd": config["cwd"], "probeEnv": probe_env, "skipCliProbe": False,
+                })
+                assert_capabilities(caps, {**required, "executionMode": "oneshot"})
+            yield Candidate(route, scope, caps, command, [], prepare, None)
             return
         if pinned:
             raise unavailable

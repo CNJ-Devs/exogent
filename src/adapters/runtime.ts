@@ -40,8 +40,6 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
   const sandbox = profile.sandbox ?? input.sandbox ?? "workspace-write"
   const defaultEffort = input.effort
   if (sessionId !== undefined && !sessionId.trim()) throw new TypeError("Missing session ID")
-  const capabilities = adapter.capabilitiesFor?.(profile, sessionId) ?? adapter.capabilities
-  assertCapabilities(capabilities, { executionMode: "oneshot" })
   const mcpServers = scopedServers(options, !!adapter.supportsMcp)
   if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 0x7fffffff)) {
     throw new RangeError("Invalid timeoutMs")
@@ -56,6 +54,10 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
   const command = profile.command
     ?? (spawnTransport ? adapter.command : adapter.resolveCommand?.(profile, commandEnv) ?? adapter.command)
   if (!command) throw new TypeError("Missing CLI command")
+  const capabilities = adapter.capabilitiesFor?.(profile, sessionId, {
+    cwd, probeEnv: commandEnv, skipCliProbe: spawnTransport !== undefined,
+  }) ?? adapter.capabilities
+  assertCapabilities(capabilities, { executionMode: "oneshot" })
   const controller = new AbortController()
   const events = new Readable({ objectMode: true, read() {} })
   const emit = (event: AgentEvent) => { events.push(event) }

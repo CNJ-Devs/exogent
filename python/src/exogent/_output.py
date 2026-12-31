@@ -27,7 +27,8 @@ def read_usage(record: dict) -> dict:
     v = usage.get
     metrics = {
         "inputTokens": _metric(v("inputTokens"), v("input_tokens"), v("prompt_tokens"), integer=True),
-        "cachedInputTokens": _metric(v("cachedInputTokens"), v("cached_input_tokens"), v("cache_read_input_tokens"),
+        "cachedInputTokens": _metric(v("cachedInputTokens"), v("cached_input_tokens"), v("cacheReadInputTokens"),
+                                     v("cache_read_input_tokens"), v("cacheReadTokens"),
                                      _obj(v("input_tokens_details")).get("cached_tokens"), integer=True),
         "outputTokens": _metric(v("outputTokens"), v("output_tokens"), v("completion_tokens"), integer=True),
         "reasoningTokens": _metric(v("reasoningTokens"), v("reasoning_tokens"), v("reasoning_output_tokens"),
@@ -142,12 +143,37 @@ def read_event(kind, record, sink):
         return _read_codex(record, sink)
     if kind == "opencode":
         return _read_opencode(record, sink)
-    if kind == "cursor" and record.get("type") == "tool_call":
-        name = first_string(record.get("name"), next(iter(_obj(record.get("tool_call"))), None))
-        failed = record.get("subtype") == "failed" or record.get("is_error") or record.get("error")
-        phase = "started" if record.get("subtype") == "started" else "failed" if failed else "completed"
-        sink.tool(first_string(record.get("call_id"), record.get("id")), name, phase)
-        return True
+    if kind == "cursor":
+        if record.get("type") == "thinking":
+            return True
+        if record.get("type") == "tool_call":
+            name = first_string(record.get("name"), next(iter(_obj(record.get("tool_call"))), None))
+            failed = record.get("subtype") == "failed" or record.get("is_error") or record.get("error")
+            phase = "started" if record.get("subtype") == "started" else "failed" if failed else "completed"
+            sink.tool(first_string(record.get("call_id"), record.get("id")), name, phase)
+            return True
+        # Unified grok 2.0 --include-partial-messages streams assistant text deltas with timestamp_ms
+        # before emitting the assembled assistant message without timestamp_ms.
+        if (record.get("type") == "assistant" and type(record.get("timestamp_ms")) in (int, float)
+                and isinstance(record.get("message"), dict)):
+            content = record["message"].get("content")
+            if isinstance(content, str):
+                sink.delta(content)
+                return True
+            if isinstance(content, list):
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "text" and isinstance(block.get("text"), str):
+                        sink.delta(block["text"])
+                    if block.get("type") == "tool_use":
+                        sink.tool(block.get("id"), block.get("name"), "started")
+                    if block.get("type") == "tool_result":
+                        sink.tool(
+                            block.get("tool_use_id"), block.get("name"),
+                            "failed" if block.get("is_error") else "completed",
+                        )
+                return True
     return _read_message(record, sink)
 
 

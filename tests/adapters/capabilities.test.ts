@@ -97,6 +97,59 @@ Options:
   --workspace <path>         Workspace directory
 `
 
+const grokUnifiedHelp = `
+Grok Build TUI
+
+Usage: grok [OPTIONS] [PROMPT]... [COMMAND]
+
+Options:
+      --always-approve
+          Auto-approve all tool executions
+      --cwd <CWD>
+          Working directory
+      --include-partial-messages
+          Emit incremental text and thinking deltas alongside whole messages
+      --json-schema <SCHEMA>
+          JSON Schema for structured output
+  -m, --model <MODEL>
+          Model ID to use
+      --output-format <OUTPUT_FORMAT>
+          Output format for headless mode [default: plain] [possible values: plain, json, streaming-json, streaming-messages-json, stream-json]
+  -p, --single [<PROMPT>]
+          Single-turn prompt. Prints the response to stdout and exits
+      --permission-mode <MODE>
+          Permission mode [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]
+  -r, --resume [<SESSION_ID_OR_TITLE>]
+          Resume a session by ID or title, or the most recent if omitted
+      --reasoning-effort <EFFORT>
+          Reasoning effort for reasoning models [aliases: --effort]
+      --sandbox <PROFILE>
+          Sandbox profile for filesystem and network access, or \`enabled\` / \`disabled\` [env: GROK_SANDBOX=]
+`
+
+const grokUnifiedNoAutoHelp = `
+Usage: grok [OPTIONS] [PROMPT]...
+
+Options:
+      --cwd <CWD>
+          Working directory
+      --output-format <OUTPUT_FORMAT>
+          Output format [possible values: plain, json, stream-json]
+      --permission-mode <MODE>
+          Permission mode [default: default] [possible values: default, acceptEdits, dontAsk, bypassPermissions, plan]
+      --sandbox <PROFILE>
+          Sandbox profile
+`
+
+const grokUnifiedChoicesFallbackHelp = `
+Options:
+  --output-format <format>   Output format
+  --permission-mode <mode>   Permission mode (choices: "auto", "plan", "bypassPermissions")
+  --workspace <path>         Workspace directory
+  --effort <level>           Reasoning effort (choices: "low", "high")
+  --sandbox <mode>           Sandbox
+`
+
 const opencodeV1Help = `
 opencode run [message..]
 Options:
@@ -250,13 +303,173 @@ describe("per-provider headless permissions and multi-version capability probing
       expect(legacy.args).not.toContain("--trust")
     })
 
-    it("resolves cursor-agent first, falls back to agent on PATH, and defaults to cursor-agent", () => {
+    it("supports unified grok 2.0 CLI flags, fail-closed auto probing, --cwd, --reasoning-effort, and outputSchema=false", async () => {
+      const ws = cursorAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write",
+        effort: "low",
+        model: "grok-4.7",
+        sessionId: "ses-1",
+        cliHelp: grokUnifiedHelp,
+        profile: {
+          extraArgs: [
+            "--single", "--workspace", "/old", "--cwd", "/older", "--permission-mode", "bypassPermissions",
+            "--mode", "plan", "--effort", "high", "--reasoning-effort=xhigh", "--always-approve", "--always-approve",
+            "--trust", "--trust", "--include-partial-messages", "--stream-partial-output", "-m", "old", "-r", "old",
+          ],
+        },
+      }))
+      const wsBefore = ws.args.slice(0, ws.args.indexOf("--"))
+      expect(wsBefore).toContain("--cwd")
+      expect(wsBefore[wsBefore.indexOf("--cwd") + 1]).toBe("/workspace")
+      expect(wsBefore).not.toContain("--workspace")
+      expect(wsBefore).not.toContain("--single")
+      expect(wsBefore).not.toContain("--mode")
+      expect(wsBefore).not.toContain("--force")
+      expect(wsBefore).not.toContain("--stream-partial-output")
+      expect(wsBefore).not.toContain("--json-schema")
+      expect(wsBefore[wsBefore.indexOf("--permission-mode") + 1]).toBe("auto")
+      expect(wsBefore[wsBefore.indexOf("--sandbox") + 1]).toBe("enabled")
+      expect(wsBefore[wsBefore.indexOf("--reasoning-effort") + 1]).toBe("low")
+      expect(wsBefore.filter(arg => arg === "--effort" || arg.startsWith("--effort="))).toEqual([])
+      expect(wsBefore.filter(arg => arg === "--include-partial-messages")).toEqual(["--include-partial-messages"])
+      expect(wsBefore.filter(arg => arg === "--always-approve")).toEqual(["--always-approve"])
+      expect(wsBefore.filter(arg => arg === "--trust")).toEqual(["--trust"])
+      expect(wsBefore[wsBefore.indexOf("--model") + 1]).toBe("grok-4.7")
+      expect(wsBefore[wsBefore.indexOf("--resume") + 1]).toBe("ses-1")
+      expect(ws.args.slice(ws.args.indexOf("--"))).toEqual(["--", "fix tests"])
+
+      const jsonWs = cursorAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write",
+        effort: "medium",
+        cliHelp: grokUnifiedHelp,
+        profile: { outputFormat: "json", extraArgs: ["--include-partial-messages", "--stream-partial-output"] },
+      }))
+      expect(jsonWs.args).toEqual([
+        "-p", "--output-format", "json", "--cwd", "/workspace", "--reasoning-effort", "medium",
+        "--permission-mode", "auto", "--sandbox", "enabled", "--", "fix tests",
+      ])
+
+      const ro = cursorAdapter.buildInvocation(ctx({
+        sandbox: "read-only",
+        cliHelp: grokUnifiedHelp,
+        profile: { extraArgs: ["-f", "--force", "--yolo", "--always-approve", "--permission-mode", "auto", "--", "--always-approve"] },
+      }))
+      const roBefore = ro.args.slice(0, ro.args.indexOf("--"))
+      expect(roBefore).toEqual([
+        "-p", "--output-format", "stream-json", "--cwd", "/workspace",
+        "--permission-mode", "plan", "--sandbox", "enabled", "--include-partial-messages",
+      ])
+      expect(ro.args.slice(ro.args.indexOf("--"))).toEqual(["--", "--always-approve", "fix tests"])
+
+      const danger = cursorAdapter.buildInvocation(ctx({
+        sandbox: "danger-full-access",
+        cliHelp: grokUnifiedNoAutoHelp,
+      }))
+      expect(danger.args).toEqual([
+        "-p", "--output-format", "stream-json", "--cwd", "/workspace",
+        "--permission-mode", "bypassPermissions", "--sandbox", "disabled", "--", "fix tests",
+      ])
+
+      expect(() => cursorAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write",
+        cliHelp: grokUnifiedNoAutoHelp,
+      }))).toThrow(UnsupportedCapabilityError)
+      expect(() => cursorAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write",
+        cliHelp: grokUnifiedNoAutoHelp,
+      }))).toThrow(/does not support --permission-mode auto/i)
+
+      const fallback = cursorAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write",
+        effort: "high",
+        cliHelp: grokUnifiedChoicesFallbackHelp,
+      }))
+      expect(fallback.args).toEqual([
+        "-p", "--output-format", "stream-json", "--workspace", "/workspace", "--effort", "high",
+        "--permission-mode", "auto", "--sandbox", "enabled", "--", "fix tests",
+      ])
+
+      // capabilitiesFor exposes probed reasoning efforts while keeping outputSchema=false.
+      expect(cursorAdapter.capabilities.outputSchema).toBe(false)
+      expect(cursorAdapter.capabilities.supportedEfforts).toEqual([])
+      expect(cursorAdapter.capabilitiesFor!({}, undefined, { cliHelp: grokUnifiedHelp })).toMatchObject({
+        outputSchema: false,
+        ephemeral: false,
+        supportedEfforts: ["low", "medium", "high", "xhigh"],
+      })
+      expect(cursorAdapter.capabilitiesFor!({}, undefined, { cliHelp: grokUnifiedChoicesFallbackHelp })).toMatchObject({
+        outputSchema: false,
+        supportedEfforts: ["low", "high"],
+      })
+      expect(cursorAdapter.capabilitiesFor!({}, undefined, { cliHelp: cursorModernHelp })).toMatchObject({
+        outputSchema: false,
+        supportedEfforts: [],
+      })
+      expect(cursorAdapter.capabilitiesFor!({}, undefined, { skipCliProbe: true })).toMatchObject({
+        outputSchema: false,
+        supportedEfforts: [],
+      })
+
+      // End-to-end oneshot session against a unified grok 2.0 script accepts probed effort and rejects outputSchema.
       const root = makeTempDir()
-      const onlyAgentDir = join(root, "only-agent")
-      const bothDir = join(root, "both")
+      const grokScript = join(root, "fake-grok.mjs")
+      writeFileSync(grokScript, `
+        const args = process.argv.slice(2)
+        if (args.includes("--help")) {
+          process.stdout.write(${JSON.stringify(grokUnifiedHelp)})
+        } else {
+          process.stdout.write(JSON.stringify({ text: JSON.stringify(args), stopReason: "end_turn", sessionId: "grok-s1" }) + "\\n")
+        }
+      `)
+      const grokProfile = { command: process.execPath, commandArgs: [grokScript] }
+      const session = createOneshotSession(cursorAdapter, {
+        profile: grokProfile,
+        cwd: root,
+        options: { executionMode: "oneshot", trustProfile: "host-workspace" },
+      })
+      expect(session.capabilities.outputSchema).toBe(false)
+      expect(session.capabilities.supportedEfforts).toEqual(["low", "medium", "high", "xhigh"])
+      await expect(session.sendTurn({ turnId: "bad-schema", prompt: "hi", outputSchema: { type: "object" } }))
+        .rejects.toThrow(UnsupportedCapabilityError)
+      await expect(session.sendTurn({ turnId: "bad-effort", prompt: "hi", effort: "max" }))
+        .rejects.toThrow(UnsupportedCapabilityError)
+      await session.sendTurn({ turnId: "ok", prompt: "hi", effort: "low" })
+      const events = []
+      for await (const event of session) events.push(event)
+      const done = events.at(-1)
+      expect(done?.type).toBe("turn_completed")
+      if (done?.type === "turn_completed") {
+        expect(JSON.parse(done.output!)).toEqual([
+          "-p", "--output-format", "stream-json", "--cwd", root, "--reasoning-effort", "low",
+          "--permission-mode", "auto", "--sandbox", "enabled", "--include-partial-messages", "--", "hi",
+        ])
+      }
+      expect(session.identity).toEqual({ agent: "cursor", transport: "oneshot", nativeSessionId: "grok-s1" })
+
+      // Under spawnTransport, host CLI probing is skipped so capabilities stay conservative (supportedEfforts: []).
+      const sandboxed = createOneshotSession(cursorAdapter, {
+        profile: grokProfile,
+        cwd: root,
+        options: { executionMode: "oneshot", trustProfile: "external-sandbox" },
+        spawnTransport: (_spec, launch) => launch({
+          command: process.execPath, args: fake.commandArgs!, cwd: root,
+          envOverrides: { STDOUT: JSON.stringify({ result: "ok" }) + "\n" },
+        }),
+      })
+      expect(sandboxed.capabilities.supportedEfforts).toEqual([])
+      await expect(sandboxed.sendTurn({ turnId: "no-probe", prompt: "hi", effort: "low" }))
+        .rejects.toThrow(UnsupportedCapabilityError)
+    })
+
+    it("resolves cursor-agent first, falls back to agent then grok on PATH, and defaults to cursor-agent", () => {
+      const root = makeTempDir()
+      const onlyGrokDir = join(root, "only-grok")
+      const agentAndGrokDir = join(root, "agent-and-grok")
+      const allThreeDir = join(root, "all-three")
       const emptyDir = join(root, "empty")
-      mkdirSync(onlyAgentDir)
-      mkdirSync(bothDir)
+      mkdirSync(onlyGrokDir)
+      mkdirSync(agentAndGrokDir)
+      mkdirSync(allThreeDir)
       mkdirSync(emptyDir)
 
       const makeBin = (dir: string, name: string) => {
@@ -264,17 +477,21 @@ describe("per-provider headless permissions and multi-version capability probing
         writeFileSync(file, "#!/bin/sh\necho ok\n")
         if (process.platform !== "win32") chmodSync(file, 0o755)
       }
-      makeBin(onlyAgentDir, "agent")
-      makeBin(bothDir, "agent")
-      makeBin(bothDir, "cursor-agent")
+      makeBin(onlyGrokDir, "grok")
+      makeBin(agentAndGrokDir, "grok")
+      makeBin(agentAndGrokDir, "agent")
+      makeBin(allThreeDir, "grok")
+      makeBin(allThreeDir, "agent")
+      makeBin(allThreeDir, "cursor-agent")
 
-      expect(cursorAdapter.resolveCommand!({}, { PATH: bothDir })).toBe("cursor-agent")
-      expect(cursorAdapter.resolveCommand!({}, { PATH: onlyAgentDir })).toBe("agent")
+      expect(cursorAdapter.resolveCommand!({}, { PATH: allThreeDir })).toBe("cursor-agent")
+      expect(cursorAdapter.resolveCommand!({}, { PATH: agentAndGrokDir })).toBe("agent")
+      expect(cursorAdapter.resolveCommand!({}, { PATH: onlyGrokDir })).toBe("grok")
       expect(cursorAdapter.resolveCommand!({}, { PATH: emptyDir })).toBe("cursor-agent")
-      expect(cursorAdapter.resolveCommand!({ command: "/custom/agent" }, { PATH: onlyAgentDir })).toBe("/custom/agent")
-      expect(cursorAdapter.resolveCommand!({ command: "" }, { PATH: onlyAgentDir })).toBe("")
-      expect(cursorAdapter.resolveCommand!({ env: { PATH: [emptyDir, onlyAgentDir].join(delimiter) } }, { PATH: emptyDir }))
-        .toBe("agent")
+      expect(cursorAdapter.resolveCommand!({ command: "/custom/agent" }, { PATH: onlyGrokDir })).toBe("/custom/agent")
+      expect(cursorAdapter.resolveCommand!({ command: "" }, { PATH: onlyGrokDir })).toBe("")
+      expect(cursorAdapter.resolveCommand!({ env: { PATH: [emptyDir, onlyGrokDir].join(delimiter) } }, { PATH: emptyDir }))
+        .toBe("grok")
     })
 
     it("keeps cursor-agent under spawnTransport and respects isolated envAllowlist PATH in router", async () => {

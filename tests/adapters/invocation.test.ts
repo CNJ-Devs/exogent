@@ -134,7 +134,11 @@ describe("oneshot invocations", () => {
     await expect(session("cursor", { profile }).sendTurn(turn)).rejects.toThrow("Invalid output format")
   })
 
-  it.each([["claude", "--include-partial-messages"], ["cursor", "--stream-partial-output"]])(
+  it.each([
+    ["claude", "--include-partial-messages"],
+    ["cursor", "--stream-partial-output"],
+    ["cursor", "--include-partial-messages"],
+  ])(
     "distinguishes a raw %s streaming switch from a bound literal of the same spelling", async (kind, option) => {
       const profile = { ...fake, outputFormat: "json" } as const
       await expect(session(kind, { profile: { ...profile, extraArgs: ["--model", option] } }).sendTurn(turn))

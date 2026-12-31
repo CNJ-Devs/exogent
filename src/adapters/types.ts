@@ -132,6 +132,13 @@ export interface CliEventSink {
   addUsage(usage: UsageMetrics): void
 }
 
+export interface CapabilitiesContext {
+  cwd?: string | undefined
+  probeEnv?: NodeJS.ProcessEnv | undefined
+  skipCliProbe?: boolean | undefined
+  cliHelp?: string | undefined
+}
+
 export interface OneshotCliAdapter {
   readonly kind: string
   readonly command: string
@@ -142,7 +149,7 @@ export interface OneshotCliAdapter {
   resolveCommand?(profile: AdapterProfile, env?: NodeJS.ProcessEnv): string
   /** Additional local checks after cwd validation. Never launch a process or change caller options. */
   preflight?(input: PreflightInput): PreflightResult
-  capabilitiesFor?(profile: AdapterProfile, sessionId?: string): AdapterCapabilities
+  capabilitiesFor?(profile: AdapterProfile, sessionId?: string, context?: CapabilitiesContext): AdapterCapabilities
   buildInvocation(context: InvocationContext): CliInvocation
   /** A retry notification can be superseded by a definitive turn outcome. */
   isReconnectNotice?(record: Record<string, unknown>): boolean

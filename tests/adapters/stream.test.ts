@@ -130,6 +130,50 @@ describe("CLI protocols", () => {
     ])
   })
 
+  it("decodes unified grok 2.0 stream-json thinking, incremental assistant deltas, cacheReadTokens, and json output", async () => {
+    const streamOut = lines(
+      { type: "system", subtype: "init", session_id: "grok-stream" },
+      { type: "user", message: { role: "user", content: [{ type: "text", text: "count" }] }, session_id: "grok-stream" },
+      { type: "thinking", subtype: "delta", text: "internal reasoning", session_id: "grok-stream", timestamp_ms: 1 },
+      { type: "thinking", subtype: "completed", session_id: "grok-stream", timestamp_ms: 2 },
+      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "1 " }] }, session_id: "grok-stream", timestamp_ms: 3 },
+      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "2" }] }, session_id: "grok-stream", timestamp_ms: 4 },
+      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "1 2" }] }, session_id: "grok-stream" },
+      {
+        type: "result", subtype: "success", duration_ms: 42, is_error: false, result: "1 2", session_id: "grok-stream",
+        usage: { inputTokens: 100, outputTokens: 12, cacheReadTokens: 40, cacheWriteTokens: 0, reasoningTokens: 8 },
+      },
+    )
+    expect(await run("cursor", { envOverrides: { STDOUT: streamOut } })).toStrictEqual([
+      started, delta("1 "), delta("2"),
+      {
+        ...completed, output: "1 2",
+        usage: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 12, reasoningTokens: 8, durationMs: 42 },
+      },
+    ])
+
+    // Truncated stream containing only thinking deltas must fail closed (never produce a false green).
+    const thinkingOnly = lines(
+      { type: "thinking", subtype: "delta", text: "still thinking", timestamp_ms: 1 },
+    )
+    expect((await run("cursor", { envOverrides: { STDOUT: thinkingOnly } })).at(-1))
+      .toMatchObject({ type: "error", error: { code: "protocol_error" } })
+
+    // Single-object --output-format json response ({ text, stopReason, sessionId, usage }).
+    const singleJson = JSON.stringify({
+      text: "done", stopReason: "end_turn", sessionId: "grok-json",
+      usage: { inputTokens: 20, outputTokens: 5, cacheReadTokens: 4, reasoningTokens: 2 },
+    }, null, 2)
+    expect(await run("cursor", { profile: { ...fake, outputFormat: "json" }, envOverrides: { STDOUT: singleJson } }))
+      .toStrictEqual([
+        started, delta("done"),
+        {
+          ...completed, output: "done",
+          usage: { inputTokens: 20, cachedInputTokens: 4, outputTokens: 5, reasoningTokens: 2 },
+        },
+      ])
+  })
+
   it("decodes pretty Antigravity responses with camelCase usage and ignores malformed measurements", async () => {
     const STDOUT = JSON.stringify({
       conversation_id: "c", response: "done", usage: { inputTokens: -1, cachedInputTokens: null, outputTokens: 1.5,

@@ -132,7 +132,7 @@ describe("read-only health probes", () => {
     expect(result).toEqual({ status: "ready", available: true, version: "2.7.0" })
   })
 
-  it("recognizes GROK_BUILD_API_KEY and CURSOR_API_KEY for Cursor without overriding explicit auth rejections", async () => {
+  it("recognizes CURSOR_API_KEY, GROK_BUILD_API_KEY, and XAI_API_KEY for Cursor without overriding explicit auth rejections", async () => {
     const notLoggedIn = JSON.stringify({ "--version": version, status: { stderr: "Not logged in" } })
     const rejections = [
       { code: 1, stderr: "HTTP 401 Invalid API key" },
@@ -144,7 +144,7 @@ describe("read-only health probes", () => {
       { code: 1, stderr: "Token has expired" },
       { code: 1, stderr: "Unauthorized" },
     ]
-    for (const key of ["CURSOR_API_KEY", "GROK_BUILD_API_KEY"] as const) {
+    for (const key of ["CURSOR_API_KEY", "GROK_BUILD_API_KEY", "XAI_API_KEY"] as const) {
       expect(await getBuiltinAdapter("cursor").checkHealth({ ...fake, env: { PROBES: notLoggedIn, [key]: "sk-test" } }))
         .toEqual({ status: "ready", available: true, version: "v1.2.3" })
       for (const failure of rejections) {

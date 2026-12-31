@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._invocation import (
-    BUILDERS, claude_stream_args, codex_mcp_args, codex_profile_args, custom_template,
+    BUILDERS, claude_stream_args, codex_mcp_args, codex_profile_args, cursor_supported_efforts, custom_template,
     resolve_cursor_command,
 )
 from ._output import TurnOutput, extract_usage, read_event, read_usage
@@ -24,7 +24,7 @@ from .core import (
 
 _DEFAULT_LIST_MODELS_TIMEOUT_MS = 10_000
 _LIST_MODELS_OUTPUT_LIMIT = 512 * 1024
-_CURSOR_API_KEY_VARS = ("CURSOR_API_KEY", "GROK_BUILD_API_KEY")
+_CURSOR_API_KEY_VARS = ("CURSOR_API_KEY", "GROK_BUILD_API_KEY", "XAI_API_KEY")
 _CURSOR_NO_LOGIN = re.compile(
     r"\b(?:not (?:logged in|authenticated)|(?:log ?in|sign in) required|please (?:run /?login|log ?in|sign in))\b",
     re.I,
@@ -42,7 +42,10 @@ _AGY_STATUS_LINE = re.compile(
     re.I,
 )
 _AGY_CLEAN_MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9._:/-]*[a-z0-9]$", re.I)
-_CURSOR_STATUS_LINE = re.compile(r"^(?:available models|loading\b|fetching\b|tip:|usage:|error:|warning:|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])", re.I)
+_CURSOR_STATUS_LINE = re.compile(
+    r"^(?:available models|default model:|you are logged in|loading\b|fetching\b|tip:|usage:|error:|warning:|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])",
+    re.I,
+)
 
 
 def parse_antigravity_models(lines):
@@ -87,15 +90,33 @@ def parse_cursor_models(lines):
         line = strip_zero_width(strip_ansi(raw_line)).strip()
         if not line or _CURSOR_STATUS_LINE.search(line):
             continue
-        sep = line.find(" - ")
-        if sep <= 0:
-            continue
-        model_id = line[:sep].strip()
+
+        raw_label = ""
+        is_default = False
+        bullet = re.match(r"^([*-])\s+(\S+)(?:\s+(.*))?$", line)
+        if bullet:
+            marker, model_id, rest = bullet.group(1), bullet.group(2), (bullet.group(3) or "").strip()
+            if model_id.endswith(":"):
+                continue
+            is_default = marker == "*"
+            if rest.startswith("- "):
+                raw_label = rest[2:].strip()
+            elif rest:
+                if not re.fullmatch(r"(?:\((?:default|current)\)\s*)+", rest, re.I):
+                    continue
+                raw_label = rest
+        else:
+            sep = line.find(" - ")
+            if sep <= 0:
+                continue
+            model_id = line[:sep].strip()
+            raw_label = line[sep + 3:].strip()
+
         if not model_id or not re.fullmatch(r"[a-z0-9][a-z0-9._:/\[\]=,-]*", model_id, re.I) or model_id in seen:
             continue
         seen.add(model_id)
-        raw_label = line[sep + 3:].strip()
-        is_default = re.search(r"\(default\)", raw_label, re.I) is not None
+        if re.search(r"\(default\)", raw_label, re.I) is not None:
+            is_default = True
         label = re.sub(r"\s+", " ", re.sub(r"\s*\((?:default|current)\)\s*", " ", raw_label, flags=re.I)).strip()
         entry = {"id": model_id}
         if label:
@@ -146,12 +167,17 @@ class Adapter:
             return resolve_cursor_command(profile, env)
         return self.command
 
-    def capabilities_for(self, profile, session_id=None):
+    def capabilities_for(self, profile, session_id=None, context=None):
         caps = self.capabilities
         if self.kind == "custom":
             _, keys = custom_template(profile, session_id)
             efforts = profile.get("supportedEfforts", self.efforts) if "effort" in keys else []
             caps.update(outputSchema="schema_file" in keys, supportedEfforts=list(dict.fromkeys(efforts)))
+        elif self.kind == "cursor":
+            # Unified grok 2.0 rejects --json-schema under Cursor-managed login, so outputSchema stays False.
+            efforts = cursor_supported_efforts(profile, context)
+            if efforts:
+                caps["supportedEfforts"] = list(dict.fromkeys(efforts))
         return caps
 
     def build_invocation(self, context: dict) -> dict:
