@@ -86,10 +86,16 @@ def _adapter_capabilities(adapter, profile, session_id=None, context=None):
             params = inspect.signature(fn).parameters
         except (TypeError, ValueError):
             params = {}
-        if "context" in params or any(
-            p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
-            for p in params.values()
-        ):
+        context_param = params.get("context")
+        if context_param is not None and context_param.kind != inspect.Parameter.POSITIONAL_ONLY:
+            return fn(profile, session_id, context=context)
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return fn(profile, session_id, context=context)
+        positional = [
+            p for p in params.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        if len(positional) >= 3 or any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params.values()):
             return fn(profile, session_id, context)
     return fn(profile, session_id)
 

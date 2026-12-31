@@ -74,7 +74,7 @@ class WorkspaceTests(unittest.TestCase):
 class InvocationTests(unittest.TestCase):
     def invoke(self, kind, profile=None, **extra):
         context = {"profile": profile or {}, "turn": {"turnId": "t", "prompt": "--model"},
-                   "cwd": "/work", "sandbox": "workspace-write", **extra}
+                   "cwd": "/work", "sandbox": "workspace-write", "skipCliProbe": True, **extra}
         return get_builtin_adapter(kind).build_invocation(context)
 
     def test_registry_and_capabilities_are_independent(self):
