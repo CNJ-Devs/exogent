@@ -30,10 +30,28 @@ export interface AdapterProfile {
   signInArgs?: readonly string[]
 }
 
-interface LaunchOptions {
+export interface LaunchOptions {
   isolation?: IsolatedAppConfig
   envOverrides?: SpawnSpec["envOverrides"]
   spawnTransport?: SpawnTransport
+}
+
+export interface DiscoveredModel {
+  id: string
+  label?: string
+  provider?: string
+  default?: boolean
+  efforts?: readonly string[]
+}
+
+export interface ListModelsOptions extends LaunchOptions {
+  timeoutMs?: number
+}
+
+export interface ListModelsResult {
+  supported: boolean
+  models: readonly DiscoveredModel[]
+  reason?: string
 }
 
 export interface HealthProbeObservation {
@@ -89,6 +107,12 @@ export interface InvocationContext {
   isolated?: boolean
   mcpServers: readonly AttachMcpServerSpec[]
   writeJson(name: "schema" | "mcp", value: unknown): string
+  /** Optional CLI help text override (skips live help probing when provided). */
+  cliHelp?: string | undefined
+  /** Effective launch environment for live capability probes. */
+  probeEnv?: NodeJS.ProcessEnv | undefined
+  /** Skip host-side capability probing (e.g. when launches run via a custom spawnTransport). */
+  skipCliProbe?: boolean | undefined
 }
 
 export interface CliInvocation {
@@ -114,6 +138,8 @@ export interface OneshotCliAdapter {
   readonly capabilities: AdapterCapabilities
   readonly supportsMcp?: boolean
   readonly acceptsPlainText?: boolean
+  /** Resolve the effective executable name or path when profile.command is omitted. */
+  resolveCommand?(profile: AdapterProfile, env?: NodeJS.ProcessEnv): string
   /** Additional local checks after cwd validation. Never launch a process or change caller options. */
   preflight?(input: PreflightInput): PreflightResult
   capabilitiesFor?(profile: AdapterProfile, sessionId?: string): AdapterCapabilities
@@ -123,4 +149,5 @@ export interface OneshotCliAdapter {
   /** Return true for intermediate records. The driver verifies terminal envelopes. */
   readEvent?(record: Record<string, unknown>, sink: CliEventSink): boolean
   checkHealth(profile: AdapterProfile, options?: HealthCheckOptions): Promise<HealthCheckResult>
+  listModels?(profile: AdapterProfile, options?: ListModelsOptions): Promise<ListModelsResult>
 }

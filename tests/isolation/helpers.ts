@@ -49,6 +49,7 @@ export function fixture(kind = "codex") {
     HOME: host, CODEX_HOME: join(host, ".codex"), CLAUDE_CONFIG_DIR: join(host, ".claude"),
     XDG_CONFIG_HOME: join(host, ".config"), XDG_CACHE_HOME: host, XDG_DATA_HOME: host, XDG_STATE_HOME: host,
     OPENAI_API_KEY: "host-key", ANTHROPIC_API_KEY: "host-key", GEMINI_API_KEY: "host-key", GITHUB_TOKEN: "host-token",
+    CURSOR_API_KEY: "host-key", GROK_BUILD_API_KEY: "host-key",
     OAUTH_TOKEN: "host-token", SECRET_TOKEN: "host-secret", CLAUDE_CODE_OAUTH_TOKEN: "host-token",
     TEST_ALLOWED: "allowlisted", TEST_REMOVE: "removed", TEST_EXPLICIT: "host",
   })) vi.stubEnv(key, value)

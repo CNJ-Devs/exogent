@@ -1,11 +1,45 @@
+import { UnsupportedCapabilityError } from "../core/index.js"
 import { applyToggles, capabilities, flags, flagValue, option, outputFormat, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
-import type { CreateSessionInput, OneshotCliAdapter } from "./types.js"
+import { mergeProbeEnv, probeCliHelpSync } from "./probe.js"
+import type { CreateSessionInput, InvocationContext, OneshotCliAdapter } from "./types.js"
 
-const permission = { "read-only": "plan", "workspace-write": "acceptEdits", "danger-full-access": "bypassPermissions" }
+// Interactive stream-json sessions delegate non-edit approvals over --permission-prompt-tool stdio.
+const streamPermission = { "read-only": "plan", "workspace-write": "acceptEdits", "danger-full-access": "bypassPermissions" } as const
 const streamSwitches = ["--verbose", "--include-partial-messages", "--include-hook-events",
   "--forward-subagent-text", "--replay-user-messages"]
+
+function parsePermissionModeChoices(help: string): string[] | undefined {
+  const block = /(?:^|\n)\s*--permission-mode\b[\s\S]*?(?=\n\s*(?:-\w|--[a-zA-Z0-9])|\n\s*\n|$)/.exec(help)
+  if (!block) return undefined
+  const choicesMatch = /\(choices:\s*([^)]+)\)/i.exec(block[0])
+  if (!choicesMatch) return undefined
+  const choices = [...choicesMatch[1]!.matchAll(/"([^"]+)"|'([^']+)'|([a-zA-Z0-9_-]+)/g)]
+    .map(match => match[1] ?? match[2] ?? match[3]!)
+    .filter(Boolean)
+  return choices.length ? choices : undefined
+}
+
+function headlessPermissionMode(context: InvocationContext): string {
+  if (context.sandbox === "read-only") return "plan"
+  if (context.sandbox === "danger-full-access") return "bypassPermissions"
+  let help = context.cliHelp
+  if (help === undefined && !context.skipCliProbe) {
+    const command = context.profile.command ?? claudeAdapter.command
+    const env = context.probeEnv ?? mergeProbeEnv(process.env, context.profile.env)
+    help = probeCliHelpSync(command, ["--help"], {
+      commandArgs: context.profile.commandArgs, env, cwd: context.cwd,
+    })?.text
+  }
+  const choices = help !== undefined ? parsePermissionModeChoices(help) : undefined
+  if (choices && !choices.includes("auto")) {
+    throw new UnsupportedCapabilityError(
+      "Claude CLI does not support --permission-mode auto for headless workspace-write; upgrade Claude Code CLI or explicitly choose read-only or danger-full-access.",
+    )
+  }
+  return "auto"
+}
 
 /** Stream sessions select and pin their own conversation. Caller flags cannot select another one. */
 export function claudeStreamArgs(input: CreateSessionInput, args: readonly string[], mcpPath?: string): string[] {
@@ -16,7 +50,7 @@ export function claudeStreamArgs(input: CreateSessionInput, args: readonly strin
     "--permission-prompt-tool", "stdio"]
   const sandbox = input.profile.sandbox ?? input.sandbox
   const model = input.profile.model ?? input.model
-  if (sandbox) managed.push("--permission-mode", permission[sandbox])
+  if (sandbox) managed.push("--permission-mode", streamPermission[sandbox])
   if (model) managed.push(...flagValue("--model", model))
   if (input.sessionId) managed.push(...flagValue("--resume", input.sessionId))
   if (input.isolation) managed.push("--strict-mcp-config", "--setting-sources", "")
@@ -34,11 +68,15 @@ export const claudeAdapter: OneshotCliAdapter = {
   supportsMcp: true,
   checkHealth: healthCheck("claude", ["auth", "status"]),
   readEvent: readMessage,
-  buildInvocation({ profile, sandbox, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson, isolated }) {
+  async listModels() {
+    return { supported: false, models: [], reason: "Claude Code CLI does not provide a model listing command." }
+  },
+  buildInvocation(context) {
+    const { profile, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson, isolated } = context
     const format = outputFormat(profile)
     const managed = ["-p", "--output-format", format]
     if (format === "stream-json") managed.push("--verbose")
-    managed.push("--permission-mode", permission[sandbox])
+    managed.push("--permission-mode", headlessPermissionMode(context))
     if (isolated) managed.push("--strict-mcp-config", "--setting-sources", "")
     if (sessionId) managed.push(...flagValue("--resume", sessionId))
     if (model) managed.push(...flagValue("--model", model))

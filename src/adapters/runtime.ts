@@ -9,6 +9,7 @@ import { runCli, scopedServers, sessionEnvironment } from "./child.js"
 import { InvocationFiles } from "./files.js"
 import { splitArgs } from "./flags.js"
 import { TurnOutput } from "./output.js"
+import { mergeProbeEnv } from "./probe.js"
 import type { CreateSessionInput, OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
 
 export function preflightWorkspace(adapter: OneshotCliAdapter, input: PreflightInput): PreflightResult {
@@ -45,10 +46,16 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
   if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 0x7fffffff)) {
     throw new RangeError("Invalid timeoutMs")
   }
-  const command = profile.command ?? adapter.command
-  if (!command) throw new TypeError("Missing CLI command")
+  if (profile.command === "" || (profile.command === undefined && !adapter.command && !adapter.resolveCommand)) {
+    throw new TypeError("Missing CLI command")
+  }
   const cwd = resolve(input.cwd)
   const environment = sessionEnvironment(adapter.kind, input, cwd)
+  const commandEnv = mergeProbeEnv(process.env, environment.env, environment.clearEnv)
+  // Never probe the host PATH to rewrite the command when a custom spawnTransport owns execution.
+  const command = profile.command
+    ?? (spawnTransport ? adapter.command : adapter.resolveCommand?.(profile, commandEnv) ?? adapter.command)
+  if (!command) throw new TypeError("Missing CLI command")
   const controller = new AbortController()
   const events = new Readable({ objectMode: true, read() {} })
   const emit = (event: AgentEvent) => { events.push(event) }
@@ -76,12 +83,15 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
       assertCapabilities(capabilities, { ...turn, ...(effort !== undefined && { effort }), ephemeral })
 
       const env = environment.prepare()
+      const probeEnv = mergeProbeEnv(process.env, env.envOverrides, environment.clearEnv)
       const files = new InvocationFiles(environment.profileDir)
       let invocation
       try {
         invocation = adapter.buildInvocation({
           profile, cwd, sessionId, turn, model, sandbox, effort, ephemeral, mcpServers, writeJson: files.writeJson,
           isolated: environment.profileDir !== undefined,
+          probeEnv,
+          skipCliProbe: spawnTransport !== undefined,
         })
       } catch (error) {
         files.dispose()

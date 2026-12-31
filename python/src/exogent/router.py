@@ -3,6 +3,7 @@ import json
 import os
 from copy import deepcopy
 
+from ._probe import merge_probe_env
 from .acp import Acp
 from .adapters import codex_mcp_args, create_adapter_registry
 from .claude_stream import ClaudeStream
@@ -96,7 +97,32 @@ def _candidates(agent, adapter, config):
     servers = options.get("attachMcpServers", [])
     if len({s["name"] for s in servers}) != len(servers):
         raise TypeError("Duplicate MCP server name")
-    command = profile.get("command", getattr(adapter, "command", None))
+    if profile.get("command") is not None:
+        command = profile["command"]
+    elif adapter is not None:
+        resolve_cmd = getattr(adapter, "resolve_command", None)
+        # Never probe the host PATH to rewrite the command when a custom spawnTransport owns execution.
+        if config.get("spawnTransport") is None and callable(resolve_cmd):
+            isolation = config.get("isolation")
+            has_path_key = lambda keys: isinstance(keys, list) and any(
+                isinstance(k, str) and k.upper() == "PATH" for k in keys
+            )
+            inherits_host_path = (
+                not isinstance(isolation, dict)
+                or "baseEnvKeys" not in isolation
+                or has_path_key(isolation.get("baseEnvKeys"))
+                or has_path_key(isolation.get("envAllowlist"))
+            )
+            env_overrides = {
+                **(isolation.get("envOverrides", {}) if isinstance(isolation, dict) else {}),
+                **profile.get("env", {}),
+                **config.get("envOverrides", {}),
+            }
+            command = resolve_cmd(profile, merge_probe_env(None, env_overrides, not inherits_host_path))
+        else:
+            command = getattr(adapter, "command", None)
+    else:
+        command = None
     unavailable = None
 
     def eligible(route, caps, launch):

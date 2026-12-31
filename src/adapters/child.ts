@@ -1,13 +1,17 @@
 import { createInterface } from "node:readline"
 import type { SessionOptions } from "../contracts/index.js"
-import { UnsupportedCapabilityError } from "../core/index.js"
+import { classifyCliError, UnsupportedCapabilityError } from "../core/index.js"
+import { recognizeCliError } from "../core/errors.js"
 import { checkWorkspaceTools, profileDirectory } from "../isolation/directories.js"
 import { prepareIsolatedProfile } from "../isolation/profile.js"
 import { replacementEnvironment } from "../process/environment.js"
 import { spawnProcessGroup, stopProcessGroup, type SpawnSpec, type SpawnTransport } from "../process/index.js"
-import type { AdapterProfile, CreateSessionInput, HealthCheckOptions } from "./types.js"
+import { mergeProbeEnv, stripAnsi } from "./probe.js"
+import type { AdapterProfile, CreateSessionInput, DiscoveredModel, LaunchOptions, ListModelsOptions, ListModelsResult } from "./types.js"
 
 const diagnosticLimit = 64 * 1024
+const defaultListModelsTimeoutMs = 10_000
+const listModelsOutputLimit = 512 * 1024
 
 export function scopedServers(options: SessionOptions, supported: boolean) {
   const servers = structuredClone(options.attachMcpServers ?? [])
@@ -18,13 +22,17 @@ export function scopedServers(options: SessionOptions, supported: boolean) {
   return servers
 }
 
-export function launchEnvironment(kind: string, profile: AdapterProfile, options: HealthCheckOptions, cwd?: string) {
+export function launchEnvironment(kind: string, profile: AdapterProfile, options: LaunchOptions, cwd?: string) {
   const envOverrides = { ...profile.env, ...options.envOverrides }
-  if (options.isolation === undefined) return { prepare: () => ({ envOverrides }) }
+  if (options.isolation === undefined) {
+    return { clearEnv: false as const, env: envOverrides, prepare: () => ({ envOverrides }) }
+  }
   const { profileDir, env } = prepareIsolatedProfile(options.isolation, kind, envOverrides)
   if (cwd) checkWorkspaceTools(kind, cwd)
   return {
     profileDir,
+    clearEnv: true as const,
+    env,
     prepare() {
       // Sessions launch lazily. Earlier probes may also have changed the profile.
       profileDirectory(profileDir, true, kind)
@@ -53,7 +61,7 @@ const unmanagedConfigFlags = new Map([
   ["codex", /^(?:-[cp]|--(?:config|profile|enable|remote)(?:=|$))/],
   ["claude", /^--(?:mcp-config|plugin-dir|plugin-url|settings|setting-sources)(?:=|$)/],
   ["antigravity", /^--(?:app[-_]data[-_]dir|cli[-_]dir[-_]name|ide[-_]mcp[-_]port|settings)(?:=|$)/],
-  ["opencode", /^--attach(?:=|$)/],
+  ["opencode", /^--(?:attach|server)(?:=|$)/],
 ])
 
 interface RunOptions {
@@ -122,5 +130,55 @@ export async function runCli(spec: SpawnSpec, options: RunOptions): Promise<CliE
     clearTimeout(timer)
     options.signal?.removeEventListener("abort", stop)
     lines?.close()
+  }
+}
+
+export async function runListModelsCommand(
+  kind: string,
+  profile: AdapterProfile,
+  options: ListModelsOptions,
+  resolveSpec: (commandEnv: NodeJS.ProcessEnv, cwd: string) => { command: string; args: readonly string[] } | undefined,
+  parse: (lines: readonly string[]) => DiscoveredModel[],
+): Promise<ListModelsResult> {
+  const timeoutMs = options.timeoutMs ?? defaultListModelsTimeoutMs
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 0x7fffffff) {
+    throw new RangeError("Invalid timeoutMs")
+  }
+  const environment = launchEnvironment(kind, profile, options)
+  const cwd = environment.profileDir ?? process.cwd()
+  const prepared = environment.prepare()
+  const commandEnv = mergeProbeEnv(process.env, prepared.envOverrides, environment.clearEnv)
+  const resolved = resolveSpec(commandEnv, cwd)
+  if (!resolved?.command) return { supported: true, models: [], reason: "CLI unavailable." }
+
+  const lines: string[] = []
+  let collectedBytes = 0
+  try {
+    const exit = await runCli(
+      { command: resolved.command, args: [...(profile.commandArgs ?? []), ...resolved.args], cwd, ...prepared },
+      {
+        timeoutMs,
+        transport: options.spawnTransport,
+        line(line) {
+          if (collectedBytes >= listModelsOutputLimit) return
+          collectedBytes += line.length + 1
+          lines.push(line)
+        },
+      },
+    )
+    if (exit.stopped) return { supported: true, models: [], reason: "Model listing timed out." }
+    const combined = stripAnsi(lines.join("\n") + "\n" + exit.stderr).trim()
+    if (exit.exitCode !== 0) {
+      const error = recognizeCliError(combined)
+      return { supported: true, models: [], reason: error?.message ?? "Model listing failed." }
+    }
+    const models = parse(lines)
+    if (!models.length) {
+      const error = recognizeCliError(combined)
+      if (error) return { supported: true, models: [], reason: error.message }
+    }
+    return { supported: true, models }
+  } catch (reason) {
+    return { supported: true, models: [], reason: classifyCliError(reason).message }
   }
 }

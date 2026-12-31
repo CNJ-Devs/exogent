@@ -1,6 +1,17 @@
-import { describe, expect, it } from "vitest"
-import { getBuiltinAdapter, type HealthProbeObservation } from "../../src/adapters/index.js"
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { clearCliHelpCache, getBuiltinAdapter, type HealthProbeObservation } from "../../src/adapters/index.js"
+import type { SpawnTransport } from "../../src/process/index.js"
 import { fake, kinds } from "./helpers.js"
+
+const tempDirs: string[] = []
+afterEach(() => {
+  clearCliHelpCache()
+  vi.unstubAllEnvs()
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
+})
 
 const probes = {
   codex: "login status", claude: "auth status", antigravity: "usage --json", opencode: "auth list",
@@ -100,10 +111,72 @@ describe("read-only health probes", () => {
     expect(result).toMatchObject({ status: "unavailable", available: false })
   })
 
-  it("checks local OpenCode providers when the credential list is empty", async () => {
-    const response = { stdout: "0 credentials" }
-    expect(await check("opencode", response, "opencode/free")).toMatchObject({ status: "needs_auth", available: false })
-    expect(await check("opencode", response, "local/model")).toMatchObject({ status: "ready", available: true })
+  it("checks local OpenCode providers when the credential list is empty (v1 and v2)", async () => {
+    for (const authOutput of ["0 credentials", "No authenticated integrations"]) {
+      const response = { stdout: authOutput }
+      expect(await check("opencode", response, "opencode/free")).toMatchObject({ status: "needs_auth", available: false })
+      expect(await check("opencode", response, "local/model")).toMatchObject({ status: "ready", available: true })
+    }
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "exogent-health-")))
+    tempDirs.push(dir)
+    const script = join(dir, "opencode-v2.mjs")
+    writeFileSync(script, `
+      const args = process.argv.slice(2).join(" ")
+      if (args === "--version") process.stdout.write("2.7.0\\n")
+      else if (args === "auth list") process.stdout.write("No authenticated integrations\\n")
+      else if (args === "models --help") process.stdout.write("GLOBAL FLAGS\\n  --standalone  Private server\\n")
+      else if (args === "models --standalone") process.stdout.write("ollama/llama3.2:3b\\n")
+      else process.exitCode = 1
+    `)
+    const result = await getBuiltinAdapter("opencode").checkHealth({ command: process.execPath, commandArgs: [script] })
+    expect(result).toEqual({ status: "ready", available: true, version: "2.7.0" })
+  })
+
+  it("recognizes GROK_BUILD_API_KEY and CURSOR_API_KEY for Cursor without overriding explicit auth rejections", async () => {
+    const notLoggedIn = JSON.stringify({ "--version": version, status: { stderr: "Not logged in" } })
+    const rejections = [
+      { code: 1, stderr: "HTTP 401 Invalid API key" },
+      { code: 1, stderr: "API key is invalid" },
+      { code: 1, stderr: "Authentication failed: bad key" },
+      { code: 1, stderr: "Invalid credentials" },
+      { code: 1, stderr: "Token revoked" },
+      { code: 1, stderr: "HTTP 403 Forbidden" },
+      { code: 1, stderr: "Token has expired" },
+      { code: 1, stderr: "Unauthorized" },
+    ]
+    for (const key of ["CURSOR_API_KEY", "GROK_BUILD_API_KEY"] as const) {
+      expect(await getBuiltinAdapter("cursor").checkHealth({ ...fake, env: { PROBES: notLoggedIn, [key]: "sk-test" } }))
+        .toEqual({ status: "ready", available: true, version: "v1.2.3" })
+      for (const failure of rejections) {
+        const PROBES = JSON.stringify({ "--version": version, status: failure })
+        const result = await getBuiltinAdapter("cursor").checkHealth({ ...fake, env: { PROBES, [key]: "sk-bad" } })
+        expect(result.available).toBe(false)
+      }
+    }
+    expect(await getBuiltinAdapter("cursor").checkHealth({ command: "" })).toMatchObject({
+      status: "unavailable", available: false,
+    })
+
+    // Under spawnTransport, checkHealth must not inspect host PATH to rewrite cursor-agent to agent.
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "exogent-cursor-path-")))
+    tempDirs.push(dir)
+    const agentBin = join(dir, "agent")
+    writeFileSync(agentBin, "#!/bin/sh\necho ok\n")
+    if (process.platform !== "win32") chmodSync(agentBin, 0o755)
+    vi.stubEnv("PATH", dir)
+    const seen: string[] = []
+    const transport: SpawnTransport = (spec, launch) => {
+      seen.push(spec.command)
+      return launch({
+        command: process.execPath,
+        args: [...fake.commandArgs!, ...(spec.args ?? [])],
+        cwd: spec.cwd,
+        envOverrides: { PROBES: JSON.stringify({ "--version": version, status: { stdout: "Logged in" } }) },
+      })
+    }
+    const res = await getBuiltinAdapter("cursor").checkHealth({}, { spawnTransport: transport })
+    expect(res).toEqual({ status: "ready", available: true, version: "v1.2.3" })
+    expect(seen).toEqual(["cursor-agent", "cursor-agent"])
   })
 
   it("preserves availability failures separately from auth failures", async () => {

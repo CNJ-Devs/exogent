@@ -28,6 +28,8 @@ record({ args, cwd: process.cwd(), keys, values, files, config: configs[kind] &&
 if (args[0] === "--version") {
   if (process.env.TEST_LINK) symlinkSync(process.env.TEST_LINK, join(HOME, ".late"), "dir")
   emit({ version: "1.0.0" })
+} else if (args.includes("--help")) {
+  // Capability help probes exit cleanly without invoking auth or turn execution.
 } else if (args.join(" ") === "login") {
   writeFileSync(credential, "fixture-auth")
 } else if (process.env.TEST_NO_PROVIDERS && args.join(" ") === "auth list") {

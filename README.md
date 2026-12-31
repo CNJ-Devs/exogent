@@ -23,7 +23,7 @@ Task persistence, multi-agent coordination, OS sandbox engines, and host UI pane
 | `exogent/process` | `spawnProcessGroup`, `stopProcessGroup`, `probeProcessAlive`, `watchStateFile` |
 | `exogent/isolation` | `isolated-app` profile setup, env allowlisting, scoped MCP mounting, sign-in specs |
 | `exogent/session` | Stateful bidirectional session creation and `auto` execution-mode routing |
-| `exogent/adapters` | Workspace `preflight`, adapter registry and per-agent subpaths (`./adapters/{codex,claude,antigravity,opencode,cursor,custom}`) |
+| `exogent/adapters` | Workspace `preflight`, dynamic `listModels`, adapter registry and per-agent subpaths (`./adapters/{codex,claude,antigravity,opencode,cursor,custom}`) |
 | `exogent/testing` | `loadGoldenFixtures` conformance vectors |
 
 Call `preflight(adapterOrKind, { cwd, profile })` before dispatch to check a local workspace without launching a CLI.

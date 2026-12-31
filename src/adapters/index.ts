@@ -5,12 +5,16 @@ import { cursorAdapter } from "./cursor.js"
 import { customAdapter } from "./custom.js"
 import { opencodeAdapter } from "./opencode.js"
 import { preflightWorkspace } from "./runtime.js"
-import type { OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
+import type { AdapterProfile, ListModelsOptions, ListModelsResult, OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
 
 export * from "./types.js"
 export { extractUsage, readUsage } from "./usage.js"
 export { composeFlags, flagValue, parseCliEnvelope, parseCliEnvelopes } from "../core/index.js"
 export { createOneshotSession } from "./runtime.js"
+export {
+  clearCliHelpCache, probeCliHelpSync, resolveExecutablePath, stripAnsi, stripZeroWidth,
+  type ProbeCliHelpOptions, type ProbeCliHelpResult,
+} from "./probe.js"
 export { antigravityAdapter, claudeAdapter, codexAdapter, cursorAdapter, customAdapter, opencodeAdapter }
 
 const builtins = [codexAdapter, antigravityAdapter, claudeAdapter, opencodeAdapter, cursorAdapter, customAdapter]
@@ -25,6 +29,19 @@ export function getBuiltinAdapter(kind: string): OneshotCliAdapter {
 export function preflight(adapterOrKind: OneshotCliAdapter | string, input: PreflightInput): PreflightResult {
   const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
   return preflightWorkspace(adapter, input)
+}
+
+/** Query dynamic model availability from an adapter CLI without fabricating static catalogs. */
+export async function listModels(
+  adapterOrKind: OneshotCliAdapter | string,
+  profile: AdapterProfile = {},
+  options: ListModelsOptions = {},
+): Promise<ListModelsResult> {
+  const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
+  if (!adapter.listModels) {
+    return { supported: false, models: [], reason: `Adapter ${adapter.kind} does not support model discovery.` }
+  }
+  return adapter.listModels(profile, options)
 }
 
 export function createAdapterRegistry(): Map<string, OneshotCliAdapter> {

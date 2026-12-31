@@ -173,7 +173,7 @@ describe("oneshot invocations", () => {
       sessionId: "prev", model: "host", effort: "low", options: { ...options, attachMcpServers: servers },
     }, { outputSchema: schema, ephemeral: false })
     expect(result.args).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--permission-mode",
-      "acceptEdits", "--resume", "prev", "--model", "host", "--effort", "high", "--json-schema",
+      "auto", "--resume", "prev", "--model", "host", "--effort", "high", "--json-schema",
       JSON.stringify(schema), "--mcp-config", result.files[0]!.path])
     expect(result.stdin).toBe(turn.prompt)
     checkFile(result.files[0]!, { mcpServers: Object.fromEntries(servers.map(({ name, ...spec }) => [name, spec])) })
@@ -189,22 +189,23 @@ describe("oneshot invocations", () => {
       "--model", "new", "--effort", "high", "--json-schema", result.files[0]!.path, "--print=--model"])
     checkFile(result.files[0]!, schema)
     const print = await echo("antigravity", { profile: { antigravityCommand: "print" } })
-    expect(print.args).toEqual(["--mode", "accept-edits", "--output-format", "stream-json", "--print=" + turn.prompt])
+    expect(print.args).toEqual(["--mode", "auto", "--output-format", "stream-json", "--sandbox", "--print=" + turn.prompt])
   })
 
   it("puts OpenCode and Cursor prompts beyond one option terminator", async () => {
     const result = await echo("opencode", {
-      profile: { extraArgs: ["--variant=low", "-m", "old", "--format=text", "-s", "old", "--", "tail"] },
-      model: "m", effort: "high", sessionId: "sid",
+      profile: { extraArgs: ["--auto", "-m", "old", "--format=text", "-s", "old", "--", "tail"] },
+      model: "provider/m", effort: "high", sessionId: "sid",
     }, { prompt: "--unknown" })
-    expect(result.args).toEqual(["run", "--format", "json", "--agent", "build", "--session", "sid",
-      "--model", "m", "--variant", "high", "--", "tail", "--unknown"])
+    expect(result.args).toEqual(["run", "--format", "json", "--agent", "build", "--auto", "--session", "sid",
+      "--model", "provider/m#high", "--", "tail", "--unknown"])
     const cursor = await echo("cursor", {
-      profile: { model: "profile", extraArgs: ["--model=old", "--print", "--output-format", "text", "--resume=old"] },
+      profile: { model: "profile", extraArgs: ["--model=old", "--print", "--output-format", "text", "--resume=old", "--force", "--trust"] },
       sandbox: "read-only", sessionId: "sid",
     }, { prompt: "--model" })
     expect(cursor.args).toEqual(["-p", "--output-format", "stream-json", "--workspace", process.cwd(),
-      "--resume", "sid", "--model", "profile", "--mode", "plan", "--sandbox", "enabled", "--", "--model"])
+      "--resume", "sid", "--model", "profile", "--mode", "plan", "--sandbox", "enabled", "--trust", "--", "--model"])
+    expect(cursor.args.slice(0, cursor.args.indexOf("--"))).not.toContain("--force")
   })
 
   it("substitutes custom placeholders once per argv entry, preserving shell metacharacters and prompt text", async () => {

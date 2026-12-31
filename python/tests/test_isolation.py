@@ -175,7 +175,8 @@ class IsolatedProfiles(unittest.TestCase):
     def test_unmanaged_flags_and_opencode_environment_rejected(self):
         for kind, arg in (("codex", "-c"), ("codex", "--config=other"), ("claude", "--mcp-config=other"),
                           ("claude", "--plugin-dir"), ("antigravity", "--app-data-dir"),
-                          ("antigravity", "--ide_mcp_port=1234"), ("opencode", "--attach=http://example.invalid")):
+                          ("antigravity", "--ide_mcp_port=1234"), ("opencode", "--attach=http://example.invalid"),
+                          ("opencode", "--server=http://example.invalid"), ("opencode", "--server")):
             with self.subTest(kind=kind, arg=arg), self.assertRaisesRegex(TypeError, "configuration"):
                 session_environment(kind, dict(self.session, profile={"extraArgs": [arg]}))
         for key in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"):
