@@ -1,6 +1,6 @@
 {
   "name": "exogent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Streaming contracts and process primitives for driving external coding agents",
   "license": "MIT",
   "author": "CNJ-Devs",

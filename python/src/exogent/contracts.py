@@ -2,7 +2,7 @@
 
 from typing import Literal, TypedDict, Union, get_args
 
-CLIENT_INFO = {"name": "exogent", "version": "0.1.0"}
+CLIENT_INFO = {"name": "exogent", "version": "0.1.1"}
 
 ExecutionMode = Literal["oneshot", "session", "auto"]
 TrustProfile = Literal["host-workspace", "external-sandbox", "isolated-app"]
