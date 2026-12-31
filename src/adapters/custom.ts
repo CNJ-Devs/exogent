@@ -29,6 +29,9 @@ export const customAdapter: OneshotCliAdapter = {
     return capabilities(has(args, "effort") ? profile.supportedEfforts ?? efforts : [], has(args, "schema_file"))
   },
   checkHealth: healthCheck(""),
+  async listModels() {
+    return { supported: false, models: [], reason: "Custom adapters do not define a standard model listing command." }
+  },
   readEvent: readMessage,
   buildInvocation({ profile, model, effort, cwd, sessionId, turn, writeJson }) {
     const args = template(profile, sessionId)

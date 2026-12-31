@@ -2,13 +2,19 @@ import { parseCliEnvelopes, verifyCliOutput } from "../core/index.js"
 import { recognizeCliError } from "../core/errors.js"
 import type { SpawnSpec } from "../process/index.js"
 import { launchEnvironment, runCli } from "./child.js"
+import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
 import type { AdapterProfile, HealthCheckOptions, HealthCheckResult, HealthProbeObservation } from "./types.js"
 
 const unavailable: HealthCheckResult = { status: "unavailable", available: false, message: "CLI unavailable." }
 
-async function probe(spec: SpawnSpec, phase: HealthProbeObservation["phase"], options: HealthCheckOptions) {
-  const exit = await runCli(spec, { timeoutMs: 5000, transport: options.spawnTransport })
-  const text = (exit.stdout + "\n" + exit.stderr).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").trim()
+async function probe(
+  spec: SpawnSpec,
+  phase: HealthProbeObservation["phase"],
+  options: HealthCheckOptions,
+  timeoutMs = 5000,
+) {
+  const exit = await runCli(spec, { timeoutMs, transport: options.spawnTransport })
+  const text = stripAnsi(exit.stdout + "\n" + exit.stderr).trim()
   const payload = parseCliEnvelopes(exit.stdout).at(-1)
   options.onProbe?.({ phase, ...exit, ...(payload && { payload: structuredClone(payload) }) })
   return { ...exit, text, payload }
@@ -39,15 +45,21 @@ function status({ stopped, exitCode, text, payload, stderr }: Awaited<ReturnType
   return { status: "ready", available: true, ...(quota && { quotaSummary: quota }) }
 }
 
-export function healthCheck(defaultCommand: string, authArgs?: readonly string[], kind = defaultCommand) {
+type CommandResolver = string | ((profile: AdapterProfile, env?: NodeJS.ProcessEnv) => string)
+
+export function healthCheck(defaultCommand: CommandResolver, authArgs?: readonly string[], kind?: string) {
+  const defaultKind = kind ?? (typeof defaultCommand === "string" ? defaultCommand : "")
   return async (profile: AdapterProfile, options: HealthCheckOptions = {}): Promise<HealthCheckResult> => {
-    const command = profile.command ?? defaultCommand
+    if (!profile.command && typeof defaultCommand === "string" && !defaultCommand) return { ...unavailable }
+    const environment = launchEnvironment(defaultKind, profile, options)
+    const commandEnv = mergeProbeEnv(process.env, environment.env, environment.clearEnv)
+    const command = profile.command ?? (typeof defaultCommand === "function" ? defaultCommand(profile, commandEnv) : defaultCommand)
     if (!command) return { ...unavailable }
-    const environment = launchEnvironment(kind, profile, options)
     const cwd = environment.profileDir ?? process.cwd()
-    const check = (phase: HealthProbeObservation["phase"], args: readonly string[]) => probe({
+    const check = (phase: HealthProbeObservation["phase"], args: readonly string[], timeoutMs = 5000) => probe({
       command, args: [...profile.commandArgs ?? [], ...args], cwd, ...environment.prepare(),
-    }, phase, options)
+    }, phase, options, timeoutMs)
+    const authKind = typeof defaultCommand === "string" ? defaultCommand : defaultKind
     try {
       const versionProbe = await check("version", profile.healthcheckArgs ?? ["--version"])
       const versionStatus = status(versionProbe)
@@ -56,9 +68,19 @@ export function healthCheck(defaultCommand: string, authArgs?: readonly string[]
       let result = versionStatus
       if (authArgs) {
         const auth = await check("auth", authArgs)
-        result = status(auth, defaultCommand)
-        if (defaultCommand === "opencode" && result.available && /\b0 credentials?\b/i.test(auth.text)) {
-          const models = await check("models", ["models"])
+        result = status(auth, authKind)
+        if (defaultKind === "opencode" && result.available
+          && (/\b0 credentials?\b/i.test(auth.text) || /\bno authenticated integrations?\b/i.test(auth.text))) {
+          const modelsArgs = ["models"]
+          if (!options.spawnTransport) {
+            const prepared = environment.prepare()
+            const helpEnv = mergeProbeEnv(process.env, prepared.envOverrides, environment.clearEnv)
+            const help = probeCliHelpSync(command, ["models", "--help"], {
+              commandArgs: profile.commandArgs, env: helpEnv, cwd,
+            })
+            if (help && /(?:^|[\s,])--standalone\b/.test(help.text)) modelsArgs.push("--standalone")
+          }
+          const models = await check("models", modelsArgs, modelsArgs.includes("--standalone") ? 10_000 : 5000)
           if (models.exitCode !== 0 || models.stopped) result = status(models)
           else if (!/^(?!opencode\/)\S+\/\S+/m.test(models.text)) {
             result = { status: "needs_auth", available: false, message: "No provider configured." }

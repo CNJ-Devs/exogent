@@ -24,6 +24,8 @@ describe("isolated authentication", () => {
     for (const probe of probes) {
       expect(probe.keys).not.toContain("OPENAI_API_KEY")
       expect(probe.keys).not.toContain("ANTHROPIC_API_KEY")
+      expect(probe.keys).not.toContain("CURSOR_API_KEY")
+      expect(probe.keys).not.toContain("GROK_BUILD_API_KEY")
       expect(probe.keys).not.toContain("SECRET_TOKEN")
       expect(probe.values.HOME).toBe(join(profileDir, "home"))
       expect(probe.config ?? "").not.toContain("unrelated")
@@ -90,7 +92,7 @@ describe("isolated authentication", () => {
       isolation, envOverrides: { TEST_NO_PROVIDERS: "1" },
     })
     expect(result.status).toBe("needs_auth")
-    expect(trace().map(call => call.args)).toEqual([["--version"], ["auth", "list"], ["models"]])
+    expect(trace().map(call => call.args)).toEqual([["--version"], ["auth", "list"], ["models", "--help"], ["models"]])
     for (const child of trace()) {
       expect(child.cwd).toBe(profileDir)
       expect(child.values.HOME).toBe(join(profileDir, "home"))

@@ -231,6 +231,8 @@ describe("private profile preparation", () => {
       ["claude", ["--mcp-config=other"]], ["claude", ["--plugin-dir", "other"]],
       ["antigravity", ["--app-data-dir", "other"]], ["antigravity", ["--ide_mcp_port=1234"]],
       ["opencode", ["--attach=http://example.invalid"]],
+      ["opencode", ["--server=http://example.invalid"]],
+      ["opencode", ["--server", "http://example.invalid"]],
     ] as const) {
       expect(() => createSession(kind, { ...input, profile: { ...profile, extraArgs } })).toThrow(/configuration/)
     }

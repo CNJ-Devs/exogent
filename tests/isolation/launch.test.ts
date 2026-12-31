@@ -62,7 +62,13 @@ describe("isolated subprocesses", () => {
     })
     expect(session.capabilities.session).toBe(false)
     expect(await submit(session, true)).toMatchObject({ type: "turn_completed" })
-    const child = trace()[0]!
+    const calls = trace()
+    for (const call of calls) {
+      expect(call.keys).not.toContain("OPENAI_API_KEY")
+      expect(call.keys).not.toContain("ANTHROPIC_API_KEY")
+      expect(call.values.HOME).toBe(join(profileDir, "home"))
+    }
+    const child = calls.at(-1)!
     expect(child.files).toHaveLength(1)
     const file = child.files[0]!
     expect(dirname(dirname(file.path))).toBe(join(profileDir, "tmp"))

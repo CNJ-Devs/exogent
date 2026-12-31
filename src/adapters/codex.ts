@@ -73,6 +73,9 @@ export const codexAdapter: OneshotCliAdapter = {
   capabilities: capabilities(["low", "medium", "high", "xhigh", "ultra", "persistent"], true, true),
   supportsMcp: true,
   checkHealth: healthCheck("codex", ["login", "status"]),
+  async listModels() {
+    return { supported: false, models: [], reason: "Codex CLI does not provide a model listing command." }
+  },
   preflight({ cwd, profile }) {
     try {
       if (profileArgs(profile?.extraArgs).extra.includes("--skip-git-repo-check")) return { ok: true }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { join, resolve } from "node:path"
 import { scopedServers, sessionEnvironment } from "../adapters/child.js"
 import { createAdapterRegistry, createOneshotSession, type OneshotCliAdapter } from "../adapters/index.js"
+import { mergeProbeEnv } from "../adapters/probe.js"
 import type { AdapterCapabilities } from "../contracts/index.js"
 import { isObject } from "../core/errors.js"
 import { assertCapabilities, UnsupportedCapabilityError } from "../core/index.js"
@@ -162,12 +163,23 @@ export function createSession(adapterOrKind: OneshotCliAdapter | string, input: 
   const onlyOneshot = mode === "oneshot" || explicit === "oneshot"
   if (interactive && onlyOneshot) throw new UnsupportedCapabilityError(interactive)
   const canAttach = !options.attachMcpServers?.length || adapter?.supportsMcp
-  const hasOneshot = !!(adapter?.capabilities.oneshot && (profile.command ?? adapter.command))
+  const resolveProfileCommand = (): string | undefined => {
+    if (profile.command) return profile.command
+    if (!adapter) return undefined
+    if (!adapter.resolveCommand) return adapter.command
+    const clearEnv = config.isolation !== undefined
+      && Array.isArray(config.isolation.baseEnvKeys)
+      && !config.isolation.baseEnvKeys.some(key => key.toUpperCase() === "PATH")
+    const env = mergeProbeEnv(process.env, { ...config.isolation?.envOverrides, ...profile.env, ...config.envOverrides }, clearEnv)
+    return adapter.resolveCommand(profile, env)
+  }
+  const resolvedCommand = resolveProfileCommand()
+  const hasOneshot = !!(adapter?.capabilities.oneshot && resolvedCommand)
   if (mode !== "session" && (explicit === undefined || explicit === "oneshot") && !interactive && adapter
-    && canAttach && (profile.command ?? adapter.command)) {
+    && canAttach && resolvedCommand) {
     const route = Object.freeze({ agentId, transport: "oneshot", source: "profile" } as const)
     const capabilities = adapter.capabilitiesFor?.(profile, sessionId) ?? adapter.capabilities
-    const scope = eligible(route, capabilities, { command: profile.command ?? adapter.command })
+    const scope = eligible(route, capabilities, { command: resolvedCommand })
     if (scope) return oneshot(adapter, config, route, scope)
     if (pinned) throw unsupported ?? new UnsupportedCapabilityError("oneshot")
   }
@@ -181,7 +193,7 @@ export function createSession(adapterOrKind: OneshotCliAdapter | string, input: 
       const route = Object.freeze({ agentId, transport: protocol.transport, source })
       const override = source === "profile" ? undefined : config[source]
       const launch = override ? launchSpec(override.command, override.args, override.env)
-        : launchSpec(profile.command ?? adapter?.command, [...profile.commandArgs ?? [], ...defaultArgs ?? []])
+        : launchSpec(resolvedCommand, [...profile.commandArgs ?? [], ...defaultArgs ?? []])
       const managed = protocol.transport === claude.transport ? [] : protocol.mcpArgs?.(servers) ?? []
       if (!override && agentId === "antigravity" && config.isolation) {
         managed.push("--app-data-dir", join(config.isolation.profileDir, "antigravity"))

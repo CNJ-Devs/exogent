@@ -10,6 +10,7 @@ from typing import AsyncIterator, Callable
 
 from . import process
 from ._cli import InvocationFiles, run_cli
+from ._probe import merge_probe_env
 from .adapters import TurnOutput
 from .claude_stream import ClaudeStream
 from .contracts import AgentEvent, SessionDescriptor, TurnInput
@@ -147,6 +148,7 @@ class OneshotSession(Session):
         config = self.config
         profile = config["profile"]
         env = self._candidate.prepare()
+        probe_env = merge_probe_env(None, env.get("envOverrides"), bool(env.get("clearEnv")))
         files = InvocationFiles(config)
         try:
             invocation = self._adapter.build_invocation({
@@ -155,6 +157,8 @@ class OneshotSession(Session):
                 "sandbox": profile.get("sandbox", config.get("sandbox", "workspace-write")),
                 "isolated": "isolation" in config, "mcpServers": config["options"].get("attachMcpServers", []),
                 "writeJson": files.write_json,
+                "probeEnv": probe_env,
+                "skipCliProbe": config.get("spawnTransport") is not None,
             })
         except Exception:
             files.dispose()

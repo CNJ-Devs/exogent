@@ -3,6 +3,7 @@ import json
 import os
 from copy import deepcopy
 
+from ._probe import merge_probe_env
 from .acp import Acp
 from .adapters import codex_mcp_args, create_adapter_registry
 from .claude_stream import ClaudeStream
@@ -96,7 +97,24 @@ def _candidates(agent, adapter, config):
     servers = options.get("attachMcpServers", [])
     if len({s["name"] for s in servers}) != len(servers):
         raise TypeError("Duplicate MCP server name")
-    command = profile.get("command", getattr(adapter, "command", None))
+    command = profile.get("command")
+    if not command and adapter is not None:
+        resolve_cmd = getattr(adapter, "resolve_command", None)
+        if callable(resolve_cmd):
+            isolation = config.get("isolation")
+            clear_env = (
+                isinstance(isolation, dict)
+                and isinstance(isolation.get("baseEnvKeys"), list)
+                and not any(k.upper() == "PATH" for k in isolation["baseEnvKeys"])
+            )
+            env_overrides = {
+                **(isolation.get("envOverrides", {}) if isinstance(isolation, dict) else {}),
+                **profile.get("env", {}),
+                **config.get("envOverrides", {}),
+            }
+            command = resolve_cmd(profile, merge_probe_env(None, env_overrides, clear_env))
+        else:
+            command = getattr(adapter, "command", None)
     unavailable = None
 
     def eligible(route, caps, launch):

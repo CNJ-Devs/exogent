@@ -1,23 +1,112 @@
 import { isObject } from "../core/errors.js"
-import { capabilities, flags, flagValue, option } from "./flags.js"
+import { UnsupportedCapabilityError } from "../core/index.js"
+import { runListModelsCommand } from "./child.js"
+import { applyToggles, capabilities, flags, flagValue, option, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { firstString } from "./output.js"
-import type { OneshotCliAdapter } from "./types.js"
+import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
+import type { DiscoveredModel, InvocationContext, OneshotCliAdapter } from "./types.js"
 import { extractUsage } from "./usage.js"
+
+interface OpenCodeRunCapabilities {
+  isV1: boolean
+  supportsAuto: boolean
+  supportsStandalone: boolean
+}
+
+function opencodeRunCapabilities(context: InvocationContext): OpenCodeRunCapabilities {
+  let help = context.cliHelp
+  if (help === undefined && !context.skipCliProbe) {
+    const command = context.profile.command ?? opencodeAdapter.command
+    const env = context.probeEnv ?? mergeProbeEnv(process.env, context.profile.env)
+    help = probeCliHelpSync(command, ["run", "--help"], {
+      commandArgs: context.profile.commandArgs, env, cwd: context.cwd,
+    })?.text
+  }
+  const hasHelp = help !== undefined && /(?:^|[\s,])--(?:format|agent|model|variant|auto|standalone|server|attach)\b/.test(help)
+  if (!hasHelp) return { isV1: false, supportsAuto: true, supportsStandalone: true }
+  const isV1 = /(?:^|[\s,])--variant\b/.test(help!)
+  if (isV1) return { isV1: true, supportsAuto: false, supportsStandalone: false }
+  return {
+    isV1: false,
+    supportsAuto: /(?:^|[\s,])--auto\b/.test(help!),
+    supportsStandalone: /(?:^|[\s,])--standalone\b/.test(help!),
+  }
+}
+
+export function parseOpenCodeModels(lines: readonly string[]): DiscoveredModel[] {
+  const models: DiscoveredModel[] = []
+  const seen = new Set<string>()
+  for (const rawLine of lines) {
+    const line = stripAnsi(rawLine).trim()
+    if (!line || /\s/.test(line)) continue
+    const match = /^([a-z0-9][a-z0-9._-]*)\/(\S+)$/i.exec(line)
+    if (!match || seen.has(line)) continue
+    seen.add(line)
+    models.push({ id: line, provider: match[1]! })
+  }
+  return models
+}
 
 export const opencodeAdapter: OneshotCliAdapter = {
   kind: "opencode",
   command: "opencode",
   capabilities: capabilities(["minimal", "low", "medium", "high", "xhigh", "max"]),
   checkHealth: healthCheck("opencode", ["auth", "list"]),
-  buildInvocation({ profile, sessionId, model, sandbox, effort, turn }) {
+  listModels(profile, options = {}) {
+    return runListModelsCommand(
+      "opencode",
+      profile,
+      options,
+      (commandEnv, cwd) => {
+        const command = profile.command ?? opencodeAdapter.command
+        const args = ["models"]
+        if (!options.spawnTransport) {
+          const help = probeCliHelpSync(command, ["models", "--help"], {
+            commandArgs: profile.commandArgs, env: commandEnv, cwd,
+          })
+          if (help && /(?:^|[\s,])--standalone\b/.test(help.text)) args.push("--standalone")
+        }
+        return { command, args }
+      },
+      parseOpenCodeModels,
+    )
+  },
+  buildInvocation(context) {
+    const { profile, sessionId, model, sandbox, effort, turn, isolated } = context
+    const caps = opencodeRunCapabilities(context)
+    if (caps.isV1) {
+      const managed = ["--format", "json", "--agent", sandbox === "read-only" ? "plan" : "build"]
+      if (sessionId) managed.push(...flagValue("--session", sessionId))
+      if (model) managed.push(...flagValue("--model", model))
+      if (effort) managed.push(...flagValue("--variant", effort))
+      const args = flags(profile.extraArgs, managed, [
+        option("--format"), option("--agent"), option("-s", "--session"), option("-m", "--model"), option("--variant"),
+      ], [turn.prompt])
+      return { args: ["run", ...args] }
+    }
+
+    if (effort && (!model || !model.split("#", 1)[0]?.trim())) {
+      throw new UnsupportedCapabilityError(
+        "OpenCode v2 requires --model provider/model#variant when effort is requested (no standalone --variant flag).",
+      )
+    }
     const managed = ["--format", "json", "--agent", sandbox === "read-only" ? "plan" : "build"]
+    if (sandbox !== "read-only" && caps.supportsAuto) managed.push("--auto")
+    if (isolated && caps.supportsStandalone) managed.push("--standalone")
     if (sessionId) managed.push(...flagValue("--session", sessionId))
-    if (model) managed.push(...flagValue("--model", model))
-    if (effort) managed.push(...flagValue("--variant", effort))
-    const args = flags(profile.extraArgs, managed, [
-      option("--format"), option("--agent"), option("-s", "--session"), option("-m", "--model"), option("--variant"),
+    if (model) {
+      const hashIndex = model.indexOf("#")
+      const effectiveModel = effort
+        ? `${hashIndex >= 0 ? model.slice(0, hashIndex) : model}#${effort}`
+        : model
+      managed.push(...flagValue("--model", effectiveModel))
+    }
+    const composed = flags(profile.extraArgs, managed, [
+      option("--format"), option("--agent"), toggle("--auto"), toggle("--standalone"),
+      option("-s", "--session"), option("-m", "--model"),
     ], [turn.prompt])
+    const args = applyToggles(composed, sandbox === "read-only" ? false : undefined, "--auto")
     return { args: ["run", ...args] }
   },
   readEvent(record, sink) {

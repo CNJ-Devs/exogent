@@ -227,15 +227,17 @@ def create_isolated_sign_in_spec(adapter_or_kind, isolation: dict, profile: dict
 
     adapter = get_builtin_adapter(adapter_or_kind) if isinstance(adapter_or_kind, str) else adapter_or_kind
     profile = profile or {}
-    command = profile.get("command", adapter.command)
     defaults = {
         "codex": ["login"], "claude": ["auth", "login"], "opencode": ["auth", "login"],
         "cursor": ["login"], "antigravity": ["login"],
     }
     args = profile.get("signInArgs", defaults.get(adapter.kind))
-    if not command or args is None:
+    if (not profile.get("command") and not adapter.command and adapter.kind != "cursor") or args is None:
         raise UnsupportedCapabilityError("signIn")
     prepared = _isolated_profile(isolation, adapter.kind, profile.get("env", {}), False)
+    command = profile.get("command") or adapter.resolve_command(profile, prepared["env"])
+    if not command:
+        raise UnsupportedCapabilityError("signIn")
     return {**prepared, "command": command, "args": [*profile.get("commandArgs", []), *args],
             "cwd": prepared["profileDir"]}
 
@@ -262,7 +264,7 @@ _UNMANAGED = {
     "codex": r"^(?:-[cp]|--(?:config|profile|enable|remote)(?:=|$))",
     "claude": r"^--(?:mcp-config|plugin-dir|plugin-url|settings|setting-sources)(?:=|$)",
     "antigravity": r"^--(?:app[-_]data[-_]dir|cli[-_]dir[-_]name|ide[-_]mcp[-_]port|settings)(?:=|$)",
-    "opencode": r"^--attach(?:=|$)",
+    "opencode": r"^--(?:attach|server)(?:=|$)",
 }
 
 
