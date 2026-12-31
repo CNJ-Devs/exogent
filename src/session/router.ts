@@ -187,7 +187,7 @@ export function createSession(adapterOrKind: OneshotCliAdapter | string, input: 
   if (mode !== "session" && (explicit === undefined || explicit === "oneshot") && !interactive && adapter
     && canAttach && resolvedCommand) {
     const route = Object.freeze({ agentId, transport: "oneshot", source: "profile" } as const)
-    const capabilities = adapter.capabilitiesFor?.(profile, sessionId) ?? adapter.capabilities
+    const capabilities = adapter.capabilitiesFor?.(profile, sessionId, { skipCliProbe: true }) ?? adapter.capabilities
     const scope = eligible(route, capabilities, { command: resolvedCommand })
     if (scope) return oneshot(adapter, config, route, scope)
     if (pinned) throw unsupported ?? new UnsupportedCapabilityError("oneshot")

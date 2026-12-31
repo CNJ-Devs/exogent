@@ -376,55 +376,176 @@ def _opencode(ctx):
 # Cursor / Grok Build
 # ---------------------------------------------------------------------------
 
+_CURSOR_COMMAND_FALLBACKS = ("cursor-agent", "agent", "grok")
+_DEFAULT_UNIFIED_CURSOR_EFFORTS = ("low", "medium", "high", "xhigh")
+
+
 def resolve_cursor_command(profile, env=None):
     if profile and profile.get("command") is not None:
         return profile["command"]
     merged = merge_probe_env(env, profile.get("env") if profile else None)
-    if resolve_executable_path("cursor-agent", merged):
-        return "cursor-agent"
-    if resolve_executable_path("agent", merged):
-        return "agent"
+    for candidate in _CURSOR_COMMAND_FALLBACKS:
+        if resolve_executable_path(candidate, merged):
+            return candidate
     return "cursor-agent"
 
 
-def _cursor_capabilities(ctx):
-    env = ctx.get("probeEnv")
-    if env is None:
-        env = merge_probe_env(None, ctx["profile"].get("env"))
-    command = resolve_cursor_command(ctx["profile"], env)
-    help_text = _probe_help(ctx, command, ["--help"])
+def _parse_cursor_option_choices(help_text, option_name):
+    escaped = re.escape(option_name)
+    block = re.search(
+        rf"(?:^|\n)\s*(?:-\w,\s*)?{escaped}\b[\s\S]*?(?=\n\s*(?:-\w|--[a-zA-Z0-9])|\n\s*\n|\Z)",
+        help_text,
+    )
+    if not block:
+        return None
+    choices_match = re.search(r"(?:\[possible values:\s*([^\]]+)\]|\(choices:\s*([^)]+)\))", block.group(0), re.I)
+    if not choices_match:
+        return None
+    raw_choices = choices_match.group(1) if choices_match.group(1) is not None else choices_match.group(2)
+    choices = [
+        m.group(1) or m.group(2) or m.group(3)
+        for m in re.finditer(r'"([^"]+)"|\'([^\']+)\'|([a-zA-Z0-9_-]+)', raw_choices)
+    ]
+    return choices or None
+
+
+def _parse_cursor_help(help_text):
     has_help = (
         help_text is not None
-        and re.search(r"(?:^|[\s,])--(?:output-format|sandbox|workspace)\b", help_text) is not None
+        and re.search(r"(?:^|[\s,])--(?:output-format|sandbox|workspace|permission-mode|cwd)\b", help_text) is not None
     )
     if not has_help:
-        return {"supports_force": True, "supports_trust": True}
+        return {
+            "has_help": False,
+            "is_unified": False,
+            "permission_mode_choices": None,
+            "supports_cwd": False,
+            "supports_force": True,
+            "supports_trust": True,
+            "supports_include_partial_messages": False,
+            "supports_stream_partial_output": True,
+            "effort_flag": None,
+            "supported_efforts": (),
+        }
+    is_unified = re.search(r"(?:^|[\s,])--permission-mode\b", help_text) is not None
+    supports_reasoning_effort = re.search(r"(?:^|[\s,])--reasoning-effort\b", help_text) is not None
+    supports_effort = re.search(r"(?:^|[\s,])--effort\b", help_text) is not None
+    effort_flag = "--reasoning-effort" if supports_reasoning_effort else ("--effort" if supports_effort else None)
+    parsed_efforts = _parse_cursor_option_choices(help_text, effort_flag) if effort_flag else None
     return {
+        "has_help": True,
+        "is_unified": is_unified,
+        "permission_mode_choices": _parse_cursor_option_choices(help_text, "--permission-mode") if is_unified else None,
+        "supports_cwd": re.search(r"(?:^|[\s,])--cwd\b", help_text) is not None,
         "supports_force": re.search(r"(?:^|[\s,])(?:-f|--force)\b", help_text) is not None,
         "supports_trust": re.search(r"(?:^|[\s,])--trust\b", help_text) is not None,
+        "supports_include_partial_messages": re.search(r"(?:^|[\s,])--include-partial-messages\b", help_text) is not None,
+        "supports_stream_partial_output": re.search(r"(?:^|[\s,])--stream-partial-output\b", help_text) is not None,
+        "effort_flag": effort_flag,
+        "supported_efforts": tuple(parsed_efforts) if parsed_efforts else (_DEFAULT_UNIFIED_CURSOR_EFFORTS if effort_flag else ()),
     }
+
+
+def _probe_cursor_capabilities(profile, context=None):
+    ctx = context or {}
+    help_text = ctx.get("cliHelp")
+    if help_text is None and not ctx.get("skipCliProbe"):
+        env = ctx.get("probeEnv")
+        if env is None:
+            env = merge_probe_env(None, profile.get("env") if profile else None)
+        command = resolve_cursor_command(profile, env)
+        result = probe_cli_help_sync(
+            command, ["--help"],
+            command_args=(profile.get("commandArgs", ()) if profile else ()), env=env, cwd=ctx.get("cwd"),
+        )
+        help_text = result["text"] if result is not None else None
+    return _parse_cursor_help(help_text)
+
+
+def cursor_supported_efforts(profile, context=None):
+    return _probe_cursor_capabilities(profile, context)["supported_efforts"]
+
+
+def _cursor_capabilities(ctx):
+    return _probe_cursor_capabilities(ctx["profile"], {
+        "cwd": ctx.get("cwd"),
+        "probeEnv": ctx.get("probeEnv"),
+        "skipCliProbe": ctx.get("skipCliProbe"),
+        "cliHelp": ctx.get("cliHelp"),
+    })
 
 
 def _cursor(ctx):
     profile, sandbox = ctx["profile"], ctx["sandbox"]
     fmt = _format(profile)
     caps = _cursor_capabilities(ctx)
-    managed = ["-p", "--output-format", fmt, *flag_value("--workspace", ctx["cwd"])]
+    dir_flag = "--cwd" if caps["supports_cwd"] else "--workspace"
+    managed = ["-p", "--output-format", fmt, *flag_value(dir_flag, ctx["cwd"])]
     managed += _optional(("--resume", ctx.get("sessionId")), ("--model", ctx.get("model")))
-    if sandbox == "read-only":
-        managed += ["--mode", "plan"]
-    managed += ["--sandbox", "disabled" if sandbox == "danger-full-access" else "enabled"]
-    if sandbox != "read-only" and caps["supports_force"]:
-        managed.append("--force")
-    if caps["supports_trust"]:
-        managed.append("--trust")
+    if ctx.get("effort") and caps["effort_flag"]:
+        managed += flag_value(caps["effort_flag"], ctx["effort"])
+
+    if caps["is_unified"]:
+        if sandbox == "read-only":
+            managed += ["--permission-mode", "plan", "--sandbox", "enabled"]
+        elif sandbox == "danger-full-access":
+            managed += ["--permission-mode", "bypassPermissions", "--sandbox", "disabled"]
+        else:
+            choices = caps["permission_mode_choices"]
+            if choices is not None and "auto" not in choices:
+                raise UnsupportedCapabilityError(
+                    "Cursor CLI does not support --permission-mode auto for headless workspace-write; "
+                    "upgrade Cursor/Grok CLI or explicitly choose read-only or danger-full-access."
+                )
+            managed += ["--permission-mode", "auto", "--sandbox", "enabled"]
+        if fmt == "stream-json" and caps["supports_include_partial_messages"]:
+            managed.append("--include-partial-messages")
+    else:
+        if sandbox == "read-only":
+            managed += ["--mode", "plan"]
+        managed += ["--sandbox", "disabled" if sandbox == "danger-full-access" else "enabled"]
+        if sandbox != "read-only" and caps["supports_force"]:
+            managed.append("--force")
+        if caps["supports_trust"]:
+            managed.append("--trust")
+
     args = compose_flags(profile.get("extraArgs", []), managed, [
-        *_PRINT, _option("--workspace"), _option("--resume"), _option("--model"), _option("--mode"),
-        _option("--sandbox"), _switch("-f", "--force", "--yolo"), _switch("--trust"),
+        _switch("-p", "--print", "--single"),
+        _option("--output-format"),
+        _option("--cwd", "--workspace"),
+        _option("-r", "--resume"),
+        _option("-m", "--model"),
+        _option("--reasoning-effort", "--effort"),
+        _option("--permission-mode", "--mode"),
+        _option("--sandbox"),
+        _switch("-f", "--force", "--yolo"),
+        _switch("--always-approve"),
+        _switch("--trust"),
+        _switch("--include-partial-messages"),
         _switch("--stream-partial-output"),
     ], [ctx["turn"]["prompt"]])
-    args = _toggles(args, False if sandbox == "read-only" else None, "-f", "--force", "--yolo")
-    return {"args": _toggles(args, fmt == "stream-json", "--stream-partial-output")}
+
+    args = _toggles(args, False if sandbox == "read-only" else None, "-f", "--force", "--yolo", "--always-approve")
+    args = _toggles(args, None, "--trust")
+    if caps["is_unified"]:
+        args = _toggles(
+            args,
+            None if (fmt == "stream-json" and caps["supports_include_partial_messages"]) else False,
+            "--include-partial-messages",
+        )
+        args = _toggles(
+            args,
+            None if (fmt == "stream-json" and caps["supports_stream_partial_output"]) else False,
+            "--stream-partial-output",
+        )
+    else:
+        args = _toggles(args, None if fmt == "stream-json" else False, "--stream-partial-output")
+        args = _toggles(
+            args,
+            None if (fmt == "stream-json" and (not caps["has_help"] or caps["supports_include_partial_messages"])) else False,
+            "--include-partial-messages",
+        )
+    return {"args": args}
 
 
 # ---------------------------------------------------------------------------

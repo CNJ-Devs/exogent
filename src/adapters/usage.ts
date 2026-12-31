@@ -21,7 +21,7 @@ export function readUsage(record: Record<string, unknown>): UsageMetrics {
   const reasoning = isObject(usage.output_tokens_details) ? usage.output_tokens_details.reasoning_tokens : undefined
   const values = {
     inputTokens: metric(true, usage.inputTokens, usage.input_tokens, usage.prompt_tokens),
-    cachedInputTokens: metric(true, usage.cachedInputTokens, usage.cached_input_tokens, usage.cache_read_input_tokens, cached),
+    cachedInputTokens: metric(true, usage.cachedInputTokens, usage.cached_input_tokens, usage.cacheReadInputTokens, usage.cache_read_input_tokens, usage.cacheReadTokens, cached),
     outputTokens: metric(true, usage.outputTokens, usage.output_tokens, usage.completion_tokens),
     reasoningTokens: metric(true, usage.reasoningTokens, usage.reasoning_tokens, usage.reasoning_output_tokens, reasoning),
     durationMs: metric(false, record.durationMs, record.duration_ms, usage.durationMs, usage.duration_ms),
