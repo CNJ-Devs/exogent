@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { accessSync, constants, realpathSync, statSync } from "node:fs"
-import { delimiter, extname, join, resolve } from "node:path"
+import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
 import type { SpawnSpec } from "../process/index.js"
 
 const ansiPattern = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g
@@ -73,12 +73,17 @@ function candidatePaths(base: string, isWin: boolean, extensions: readonly strin
 }
 
 /** Resolve an explicit path or PATH entry to a real executable path without spawning. */
-export function resolveExecutablePath(command: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function resolveExecutablePath(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd?: string,
+): string | undefined {
   if (!command || !command.trim() || command.includes("\0")) return undefined
   const isWin = process.platform === "win32"
   const extensions = isWin ? windowsExtensions(env) : []
   if (command.includes("/") || command.includes("\\")) {
-    for (const candidate of candidatePaths(command, isWin, extensions)) {
+    const base = isAbsolute(command) ? command : resolve(cwd ?? process.cwd(), command)
+    for (const candidate of candidatePaths(base, isWin, extensions)) {
       const resolved = tryResolveExecutable(candidate, isWin)
       if (resolved) return resolved
     }
@@ -103,19 +108,21 @@ function cacheKeyFor(
   commandPath: string,
   commandArgs: readonly string[],
   helpArgs: readonly string[],
+  cwd?: string,
 ): string | undefined {
   const stat = statSync(commandPath, { throwIfNoEntry: false })
   if (!stat?.isFile()) return undefined
   let arg0Key = ""
   const firstArg = commandArgs[0]
   if (firstArg && !firstArg.includes("\0")) {
-    const argStat = statSync(firstArg, { throwIfNoEntry: false })
+    const argPath = isAbsolute(firstArg) ? firstArg : resolve(cwd ?? process.cwd(), firstArg)
+    const argStat = statSync(argPath, { throwIfNoEntry: false })
     if (argStat?.isFile()) {
       let argReal: string
       try {
-        argReal = realpathSync.native(firstArg)
+        argReal = realpathSync.native(argPath)
       } catch {
-        argReal = resolve(firstArg)
+        argReal = argPath
       }
       arg0Key = `${argReal}:${argStat.mtimeMs}:${argStat.size}`
     }
@@ -137,10 +144,10 @@ export function probeCliHelpSync(
   options: ProbeCliHelpOptions = {},
 ): ProbeCliHelpResult | undefined {
   const env = options.env ?? process.env
-  const commandPath = resolveExecutablePath(command, env)
+  const commandPath = resolveExecutablePath(command, env, options.cwd)
   if (!commandPath) return undefined
   const commandArgs = options.commandArgs ?? []
-  const key = cacheKeyFor(commandPath, commandArgs, helpArgs)
+  const key = cacheKeyFor(commandPath, commandArgs, helpArgs, options.cwd)
   if (!key) return undefined
   const cached = helpCache.get(key)
   if (cached) return cached

@@ -1,19 +1,19 @@
 import { isObject } from "../core/errors.js"
-import { prepareIsolatedProfile } from "../isolation/profile.js"
 import { runListModelsCommand } from "./child.js"
 import { applyToggles, capabilities, flags, flagValue, option, outputFormat, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
 import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, resolveExecutablePath, stripAnsi, stripZeroWidth } from "./probe.js"
-import type { AdapterProfile, DiscoveredModel, HealthCheckOptions, InvocationContext, OneshotCliAdapter } from "./types.js"
+import type { AdapterProfile, DiscoveredModel, InvocationContext, OneshotCliAdapter } from "./types.js"
 
 const cursorApiKeyEnvVars = ["CURSOR_API_KEY", "GROK_BUILD_API_KEY"] as const
-const rejectedAuthPattern = /\b(?:401|invalid api key|unauthorized|unauthenticated|expired (?:token|credentials)|token (?:has )?expired)\b/i
+const noLoginPattern = /\b(?:not (?:logged in|authenticated)|(?:log ?in|sign in) required|please (?:run \/?login|log ?in|sign in))\b/i
+const rejectedAuthPattern = /\b(?:http\s*40[13]|401|403|invalid (?:api )?(?:key|token|credentials?)|api key (?:is )?(?:invalid|expired|revoked|rejected)|bad (?:api )?key|authentication failed|auth(?:entication)? (?:error|rejected|denied)|failed to authenticate|unauthorized|unauthenticated|forbidden|access denied|permission denied|not authorized|revoked|expired)\b/i
 const statusLinePattern = /^(?:available models|loading\b|fetching\b|tip:|usage:|error:|warning:|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])/i
 
 export function resolveCursorCommand(profile: AdapterProfile, env: NodeJS.ProcessEnv = process.env): string {
-  if (profile.command) return profile.command
+  if (profile.command !== undefined) return profile.command
   const merged = mergeProbeEnv(env, profile.env)
   if (resolveExecutablePath("cursor-agent", merged)) return "cursor-agent"
   if (resolveExecutablePath("agent", merged)) return "agent"
@@ -25,6 +25,14 @@ function hasCursorApiKey(env: Record<string, string | undefined>): boolean {
     const value = env[key]
     return typeof value === "string" && value.trim().length > 0
   })
+}
+
+function isUnauthenticatedSessionOnly(text: string, payload: Record<string, unknown> | undefined): boolean {
+  if (rejectedAuthPattern.test(text)) return false
+  if (payload?.loggedIn === false || payload?.authenticated === false) {
+    return typeof payload.error !== "string" && typeof payload.code !== "string"
+  }
+  return noLoginPattern.test(text)
 }
 
 function cursorCapabilities(context: InvocationContext): { supportsForce: boolean; supportsTrust: boolean } {
@@ -70,45 +78,33 @@ export function parseCursorModels(lines: readonly string[]): DiscoveredModel[] {
   return models
 }
 
-const baseHealthCheck = healthCheck(resolveCursorCommand, ["status"], "cursor")
-
 export const cursorAdapter: OneshotCliAdapter = {
   kind: "cursor",
   command: "cursor-agent",
   capabilities: capabilities(),
   resolveCommand: resolveCursorCommand,
-  async checkHealth(profile: AdapterProfile, options: HealthCheckOptions = {}) {
-    let authText = ""
-    const result = await baseHealthCheck(profile, {
-      ...options,
-      onProbe(observation) {
-        if (observation.phase === "auth") authText = stripAnsi(observation.stdout + "\n" + observation.stderr)
-        options.onProbe?.(observation)
-      },
-    })
-    // Cursor CLI accepts GROK_BUILD_API_KEY and CURSOR_API_KEY without an interactive OAuth session.
-    if (result.status === "needs_auth" && !rejectedAuthPattern.test(authText)) {
-      const overrides = { ...profile.env, ...options.envOverrides }
-      let effectiveEnv: Record<string, string | undefined>
-      try {
-        effectiveEnv = options.isolation !== undefined
-          ? prepareIsolatedProfile(options.isolation, "cursor", overrides).env
-          : mergeProbeEnv(process.env, overrides)
-      } catch {
-        return { status: "unavailable", available: false, message: "CLI unavailable." }
+  checkHealth: healthCheck("cursor-agent", ["status"], "cursor", {
+    resolveCommand: resolveCursorCommand,
+    afterAuth({ auth, result, probeEnv }) {
+      // Cursor CLI accepts GROK_BUILD_API_KEY and CURSOR_API_KEY without an interactive OAuth session,
+      // but explicit credential/key rejections must remain needs_auth.
+      if (result.status === "needs_auth" && isUnauthenticatedSessionOnly(auth.text, auth.payload)) {
+        if (hasCursorApiKey(probeEnv())) return { status: "ready", available: true }
       }
-      if (hasCursorApiKey(effectiveEnv)) {
-        return { status: "ready", available: true, ...(result.version && { version: result.version }) }
-      }
-    }
-    return result
-  },
+      return result
+    },
+  }),
   listModels(profile, options = {}) {
     return runListModelsCommand(
       "cursor",
       profile,
       options,
-      commandEnv => ({ command: resolveCursorCommand(profile, commandEnv), args: ["models"] }),
+      commandEnv => ({
+        command: options.spawnTransport
+          ? (profile.command ?? cursorAdapter.command)
+          : resolveCursorCommand(profile, commandEnv),
+        args: ["models"],
+      }),
       parseCursorModels,
     )
   },

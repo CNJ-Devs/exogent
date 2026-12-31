@@ -52,7 +52,27 @@ export const opencodeAdapter: OneshotCliAdapter = {
   kind: "opencode",
   command: "opencode",
   capabilities: capabilities(["minimal", "low", "medium", "high", "xhigh", "max"]),
-  checkHealth: healthCheck("opencode", ["auth", "list"]),
+  checkHealth: healthCheck("opencode", ["auth", "list"], "opencode", {
+    async afterAuth({ command, cwd, profile, options, auth, result, probe, probeEnv, evaluate }) {
+      if (!result.available
+        || (!/\b0 credentials?\b/i.test(auth.text) && !/\bno authenticated integrations?\b/i.test(auth.text))) {
+        return result
+      }
+      const modelsArgs = ["models"]
+      if (!options.spawnTransport) {
+        const help = probeCliHelpSync(command, ["models", "--help"], {
+          commandArgs: profile.commandArgs, env: probeEnv(), cwd,
+        })
+        if (help && /(?:^|[\s,])--standalone\b/.test(help.text)) modelsArgs.push("--standalone")
+      }
+      const models = await probe("models", modelsArgs, modelsArgs.includes("--standalone") ? 10_000 : 5000)
+      if (models.exitCode !== 0 || models.stopped) return evaluate(models)
+      if (!/^(?!opencode\/)\S+\/\S+/m.test(models.text)) {
+        return { status: "needs_auth", available: false, message: "No provider configured." }
+      }
+      return result
+    },
+  }),
   listModels(profile, options = {}) {
     return runListModelsCommand(
       "opencode",

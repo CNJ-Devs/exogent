@@ -8,9 +8,10 @@ import type { DiscoveredModel, InvocationContext, OneshotCliAdapter } from "./ty
 
 const mode = { "read-only": "plan", "workspace-write": "auto", "danger-full-access": "auto" } as const
 const embeddedTierPattern = /-(none|low|medium|high|xhigh|max)$/i
-const statusLinePattern = /^(?:fetching|loading|available models|no models|usage:|error:|warning:|tip:)\b/i
+const statusLinePattern = /^(?:fetching|loading|available models|no models|usage:|error:|warning:|tip:|note:|info:)\b/i
+const cleanModelIdPattern = /^[a-z0-9][a-z0-9._:/-]*[a-z0-9]$/i
 
-function supportsSandbox(context: InvocationContext): boolean {
+function assertSandboxSupported(context: InvocationContext): void {
   let help = context.cliHelp
   if (help === undefined && !context.skipCliProbe) {
     const command = context.profile.command ?? antigravityAdapter.command
@@ -19,8 +20,12 @@ function supportsSandbox(context: InvocationContext): boolean {
       commandArgs: context.profile.commandArgs, env, cwd: context.cwd,
     })?.text
   }
-  if (help === undefined || !/(?:^|[\s,])--mode\b/.test(help)) return true
-  return /(?:^|[\s,])--sandbox\b/.test(help)
+  if (help === undefined || !/(?:^|[\s,])--mode\b/.test(help)) return
+  if (!/(?:^|[\s,])--sandbox\b/.test(help)) {
+    throw new UnsupportedCapabilityError(
+      "Antigravity CLI does not support --sandbox for headless workspace-write; upgrade agy CLI or explicitly choose read-only or danger-full-access.",
+    )
+  }
 }
 
 function stripEffortExtra(extraArgs: readonly string[] | undefined): readonly string[] | undefined {
@@ -50,19 +55,18 @@ export function parseAntigravityModels(lines: readonly string[]): DiscoveredMode
     if (tabIndex >= 0) {
       id = line.slice(0, tabIndex).trim()
       label = line.slice(tabIndex + 1).trim()
+      if (!cleanModelIdPattern.test(id)) continue
     } else {
-      const multiSpace = /^([a-z0-9][a-z0-9._:/-]*)\s{2,}(.+)$/i.exec(line)
-      const hyphenated = multiSpace ?? /^([a-z0-9][a-z0-9._:/-]*[-.:/][a-z0-9._:/-]*)\s+(.+)$/i.exec(line)
-      if (hyphenated) {
-        id = hyphenated[1]!
-        label = hyphenated[2]!.trim()
-      } else if (/^[a-z0-9][a-z0-9._:/-]*[-.:/][a-z0-9._:/-]*$/i.test(line)) {
-        id = line
-      } else {
-        continue
-      }
+      const candidate = /^(\S+)(?:\s+(.+))?$/.exec(line)
+      if (!candidate) continue
+      const token = candidate[1]!
+      const rest = candidate[2]?.trim() ?? ""
+      // Whitespace-separated fallback requires a structured model ID (never prose like "Note:" or "1.").
+      if (!cleanModelIdPattern.test(token) || !/[a-z]/i.test(token) || !/[-.:/]/.test(token)) continue
+      id = token
+      label = rest
     }
-    if (!id || /\s/.test(id) || seen.has(id)) continue
+    if (!id || seen.has(id)) continue
     seen.add(id)
     const tier = embeddedTierPattern.exec(id)?.[1]?.toLowerCase()
     models.push({
@@ -92,7 +96,10 @@ export const antigravityAdapter: OneshotCliAdapter = {
   buildInvocation(context) {
     const { profile, sandbox, model, effort, sessionId, turn, writeJson, isolated } = context
     const managed = ["--mode", mode[sandbox], "--output-format", outputFormat(profile)]
-    if (sandbox === "workspace-write" && supportsSandbox(context)) managed.push("--sandbox")
+    if (sandbox === "workspace-write") {
+      assertSandboxSupported(context)
+      managed.push("--sandbox")
+    }
     if (isolated) managed.push("--no-server", "--disable-slash-commands")
     if (sessionId) managed.push(...flagValue("--resume", sessionId))
     if (model) managed.push(...flagValue("--model", model))

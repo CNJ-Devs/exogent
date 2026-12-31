@@ -232,10 +232,11 @@ def create_isolated_sign_in_spec(adapter_or_kind, isolation: dict, profile: dict
         "cursor": ["login"], "antigravity": ["login"],
     }
     args = profile.get("signInArgs", defaults.get(adapter.kind))
-    if (not profile.get("command") and not adapter.command and adapter.kind != "cursor") or args is None:
+    explicit_command = profile.get("command")
+    if explicit_command == "" or (explicit_command is None and not adapter.command and adapter.kind != "cursor") or args is None:
         raise UnsupportedCapabilityError("signIn")
     prepared = _isolated_profile(isolation, adapter.kind, profile.get("env", {}), False)
-    command = profile.get("command") or adapter.resolve_command(profile, prepared["env"])
+    command = explicit_command if explicit_command is not None else adapter.resolve_command(profile, prepared["env"])
     if not command:
         raise UnsupportedCapabilityError("signIn")
     return {**prepared, "command": command, "args": [*profile.get("commandArgs", []), *args],

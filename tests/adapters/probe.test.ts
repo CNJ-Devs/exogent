@@ -111,4 +111,30 @@ describe("provider-agnostic CLI help probe", () => {
     writeFileSync(slow, "setTimeout(() => process.stdout.write('late'), 5000)")
     expect(probeCliHelpSync(process.execPath, ["--help"], { commandArgs: [slow], timeoutMs: 80 })).toBeUndefined()
   })
+
+  it("isolates relative command and script cache keys across distinct working directories", () => {
+    const root = makeTempDir()
+    const wsA = join(root, "ws-a")
+    const wsB = join(root, "ws-b")
+    mkdirSync(join(wsA, "bin"), { recursive: true })
+    mkdirSync(join(wsB, "bin"), { recursive: true })
+
+    writeFileSync(join(wsA, "bin", "cli.mjs"), 'process.stdout.write("help-from-ws-a")')
+    writeFileSync(join(wsB, "bin", "cli.mjs"), 'process.stdout.write("help-from-ws-b")')
+    const binA = join(wsA, "bin", "tool")
+    const binB = join(wsB, "bin", "tool")
+    writeFileSync(binA, "#!/bin/sh\necho tool-a\n")
+    writeFileSync(binB, "#!/bin/sh\necho tool-b\n")
+    if (process.platform !== "win32") {
+      chmodSync(binA, 0o755)
+      chmodSync(binB, 0o755)
+    }
+
+    expect(resolveExecutablePath("./bin/tool", {}, wsA)).toBe(binA)
+    expect(resolveExecutablePath("./bin/tool", {}, wsB)).toBe(binB)
+    expect(probeCliHelpSync(process.execPath, ["--help"], { commandArgs: ["./bin/cli.mjs"], cwd: wsA })?.text)
+      .toBe("help-from-ws-a")
+    expect(probeCliHelpSync(process.execPath, ["--help"], { commandArgs: ["./bin/cli.mjs"], cwd: wsB })?.text)
+      .toBe("help-from-ws-b")
+  })
 })

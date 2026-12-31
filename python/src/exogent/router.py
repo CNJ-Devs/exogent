@@ -97,24 +97,32 @@ def _candidates(agent, adapter, config):
     servers = options.get("attachMcpServers", [])
     if len({s["name"] for s in servers}) != len(servers):
         raise TypeError("Duplicate MCP server name")
-    command = profile.get("command")
-    if not command and adapter is not None:
+    if profile.get("command") is not None:
+        command = profile["command"]
+    elif adapter is not None:
         resolve_cmd = getattr(adapter, "resolve_command", None)
-        if callable(resolve_cmd):
+        # Never probe the host PATH to rewrite the command when a custom spawnTransport owns execution.
+        if config.get("spawnTransport") is None and callable(resolve_cmd):
             isolation = config.get("isolation")
-            clear_env = (
-                isinstance(isolation, dict)
-                and isinstance(isolation.get("baseEnvKeys"), list)
-                and not any(k.upper() == "PATH" for k in isolation["baseEnvKeys"])
+            has_path_key = lambda keys: isinstance(keys, list) and any(
+                isinstance(k, str) and k.upper() == "PATH" for k in keys
+            )
+            inherits_host_path = (
+                not isinstance(isolation, dict)
+                or "baseEnvKeys" not in isolation
+                or has_path_key(isolation.get("baseEnvKeys"))
+                or has_path_key(isolation.get("envAllowlist"))
             )
             env_overrides = {
                 **(isolation.get("envOverrides", {}) if isinstance(isolation, dict) else {}),
                 **profile.get("env", {}),
                 **config.get("envOverrides", {}),
             }
-            command = resolve_cmd(profile, merge_probe_env(None, env_overrides, clear_env))
+            command = resolve_cmd(profile, merge_probe_env(None, env_overrides, not inherits_host_path))
         else:
             command = getattr(adapter, "command", None)
+    else:
+        command = None
     unavailable = None
 
     def eligible(route, caps, launch):

@@ -13,7 +13,9 @@ export function createIsolatedSignInSpec(adapterOrKind: string | OneshotCliAdapt
   profile: AdapterProfile = {}): IsolatedSignInSpec {
   const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
   const args = profile.signInArgs ?? commands.get(adapter.kind)
-  if ((!profile.command && !adapter.command && !adapter.resolveCommand) || !args) throw new UnsupportedCapabilityError("signIn")
+  if (profile.command === "" || (profile.command === undefined && !adapter.command && !adapter.resolveCommand) || !args) {
+    throw new UnsupportedCapabilityError("signIn")
+  }
   const prepared = isolatedProfile(isolation, adapter.kind, profile.env, false)
   const command = profile.command ?? adapter.resolveCommand?.(profile, prepared.env) ?? adapter.command
   if (!command) throw new UnsupportedCapabilityError("signIn")

@@ -165,13 +165,19 @@ def _parse_claude_permission_choices(help_text):
     return choices or None
 
 
+def _explicit_command(profile, default):
+    if profile and profile.get("command") is not None:
+        return profile["command"]
+    return default
+
+
 def _claude_headless_permission_mode(ctx):
     sandbox = ctx["sandbox"]
     if sandbox == "read-only":
         return "plan"
     if sandbox == "danger-full-access":
         return "bypassPermissions"
-    command = ctx["profile"].get("command") or "claude"
+    command = _explicit_command(ctx["profile"], "claude")
     help_text = _probe_help(ctx, command, ["--help"])
     choices = _parse_claude_permission_choices(help_text) if help_text is not None else None
     if choices is not None and "auto" not in choices:
@@ -236,12 +242,16 @@ _AGY_MODE = {"read-only": "plan", "workspace-write": "auto", "danger-full-access
 _AGY_EMBEDDED_TIER = re.compile(r"-(none|low|medium|high|xhigh|max)$", re.I)
 
 
-def _antigravity_supports_sandbox(ctx):
-    command = ctx["profile"].get("command") or "agy"
+def _assert_antigravity_sandbox(ctx):
+    command = _explicit_command(ctx["profile"], "agy")
     help_text = _probe_help(ctx, command, ["--help"])
     if help_text is None or not re.search(r"(?:^|[\s,])--mode\b", help_text):
-        return True
-    return re.search(r"(?:^|[\s,])--sandbox\b", help_text) is not None
+        return
+    if re.search(r"(?:^|[\s,])--sandbox\b", help_text) is None:
+        raise UnsupportedCapabilityError(
+            "Antigravity CLI does not support --sandbox for headless workspace-write; "
+            "upgrade agy CLI or explicitly choose read-only or danger-full-access."
+        )
 
 
 def _strip_effort_extra(extra_args):
@@ -268,7 +278,8 @@ def _antigravity(ctx):
     profile, turn = ctx["profile"], ctx["turn"]
     sandbox = ctx["sandbox"]
     managed = ["--mode", _AGY_MODE[sandbox], "--output-format", _format(profile)]
-    if sandbox == "workspace-write" and _antigravity_supports_sandbox(ctx):
+    if sandbox == "workspace-write":
+        _assert_antigravity_sandbox(ctx)
         managed.append("--sandbox")
     if ctx.get("isolated"):
         managed += ["--no-server", "--disable-slash-commands"]
@@ -307,7 +318,7 @@ def _antigravity(ctx):
 # ---------------------------------------------------------------------------
 
 def _opencode_run_capabilities(ctx):
-    command = ctx["profile"].get("command") or "opencode"
+    command = _explicit_command(ctx["profile"], "opencode")
     help_text = _probe_help(ctx, command, ["run", "--help"])
     has_help = (
         help_text is not None
@@ -366,7 +377,7 @@ def _opencode(ctx):
 # ---------------------------------------------------------------------------
 
 def resolve_cursor_command(profile, env=None):
-    if profile and profile.get("command"):
+    if profile and profile.get("command") is not None:
         return profile["command"]
     merged = merge_probe_env(env, profile.get("env") if profile else None)
     if resolve_executable_path("cursor-agent", merged):

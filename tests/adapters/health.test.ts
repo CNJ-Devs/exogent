@@ -1,8 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { clearCliHelpCache, getBuiltinAdapter, type HealthProbeObservation } from "../../src/adapters/index.js"
+import type { SpawnTransport } from "../../src/process/index.js"
 import { fake, kinds } from "./helpers.js"
 
 const tempDirs: string[] = []
@@ -131,15 +132,51 @@ describe("read-only health probes", () => {
     expect(result).toEqual({ status: "ready", available: true, version: "2.7.0" })
   })
 
-  it("recognizes GROK_BUILD_API_KEY and CURSOR_API_KEY for Cursor without overriding explicit 401 failures", async () => {
+  it("recognizes GROK_BUILD_API_KEY and CURSOR_API_KEY for Cursor without overriding explicit auth rejections", async () => {
     const notLoggedIn = JSON.stringify({ "--version": version, status: { stderr: "Not logged in" } })
-    const rejected = JSON.stringify({ "--version": version, status: { code: 1, stderr: "HTTP 401 Invalid API key" } })
+    const rejections = [
+      { code: 1, stderr: "HTTP 401 Invalid API key" },
+      { code: 1, stderr: "API key is invalid" },
+      { code: 1, stderr: "Authentication failed: bad key" },
+      { code: 1, stderr: "Invalid credentials" },
+      { code: 1, stderr: "Token revoked" },
+      { code: 1, stderr: "HTTP 403 Forbidden" },
+      { code: 1, stderr: "Token has expired" },
+      { code: 1, stderr: "Unauthorized" },
+    ]
     for (const key of ["CURSOR_API_KEY", "GROK_BUILD_API_KEY"] as const) {
       expect(await getBuiltinAdapter("cursor").checkHealth({ ...fake, env: { PROBES: notLoggedIn, [key]: "sk-test" } }))
         .toEqual({ status: "ready", available: true, version: "v1.2.3" })
-      expect(await getBuiltinAdapter("cursor").checkHealth({ ...fake, env: { PROBES: rejected, [key]: "sk-bad" } }))
-        .toMatchObject({ status: "needs_auth", available: false })
+      for (const failure of rejections) {
+        const PROBES = JSON.stringify({ "--version": version, status: failure })
+        const result = await getBuiltinAdapter("cursor").checkHealth({ ...fake, env: { PROBES, [key]: "sk-bad" } })
+        expect(result.available).toBe(false)
+      }
     }
+    expect(await getBuiltinAdapter("cursor").checkHealth({ command: "" })).toMatchObject({
+      status: "unavailable", available: false,
+    })
+
+    // Under spawnTransport, checkHealth must not inspect host PATH to rewrite cursor-agent to agent.
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "exogent-cursor-path-")))
+    tempDirs.push(dir)
+    const agentBin = join(dir, "agent")
+    writeFileSync(agentBin, "#!/bin/sh\necho ok\n")
+    if (process.platform !== "win32") chmodSync(agentBin, 0o755)
+    vi.stubEnv("PATH", dir)
+    const seen: string[] = []
+    const transport: SpawnTransport = (spec, launch) => {
+      seen.push(spec.command)
+      return launch({
+        command: process.execPath,
+        args: [...fake.commandArgs!, ...(spec.args ?? [])],
+        cwd: spec.cwd,
+        envOverrides: { PROBES: JSON.stringify({ "--version": version, status: { stdout: "Logged in" } }) },
+      })
+    }
+    const res = await getBuiltinAdapter("cursor").checkHealth({}, { spawnTransport: transport })
+    expect(res).toEqual({ status: "ready", available: true, version: "v1.2.3" })
+    expect(seen).toEqual(["cursor-agent", "cursor-agent"])
   })
 
   it("preserves availability failures separately from auth failures", async () => {

@@ -164,13 +164,22 @@ export function createSession(adapterOrKind: OneshotCliAdapter | string, input: 
   if (interactive && onlyOneshot) throw new UnsupportedCapabilityError(interactive)
   const canAttach = !options.attachMcpServers?.length || adapter?.supportsMcp
   const resolveProfileCommand = (): string | undefined => {
-    if (profile.command) return profile.command
+    if (profile.command !== undefined) return profile.command
     if (!adapter) return undefined
-    if (!adapter.resolveCommand) return adapter.command
-    const clearEnv = config.isolation !== undefined
-      && Array.isArray(config.isolation.baseEnvKeys)
-      && !config.isolation.baseEnvKeys.some(key => key.toUpperCase() === "PATH")
-    const env = mergeProbeEnv(process.env, { ...config.isolation?.envOverrides, ...profile.env, ...config.envOverrides }, clearEnv)
+    // Never probe the host PATH to rewrite the command when a custom spawnTransport owns execution.
+    if (config.spawnTransport || !adapter.resolveCommand) return adapter.command
+    const isolation = config.isolation
+    const hasPathKey = (keys: unknown) => Array.isArray(keys)
+      && keys.some(key => typeof key === "string" && key.toUpperCase() === "PATH")
+    const inheritsHostPath = isolation === undefined
+      || isolation.baseEnvKeys === undefined
+      || hasPathKey(isolation.baseEnvKeys)
+      || hasPathKey(isolation.envAllowlist)
+    const env = mergeProbeEnv(
+      process.env,
+      { ...isolation?.envOverrides, ...profile.env, ...config.envOverrides },
+      !inheritsHostPath,
+    )
     return adapter.resolveCommand(profile, env)
   }
   const resolvedCommand = resolveProfileCommand()

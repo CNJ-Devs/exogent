@@ -27,6 +27,11 @@ describe("dynamic CLI model discovery (#30)", () => {
     const raw = [
       "\x1b[2mFetching available models...\x1b[0m",
       "",
+      "Note: using default account",
+      "Info:  cached model catalog",
+      "1. gemini-4-neon-high",
+      "1.2  release notes",
+      "Warning:  quota low",
       "gemini-4-neon-high\tGemini Neon (High)",
       "gemini-4-neon-xhigh\tGemini Neon (XHigh)",
       "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
@@ -147,6 +152,11 @@ describe("dynamic CLI model discovery (#30)", () => {
     expect(isolatedResult).toEqual({
       supported: true,
       models: [{ id: "gemini-4-neon-high", label: "Gemini Neon (High)", efforts: ["high"] }],
+    })
+
+    // Explicit empty command fails cleanly without falling back to default binary.
+    expect(await listModels("cursor", { command: "" })).toEqual({
+      supported: true, models: [], reason: "CLI unavailable.",
     })
 
     // Invalid timeout throws RangeError.

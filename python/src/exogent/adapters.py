@@ -25,12 +25,23 @@ from .core import (
 _DEFAULT_LIST_MODELS_TIMEOUT_MS = 10_000
 _LIST_MODELS_OUTPUT_LIMIT = 512 * 1024
 _CURSOR_API_KEY_VARS = ("CURSOR_API_KEY", "GROK_BUILD_API_KEY")
+_CURSOR_NO_LOGIN = re.compile(
+    r"\b(?:not (?:logged in|authenticated)|(?:log ?in|sign in) required|please (?:run /?login|log ?in|sign in))\b",
+    re.I,
+)
 _CURSOR_REJECTED_AUTH = re.compile(
-    r"\b(?:401|invalid api key|unauthorized|unauthenticated|expired (?:token|credentials)|token (?:has )?expired)\b",
+    r"\b(?:http\s*40[13]|401|403|invalid (?:api )?(?:key|token|credentials?)|"
+    r"api key (?:is )?(?:invalid|expired|revoked|rejected)|bad (?:api )?key|"
+    r"authentication failed|auth(?:entication)? (?:error|rejected|denied)|failed to authenticate|"
+    r"unauthorized|unauthenticated|forbidden|access denied|permission denied|not authorized|revoked|expired)\b",
     re.I,
 )
 _AGY_EMBEDDED_TIER = re.compile(r"-(none|low|medium|high|xhigh|max)$", re.I)
-_AGY_STATUS_LINE = re.compile(r"^(?:fetching|loading|available models|no models|usage:|error:|warning:|tip:)\b", re.I)
+_AGY_STATUS_LINE = re.compile(
+    r"^(?:fetching|loading|available models|no models|usage:|error:|warning:|tip:|note:|info:)\b",
+    re.I,
+)
+_AGY_CLEAN_MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9._:/-]*[a-z0-9]$", re.I)
 _CURSOR_STATUS_LINE = re.compile(r"^(?:available models|loading\b|fetching\b|tip:|usage:|error:|warning:|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏])", re.I)
 
 
@@ -44,18 +55,20 @@ def parse_antigravity_models(lines):
         if "\t" in line:
             left, right = line.split("\t", 1)
             model_id, label = left.strip(), right.strip()
-        else:
-            match = (
-                re.match(r"^([a-z0-9][a-z0-9._:/-]*)\s{2,}(.+)$", line, re.I)
-                or re.match(r"^([a-z0-9][a-z0-9._:/-]*[-.:/][a-z0-9._:/-]*)\s+(.+)$", line, re.I)
-            )
-            if match:
-                model_id, label = match.group(1), match.group(2).strip()
-            elif re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*[-.:/][a-z0-9._:/-]*", line, re.I):
-                model_id = line
-            else:
+            if not _AGY_CLEAN_MODEL_ID.fullmatch(model_id):
                 continue
-        if not model_id or re.search(r"\s", model_id) or model_id in seen:
+        else:
+            match = re.match(r"^(\S+)(?:\s+(.+))?$", line)
+            if not match:
+                continue
+            token, rest = match.group(1), (match.group(2) or "").strip()
+            # Whitespace-separated fallback requires a structured model ID (never prose like "Note:" or "1.").
+            if (not _AGY_CLEAN_MODEL_ID.fullmatch(token)
+                    or not re.search(r"[a-z]", token, re.I)
+                    or not re.search(r"[-.:/]", token)):
+                continue
+            model_id, label = token, rest
+        if not model_id or model_id in seen:
             continue
         seen.add(model_id)
         entry = {"id": model_id}
@@ -127,7 +140,7 @@ class Adapter:
 
     def resolve_command(self, profile=None, env=None) -> str:
         profile = profile or {}
-        if profile.get("command"):
+        if profile.get("command") is not None:
             return profile["command"]
         if self.kind == "cursor":
             return resolve_cursor_command(profile, env)
@@ -282,16 +295,66 @@ def _has_cursor_api_key(env):
     return any(isinstance(env.get(key), str) and env[key].strip() for key in _CURSOR_API_KEY_VARS)
 
 
+def _cursor_unauthenticated_session_only(text, payload):
+    if _CURSOR_REJECTED_AUTH.search(text):
+        return False
+    if isinstance(payload, dict) and (payload.get("loggedIn") is False or payload.get("authenticated") is False):
+        return not isinstance(payload.get("error"), str) and not isinstance(payload.get("code"), str)
+    return _CURSOR_NO_LOGIN.search(text) is not None
+
+
+async def _after_auth_cursor(auth, status, probe_env, **_unused):
+    if status["status"] == "needs_auth" and _cursor_unauthenticated_session_only(auth["text"], auth.get("payload")):
+        if _has_cursor_api_key(probe_env()):
+            return {"status": "ready", "available": True}
+    return status
+
+
+async def _after_auth_opencode(command, cwd, profile, options, auth, status, probe, probe_env, **_unused):
+    if not status["available"] or not (
+        re.search(r"\b0 credentials?\b", auth["text"], re.I)
+        or re.search(r"\bno authenticated integrations?\b", auth["text"], re.I)
+    ):
+        return status
+    models_args = ["models"]
+    if not options.get("spawnTransport"):
+        help_result = probe_cli_help_sync(
+            command, ["models", "--help"],
+            command_args=profile.get("commandArgs", ()), env=probe_env(), cwd=cwd,
+        )
+        if help_result and re.search(r"(?:^|[\s,])--standalone\b", help_result["text"]):
+            models_args.append("--standalone")
+    models = await probe("models", models_args, 10_000 if "--standalone" in models_args else 5000)
+    if models["exitCode"] != 0 or models["stopped"]:
+        return _probe_status(models)
+    if not re.search(r"^(?!opencode/)\S+/\S+", models["text"], re.M):
+        return {"status": "needs_auth", "available": False, "message": "No provider configured."}
+    return status
+
+
+_AFTER_AUTH = {"cursor": _after_auth_cursor, "opencode": _after_auth_opencode}
+
+
+def _resolve_adapter_command(adapter, profile, options, command_env):
+    if profile.get("command") is not None:
+        return profile["command"]
+    # Never probe the host PATH to rewrite the command when a custom spawnTransport owns execution.
+    if options.get("spawnTransport") is not None:
+        return adapter.command
+    return adapter.resolve_command(profile, command_env)
+
+
 async def _check_health(adapter, profile, options):
     from ._cli import run_cli
     from .isolation import launch_environment
 
-    if not profile.get("command") and not adapter.command and adapter.kind != "cursor":
+    explicit_command = profile.get("command")
+    if explicit_command == "" or (explicit_command is None and not adapter.command and adapter.kind != "cursor"):
         return _unavailable()
     prepare = launch_environment(adapter.kind, profile, options)
     prepared_initial = prepare()
     command_env = merge_probe_env(None, prepared_initial.get("envOverrides"), bool(prepared_initial.get("clearEnv")))
-    command = profile.get("command") or adapter.resolve_command(profile, command_env)
+    command = _resolve_adapter_command(adapter, profile, options, command_env)
     if not command:
         return _unavailable()
     cwd = options["isolation"]["profileDir"] if options.get("isolation") else os.getcwd()
@@ -309,6 +372,10 @@ async def _check_health(adapter, profile, options):
         result["text"] = strip_ansi(raw).strip()
         return result
 
+    def probe_env():
+        prepared = prepare()
+        return merge_probe_env(None, prepared.get("envOverrides"), bool(prepared.get("clearEnv")))
+
     try:
         version_probe = await probe("version", profile.get("healthcheckArgs", ["--version"]))
         status = _probe_status(version_probe)
@@ -318,28 +385,12 @@ async def _check_health(adapter, profile, options):
         if adapter.auth_args:
             auth = await probe("auth", adapter.auth_args)
             status = _probe_status(auth, adapter.command)
-            if adapter.kind == "cursor" and status["status"] == "needs_auth" and not _CURSOR_REJECTED_AUTH.search(auth["text"]):
-                if _has_cursor_api_key(command_env):
-                    status = {"status": "ready", "available": True}
-            if adapter.kind == "opencode" and status["available"] and (
-                re.search(r"\b0 credentials?\b", auth["text"], re.I)
-                or re.search(r"\bno authenticated integrations?\b", auth["text"], re.I)
-            ):
-                models_args = ["models"]
-                if not options.get("spawnTransport"):
-                    prepared = prepare()
-                    help_env = merge_probe_env(None, prepared.get("envOverrides"), bool(prepared.get("clearEnv")))
-                    help_result = probe_cli_help_sync(
-                        command, ["models", "--help"],
-                        command_args=profile.get("commandArgs", ()), env=help_env, cwd=cwd,
-                    )
-                    if help_result and re.search(r"(?:^|[\s,])--standalone\b", help_result["text"]):
-                        models_args.append("--standalone")
-                models = await probe("models", models_args, 10_000 if "--standalone" in models_args else 5000)
-                if models["exitCode"] != 0 or models["stopped"]:
-                    status = _probe_status(models)
-                elif not re.search(r"^(?!opencode/)\S+/\S+", models["text"], re.M):
-                    status = {"status": "needs_auth", "available": False, "message": "No provider configured."}
+            hook = _AFTER_AUTH.get(adapter.kind)
+            if hook is not None:
+                status = await hook(
+                    command=command, cwd=cwd, profile=profile, options=options,
+                    auth=auth, status=status, probe=probe, probe_env=probe_env,
+                )
         if version:
             status["version"] = version[0]
         return status
@@ -369,7 +420,7 @@ async def _list_models(adapter, profile, options):
     cwd = options["isolation"]["profileDir"] if options.get("isolation") else os.getcwd()
     prepared = prepare()
     command_env = merge_probe_env(None, prepared.get("envOverrides"), bool(prepared.get("clearEnv")))
-    command = profile.get("command") or adapter.resolve_command(profile, command_env)
+    command = _resolve_adapter_command(adapter, profile, options, command_env)
     if not command:
         return {"supported": True, "models": [], "reason": "CLI unavailable."}
 

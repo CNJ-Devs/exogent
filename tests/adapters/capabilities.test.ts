@@ -1,13 +1,16 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { claudeStreamArgs } from "../../src/adapters/claude.js"
 import {
-  antigravityAdapter, claudeAdapter, clearCliHelpCache, cursorAdapter,
+  antigravityAdapter, claudeAdapter, clearCliHelpCache, createOneshotSession, cursorAdapter,
   opencodeAdapter, type InvocationContext,
 } from "../../src/adapters/index.js"
 import { UnsupportedCapabilityError } from "../../src/core/index.js"
+import type { SpawnTransport } from "../../src/process/index.js"
+import { createSession } from "../../src/session/index.js"
+import { fake } from "./helpers.js"
 
 const tempDirs: string[] = []
 
@@ -19,6 +22,7 @@ function makeTempDir(): string {
 
 afterEach(() => {
   clearCliHelpCache()
+  vi.unstubAllEnvs()
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
 })
 
@@ -130,15 +134,18 @@ describe("per-provider headless permissions and multi-version capability probing
       expect(wsUnprobed.args[wsUnprobed.args.indexOf("--mode") + 1]).toBe("auto")
       expect(wsUnprobed.args).toContain("--sandbox")
 
-      const wsLegacy = antigravityAdapter.buildInvocation(ctx({ sandbox: "workspace-write", cliHelp: agyLegacyHelp }))
-      expect(wsLegacy.args).toEqual(["chat", "--mode", "auto", "--output-format", "stream-json", "--print=fix tests"])
-      expect(wsLegacy.args).not.toContain("--sandbox")
+      expect(() => antigravityAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write", cliHelp: agyLegacyHelp,
+      }))).toThrow(UnsupportedCapabilityError)
+      expect(() => antigravityAdapter.buildInvocation(ctx({
+        sandbox: "workspace-write", cliHelp: agyLegacyHelp,
+      }))).toThrow(/does not support --sandbox/i)
 
-      const danger = antigravityAdapter.buildInvocation(ctx({ sandbox: "danger-full-access", cliHelp: agyModernHelp }))
+      const danger = antigravityAdapter.buildInvocation(ctx({ sandbox: "danger-full-access", cliHelp: agyLegacyHelp }))
       expect(danger.args).toEqual(["chat", "--mode", "auto", "--output-format", "stream-json", "--print=fix tests"])
       expect(danger.args).not.toContain("--sandbox")
 
-      const ro = antigravityAdapter.buildInvocation(ctx({ sandbox: "read-only", cliHelp: agyModernHelp }))
+      const ro = antigravityAdapter.buildInvocation(ctx({ sandbox: "read-only", cliHelp: agyLegacyHelp }))
       expect(ro.args).toEqual(["chat", "--mode", "plan", "--output-format", "stream-json", "--print=fix tests"])
       expect(ro.args).not.toContain("--sandbox")
 
@@ -265,8 +272,50 @@ describe("per-provider headless permissions and multi-version capability probing
       expect(cursorAdapter.resolveCommand!({}, { PATH: onlyAgentDir })).toBe("agent")
       expect(cursorAdapter.resolveCommand!({}, { PATH: emptyDir })).toBe("cursor-agent")
       expect(cursorAdapter.resolveCommand!({ command: "/custom/agent" }, { PATH: onlyAgentDir })).toBe("/custom/agent")
+      expect(cursorAdapter.resolveCommand!({ command: "" }, { PATH: onlyAgentDir })).toBe("")
       expect(cursorAdapter.resolveCommand!({ env: { PATH: [emptyDir, onlyAgentDir].join(delimiter) } }, { PATH: emptyDir }))
         .toBe("agent")
+    })
+
+    it("keeps cursor-agent under spawnTransport and respects isolated envAllowlist PATH in router", async () => {
+      const root = makeTempDir()
+      const onlyAgentDir = join(root, "only-agent")
+      mkdirSync(onlyAgentDir)
+      const agentBin = join(onlyAgentDir, "agent")
+      writeFileSync(agentBin, "#!/bin/sh\necho ok\n")
+      if (process.platform !== "win32") chmodSync(agentBin, 0o755)
+      vi.stubEnv("PATH", onlyAgentDir)
+
+      let seenCommand = ""
+      const transport: SpawnTransport = (spec, launch) => {
+        seenCommand = spec.command
+        return launch({
+          command: process.execPath,
+          args: fake.commandArgs!,
+          cwd: spec.cwd,
+          envOverrides: { STDOUT: JSON.stringify({ result: "ok" }) + "\n" },
+        })
+      }
+      const oneshot = createOneshotSession(cursorAdapter, {
+        profile: {},
+        cwd: root,
+        options: { executionMode: "oneshot", trustProfile: "external-sandbox" },
+        spawnTransport: transport,
+      })
+      await oneshot.sendTurn({ turnId: "t1", prompt: "hi" })
+      for await (const _ of oneshot) { /* drain */ }
+      expect(seenCommand).toBe("cursor-agent")
+
+      // Without spawnTransport, isolated envAllowlist: ["PATH"] propagates PATH into command resolution.
+      const profileDir = join(root, "iso-profile")
+      const session = createSession("cursor", {
+        profile: {},
+        cwd: root,
+        isolation: { profileDir, baseEnvKeys: [], envAllowlist: ["PATH"], isolatedKeychain: true },
+        options: { executionMode: "oneshot", trustProfile: "isolated-app" },
+      })
+      expect(session.route?.transport).toBe("oneshot")
+      await session.close()
     })
   })
 

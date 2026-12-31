@@ -46,11 +46,15 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
   if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 0x7fffffff)) {
     throw new RangeError("Invalid timeoutMs")
   }
-  if (!profile.command && !adapter.command && !adapter.resolveCommand) throw new TypeError("Missing CLI command")
+  if (profile.command === "" || (profile.command === undefined && !adapter.command && !adapter.resolveCommand)) {
+    throw new TypeError("Missing CLI command")
+  }
   const cwd = resolve(input.cwd)
   const environment = sessionEnvironment(adapter.kind, input, cwd)
   const commandEnv = mergeProbeEnv(process.env, environment.env, environment.clearEnv)
-  const command = profile.command ?? adapter.resolveCommand?.(profile, commandEnv) ?? adapter.command
+  // Never probe the host PATH to rewrite the command when a custom spawnTransport owns execution.
+  const command = profile.command
+    ?? (spawnTransport ? adapter.command : adapter.resolveCommand?.(profile, commandEnv) ?? adapter.command)
   if (!command) throw new TypeError("Missing CLI command")
   const controller = new AbortController()
   const events = new Readable({ objectMode: true, read() {} })
