@@ -54,6 +54,84 @@ export interface ListModelsResult {
   reason?: string
 }
 
+export type QuotaProbeStatus = "ok" | "needs_auth" | "unavailable" | "unsupported" | "error"
+
+export type QuotaProbeKind = "quota" | "plan_only" | "usage_stats" | "unsupported"
+
+export interface QuotaWindow {
+  id: string
+  label: string
+  group?: string
+  window?: string
+  usedPercent?: number
+  remainingPercent?: number
+  resetsAt?: string
+}
+
+export interface QuotaCredits {
+  hasCredits: boolean
+  unlimited: boolean
+  balance?: string
+}
+
+export interface QuotaUsageTokens {
+  input: number
+  output: number
+  reasoning?: number
+  cacheRead?: number
+  cacheWrite?: number
+  total: number
+}
+
+export interface QuotaUsageModel {
+  id: string
+  provider?: string
+  variant?: string
+  steps?: number
+  costUsd?: number
+  tokens?: QuotaUsageTokens
+}
+
+export interface QuotaUsageStats {
+  periodDays?: number
+  from?: string
+  to?: string
+  sessions?: number
+  prompts?: number
+  steps?: number
+  activeDays?: number
+  costUsd?: number
+  tokens?: QuotaUsageTokens
+  models?: readonly QuotaUsageModel[]
+}
+
+export interface QuotaProbeOptions extends LaunchOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+  /** Window in days for usage-statistics providers (defaults to 7). */
+  days?: number
+  /** Effective environment override for non-isolated probes. */
+  probeEnv?: NodeJS.ProcessEnv
+  /** Optional CLI help snapshot override (skips live help probing when provided). */
+  cliHelp?: string
+  /** Skip host-side CLI help probing (e.g. when launches run via a custom spawnTransport). */
+  skipCliProbe?: boolean
+}
+
+export interface QuotaProbeResult {
+  adapter: string
+  status: QuotaProbeStatus
+  kind: QuotaProbeKind
+  checkedAt: string
+  plan?: string
+  exhausted?: boolean
+  windows: readonly QuotaWindow[]
+  credits?: QuotaCredits
+  usageStats?: QuotaUsageStats
+  note?: string
+  error?: string
+}
+
 export interface HealthProbeObservation {
   phase: "version" | "auth" | "models"
   exitCode: number | null
@@ -157,4 +235,5 @@ export interface OneshotCliAdapter {
   readEvent?(record: Record<string, unknown>, sink: CliEventSink): boolean
   checkHealth(profile: AdapterProfile, options?: HealthCheckOptions): Promise<HealthCheckResult>
   listModels?(profile: AdapterProfile, options?: ListModelsOptions): Promise<ListModelsResult>
+  probeQuota?(profile: AdapterProfile, options?: QuotaProbeOptions): Promise<QuotaProbeResult>
 }

@@ -13,6 +13,12 @@ _ZERO_WIDTH = re.compile(r"[\u200B-\u200D\uFEFF]")
 _HELP_MAX_BYTES = 512 * 1024
 _DEFAULT_HELP_TIMEOUT_MS = 3000
 _MAX_CACHE_ENTRIES = 256
+_USAGE_OR_HELP_OUTPUT = re.compile(
+    r"\b(?:usage:|options:|flags:|commands:|unknown (?:sub)?command|unrecognized (?:sub)?command|"
+    r"invalid (?:sub)?command|no such (?:sub)?command|unknown (?:option|flag)|unrecognized arguments?|"
+    r"unsupported (?:option|flag))\b",
+    re.I,
+)
 
 _help_cache: dict[tuple, dict[str, str]] = {}
 
@@ -127,6 +133,60 @@ def _cache_key(
     return (command_path, st.st_mtime_ns, st.st_size, arg0_key, tuple(command_args), tuple(help_args))
 
 
+def probe_cli_help_outcome_sync(
+    command: str,
+    help_args: Sequence[str],
+    *,
+    command_args: Sequence[str] = (),
+    env: Mapping[str, str] | None = None,
+    cwd: str | None = None,
+    timeout_ms: int = _DEFAULT_HELP_TIMEOUT_MS,
+    cache_non_zero: bool = True,
+) -> dict[str, str]:
+    """Run a bounded, cached CLI help probe and distinguish timeouts/unavailability from empty failures."""
+    effective_env = dict(os.environ) if env is None else dict(env)
+    command_path = resolve_executable_path(command, effective_env, cwd)
+    if not command_path:
+        return {"status": "unavailable"}
+    key = _cache_key(command_path, command_args, help_args, cwd)
+    if key is None:
+        return {"status": "unavailable"}
+    cached = _help_cache.get(key)
+    if cached is not None:
+        return {"status": "ok", **cached}
+    effective_timeout_ms = timeout_ms if timeout_ms > 0 else _DEFAULT_HELP_TIMEOUT_MS
+    try:
+        proc = subprocess.run(
+            [command_path, *command_args, *help_args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=effective_timeout_ms / 1000,
+            env=effective_env,
+            cwd=cwd,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"status": "timed_out"}
+    except (OSError, subprocess.SubprocessError):
+        return {"status": "unavailable"}
+    stdout = (proc.stdout or b"")[:_HELP_MAX_BYTES].decode("utf-8", errors="replace")
+    stderr = (proc.stderr or b"")[:_HELP_MAX_BYTES].decode("utf-8", errors="replace")
+    combined = "\n".join(part for part in (stdout, stderr) if part)
+    text = strip_ansi(combined)
+    # Treat an empty non-zero exit (e.g. unknown probe) as unprobed instead of caching a failure.
+    if proc.returncode != 0 and not text.strip():
+        return {"status": "empty_failure"}
+    # Never cache transient non-zero runtime errors (e.g. ENOSPC) when strict help probing is requested.
+    if proc.returncode != 0 and not cache_non_zero and _USAGE_OR_HELP_OUTPUT.search(text) is None:
+        return {"status": "failed", "text": text}
+    entry = {"commandPath": command_path, "text": text}
+    if len(_help_cache) >= _MAX_CACHE_ENTRIES:
+        _help_cache.pop(next(iter(_help_cache)))
+    _help_cache[key] = entry
+    return {"status": "ok", **entry}
+
+
 def probe_cli_help_sync(
     command: str,
     help_args: Sequence[str],
@@ -137,41 +197,17 @@ def probe_cli_help_sync(
     timeout_ms: int = _DEFAULT_HELP_TIMEOUT_MS,
 ) -> dict[str, str] | None:
     """Run a bounded, cached CLI help probe. Returns None when the binary is absent or fails."""
-    effective_env = dict(os.environ) if env is None else dict(env)
-    command_path = resolve_executable_path(command, effective_env, cwd)
-    if not command_path:
+    outcome = probe_cli_help_outcome_sync(
+        command,
+        help_args,
+        command_args=command_args,
+        env=env,
+        cwd=cwd,
+        timeout_ms=timeout_ms,
+    )
+    if outcome["status"] != "ok":
         return None
-    key = _cache_key(command_path, command_args, help_args, cwd)
-    if key is None:
-        return None
-    cached = _help_cache.get(key)
-    if cached is not None:
-        return cached
-    try:
-        proc = subprocess.run(
-            [command_path, *command_args, *help_args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout_ms / 1000,
-            env=effective_env,
-            cwd=cwd,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    stdout = (proc.stdout or b"")[:_HELP_MAX_BYTES].decode("utf-8", errors="replace")
-    stderr = (proc.stderr or b"")[:_HELP_MAX_BYTES].decode("utf-8", errors="replace")
-    combined = "\n".join(part for part in (stdout, stderr) if part)
-    text = strip_ansi(combined)
-    # Treat an empty non-zero exit (e.g. unknown probe) as unprobed instead of caching a failure.
-    if proc.returncode != 0 and not text.strip():
-        return None
-    entry = {"commandPath": command_path, "text": text}
-    if len(_help_cache) >= _MAX_CACHE_ENTRIES:
-        _help_cache.pop(next(iter(_help_cache)))
-    _help_cache[key] = entry
-    return entry
+    return {"commandPath": outcome["commandPath"], "text": outcome["text"]}
 
 
 def clear_cli_help_cache() -> None:

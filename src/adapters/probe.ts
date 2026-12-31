@@ -14,12 +14,23 @@ export interface ProbeCliHelpOptions {
   env?: NodeJS.ProcessEnv | undefined
   cwd?: string | undefined
   timeoutMs?: number | undefined
+  /** When false, generic non-zero runtime errors (non-usage stderr) are neither cached nor treated as help output. */
+  cacheNonZero?: boolean | undefined
 }
 
 export interface ProbeCliHelpResult {
   commandPath: string
   text: string
 }
+
+export type ProbeCliHelpOutcome =
+  | { status: "ok"; commandPath: string; text: string }
+  | { status: "timed_out" }
+  | { status: "unavailable" }
+  | { status: "empty_failure" }
+  | { status: "failed"; text: string }
+
+const usageOrHelpOutputPattern = /\b(?:usage:|options:|flags:|commands:|unknown (?:sub)?command|unrecognized (?:sub)?command|invalid (?:sub)?command|no such (?:sub)?command|unknown (?:option|flag)|unrecognized arguments?|unsupported (?:option|flag))\b/i
 
 const helpCache = new Map<string, ProbeCliHelpResult>()
 
@@ -137,35 +148,47 @@ function cacheKeyFor(
   ].join("\0")
 }
 
-/** Run a bounded, cached CLI help probe. Returns undefined when the binary is absent or fails to spawn. */
-export function probeCliHelpSync(
+/** Run a bounded, cached CLI help probe and distinguish timeouts/unavailability from empty failures. */
+export function probeCliHelpOutcomeSync(
   command: string,
   helpArgs: readonly string[],
   options: ProbeCliHelpOptions = {},
-): ProbeCliHelpResult | undefined {
+): ProbeCliHelpOutcome {
   const env = options.env ?? process.env
   const commandPath = resolveExecutablePath(command, env, options.cwd)
-  if (!commandPath) return undefined
+  if (!commandPath) return { status: "unavailable" }
   const commandArgs = options.commandArgs ?? []
   const key = cacheKeyFor(commandPath, commandArgs, helpArgs, options.cwd)
-  if (!key) return undefined
+  if (!key) return { status: "unavailable" }
   const cached = helpCache.get(key)
-  if (cached) return cached
+  if (cached) return { status: "ok", ...cached }
 
+  const timeout = options.timeoutMs !== undefined && options.timeoutMs > 0
+    ? options.timeoutMs
+    : defaultHelpTimeoutMs
   const result = spawnSync(commandPath, [...commandArgs, ...helpArgs], {
     encoding: "utf8",
-    timeout: options.timeoutMs ?? defaultHelpTimeoutMs,
+    timeout,
+    killSignal: "SIGKILL",
     maxBuffer: helpMaxBuffer,
     stdio: ["ignore", "pipe", "pipe"],
     env,
     ...(options.cwd !== undefined && { cwd: options.cwd }),
     windowsHide: true,
   })
-  if (result.error || result.signal) return undefined
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code
+    return code === "ETIMEDOUT" ? { status: "timed_out" } : { status: "unavailable" }
+  }
+  if (result.signal) return { status: "unavailable" }
   const combined = [result.stdout ?? "", result.stderr ?? ""].filter(Boolean).join("\n")
   const text = stripAnsi(combined)
   // Treat an empty non-zero exit (e.g. unknown probe) as unprobed instead of caching an empty failure.
-  if (result.status !== 0 && !text.trim()) return undefined
+  if (result.status !== 0 && !text.trim()) return { status: "empty_failure" }
+  // Never cache transient non-zero runtime errors (e.g. ENOSPC) when strict help probing is requested.
+  if (result.status !== 0 && options.cacheNonZero === false && !usageOrHelpOutputPattern.test(text)) {
+    return { status: "failed", text }
+  }
 
   const entry: ProbeCliHelpResult = { commandPath, text }
   if (helpCache.size >= maxCacheEntries) {
@@ -173,7 +196,17 @@ export function probeCliHelpSync(
     if (oldest !== undefined) helpCache.delete(oldest)
   }
   helpCache.set(key, entry)
-  return entry
+  return { status: "ok", ...entry }
+}
+
+/** Run a bounded, cached CLI help probe. Returns undefined when the binary is absent or fails to spawn. */
+export function probeCliHelpSync(
+  command: string,
+  helpArgs: readonly string[],
+  options: ProbeCliHelpOptions = {},
+): ProbeCliHelpResult | undefined {
+  const outcome = probeCliHelpOutcomeSync(command, helpArgs, options)
+  return outcome.status === "ok" ? { commandPath: outcome.commandPath, text: outcome.text } : undefined
 }
 
 export function clearCliHelpCache(): void {

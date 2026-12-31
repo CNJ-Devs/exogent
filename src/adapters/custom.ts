@@ -2,6 +2,7 @@ import { deduplicateFlags, UnsupportedCapabilityError } from "../core/index.js"
 import { capabilities, flagValue, splitArgs } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
+import { quotaUnsupported, validateQuotaOptions } from "./quota.js"
 import type { AdapterProfile, OneshotCliAdapter } from "./types.js"
 
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
@@ -31,6 +32,10 @@ export const customAdapter: OneshotCliAdapter = {
   checkHealth: healthCheck(""),
   async listModels() {
     return { supported: false, models: [], reason: "Custom adapters do not define a standard model listing command." }
+  },
+  async probeQuota(_profile, options = {}) {
+    validateQuotaOptions(options)
+    return quotaUnsupported("custom", "Custom adapters do not define a standard quota command.")
   },
   readEvent: readMessage,
   buildInvocation({ profile, model, effort, cwd, sessionId, turn, writeJson }) {

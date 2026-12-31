@@ -1,10 +1,16 @@
-import { UnsupportedCapabilityError } from "../core/index.js"
+import { isObject } from "../core/errors.js"
+import { parseCliEnvelopes, UnsupportedCapabilityError } from "../core/index.js"
 import { runListModelsCommand } from "./child.js"
 import { capabilities, flags, flagValue, option, outputFormat, splitArgs, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
 import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
-import type { DiscoveredModel, InvocationContext, OneshotCliAdapter } from "./types.js"
+import {
+  classifyQuotaDiagnostic, complementPercent, isQuotaAborted, isUnknownSubcommandText,
+  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable,
+  quotaUnsupported, roundPercent, runQuotaCli, slugifyWindowId, validateQuotaOptions,
+} from "./quota.js"
+import type { DiscoveredModel, InvocationContext, OneshotCliAdapter, QuotaProbeResult, QuotaWindow } from "./types.js"
 
 const mode = { "read-only": "plan", "workspace-write": "auto", "danger-full-access": "auto" } as const
 const embeddedTierPattern = /-(none|low|medium|high|xhigh|max)$/i
@@ -78,6 +84,158 @@ export function parseAntigravityModels(lines: readonly string[]): DiscoveredMode
   return models
 }
 
+const agyUsageUnsupportedNote = "Antigravity CLI does not support the usage subcommand."
+
+function inferAntigravityWindow(label: string): string | undefined {
+  if (/five\s*hour|\b5h\b/i.test(label)) return "5h"
+  if (/weekly|\bweek\b/i.test(label)) return "weekly"
+  if (/monthly|\bmonth\b/i.test(label)) return "monthly"
+  if (/daily|\bday\b/i.test(label)) return "daily"
+  return undefined
+}
+
+function isAntigravityExhausted(entries: readonly { group: string | undefined; rawExhausted: boolean }[]): boolean | undefined {
+  if (!entries.length) return undefined
+  const byGroup = new Map<string, boolean>()
+  for (const entry of entries) {
+    const key = entry.group ?? "__default__"
+    byGroup.set(key, (byGroup.get(key) ?? false) || entry.rawExhausted)
+  }
+  return [...byGroup.values()].every(Boolean)
+}
+
+export function parseAntigravityQuotaText(rawText: string, checkedAt = nowIso()): QuotaProbeResult | undefined {
+  const windows: QuotaWindow[] = []
+  const exhaustionEntries: { group: string | undefined; rawExhausted: boolean }[] = []
+  const seenIds = new Set<string>()
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const afterCr = rawLine.includes("\r") ? rawLine.slice(rawLine.lastIndexOf("\r") + 1) : rawLine
+    const line = stripAnsi(afterCr).trim()
+    if (!line || /^quota:?$/i.test(line) || /^(?:fetching|loading)\b/i.test(line)) continue
+
+    const cols = line.includes("\t")
+      ? line.split("\t").map(part => part.trim())
+      : line.split(/\s{2,}/).map(part => part.trim())
+    const pctIndex = cols.findIndex(col => /^(\d+(?:\.\d+)?)\s*%$/.test(col))
+    if (pctIndex < 1 || pctIndex > 2) continue
+
+    const match = /^(\d+(?:\.\d+)?)\s*%$/.exec(cols[pctIndex]!)
+    if (!match) continue
+    const group = pctIndex === 2 ? nonEmptyString(cols[0]) : undefined
+    const label = nonEmptyString(cols[pctIndex - 1])
+    if (!label) continue
+    const resetsAt = nonEmptyString(cols[pctIndex + 1])
+
+    const rawNum = Number(match[1])
+    if (!Number.isFinite(rawNum)) continue
+    const pct = roundPercent(rawNum)
+    const isUsed = /\bused\b/i.test(label) && !/\bremaining\b/i.test(label)
+    const remainingPercent = isUsed ? complementPercent(pct) : pct
+    const usedPercent = isUsed ? pct : complementPercent(pct)
+    const rawExhausted = isUsed ? rawNum >= 100 : rawNum <= 0
+    const window = inferAntigravityWindow(label)
+    const baseId = slugifyWindowId(group, window ?? label)
+    let id = baseId
+    let suffix = 2
+    while (seenIds.has(id)) id = `${baseId}-${suffix++}`
+    seenIds.add(id)
+
+    windows.push({
+      id,
+      label,
+      ...(group !== undefined && { group }),
+      ...(window !== undefined && { window }),
+      usedPercent,
+      remainingPercent,
+      ...(resetsAt !== undefined && { resetsAt }),
+    })
+    exhaustionEntries.push({ group, rawExhausted })
+  }
+  if (!windows.length) return undefined
+  const exhausted = isAntigravityExhausted(exhaustionEntries)
+  return {
+    adapter: "antigravity",
+    status: "ok",
+    kind: "quota",
+    checkedAt,
+    ...(exhausted !== undefined && { exhausted }),
+    windows,
+  }
+}
+
+export function parseAntigravityQuotaJson(
+  payload: Record<string, unknown>,
+  checkedAt = nowIso(),
+): QuotaProbeResult | undefined {
+  if (typeof payload.status === "string" && payload.status.toUpperCase() === "ERROR") return undefined
+  const command = isObject(payload.command) ? payload.command : undefined
+  const data = command && isObject(command.data) ? command.data : undefined
+  const hasGroups = data !== undefined && "groups" in data
+  const groups = hasGroups && Array.isArray(data.groups) ? data.groups : undefined
+  if (hasGroups && !groups) return undefined
+
+  if (groups) {
+    const windows: QuotaWindow[] = []
+    const exhaustionEntries: { group: string | undefined; rawExhausted: boolean }[] = []
+    let malformed = false
+    for (const rawGroup of groups) {
+      if (!isObject(rawGroup)) {
+        malformed = true
+        continue
+      }
+      if (rawGroup.buckets !== undefined && !Array.isArray(rawGroup.buckets)) {
+        malformed = true
+        continue
+      }
+      const groupName = nonEmptyString(rawGroup.name)
+      const buckets = Array.isArray(rawGroup.buckets) ? rawGroup.buckets : []
+      for (const rawBucket of buckets) {
+        if (!isObject(rawBucket)) {
+          malformed = true
+          continue
+        }
+        const rawFraction = rawBucket.remaining_fraction
+        if (typeof rawFraction !== "number" || !Number.isFinite(rawFraction)) {
+          malformed = true
+          continue
+        }
+        const clampedFraction = Math.min(1, Math.max(0, rawFraction))
+        const remainingPercent = roundPercent(clampedFraction * 100)
+        const usedPercent = complementPercent(remainingPercent)
+        const window = nonEmptyString(rawBucket.window)
+        const label = nonEmptyString(rawBucket.name) ?? window ?? nonEmptyString(rawBucket.id) ?? "Quota"
+        const id = nonEmptyString(rawBucket.id) ?? slugifyWindowId(groupName, window ?? label)
+        const resetsAt = nonEmptyString(rawBucket.reset_time)
+        windows.push({
+          id,
+          label,
+          ...(groupName !== undefined && { group: groupName }),
+          ...(window !== undefined && { window }),
+          usedPercent,
+          remainingPercent,
+          ...(resetsAt !== undefined && { resetsAt }),
+        })
+        exhaustionEntries.push({ group: groupName, rawExhausted: rawFraction <= 0 })
+      }
+    }
+    if (malformed) return undefined
+    const exhausted = isAntigravityExhausted(exhaustionEntries)
+    return {
+      adapter: "antigravity",
+      status: "ok",
+      kind: "quota",
+      checkedAt,
+      ...(exhausted !== undefined && { exhausted }),
+      windows,
+    }
+  }
+
+  if (typeof payload.response === "string") {
+    return parseAntigravityQuotaText(payload.response, checkedAt)
+  }
+  return undefined
+}
+
 export const antigravityAdapter: OneshotCliAdapter = {
   kind: "antigravity",
   command: "agy",
@@ -92,6 +250,68 @@ export const antigravityAdapter: OneshotCliAdapter = {
       () => ({ command: profile.command ?? antigravityAdapter.command, args: ["models"] }),
       parseAntigravityModels,
     )
+  },
+  async probeQuota(profile, options = {}) {
+    validateQuotaOptions(options)
+    const checkedAt = nowIso()
+    if (isQuotaAborted(options)) return quotaError("antigravity", "quota", "Quota probe cancelled.", checkedAt)
+    const launch = prepareQuotaLaunch("antigravity", antigravityAdapter.command, profile, options)
+    if (!launch) return quotaUnavailable("antigravity", "quota", "CLI unavailable.", checkedAt)
+
+    const helpOutcome = probeQuotaHelp(launch, ["usage", "--help"], options)
+    if (helpOutcome.status === "timed_out") {
+      return quotaUnavailable("antigravity", "quota", "Quota probe timed out.", checkedAt)
+    }
+    if (helpOutcome.status === "unavailable") {
+      return quotaUnavailable("antigravity", "quota", "CLI unavailable.", checkedAt)
+    }
+    if (helpOutcome.status === "failed") {
+      return classifyQuotaDiagnostic("antigravity", "quota", helpOutcome.text, checkedAt)
+    }
+    let supportsJson = true
+    if (helpOutcome.status === "ok") {
+      const help = helpOutcome.text
+      const looksTopLevel = /(?:^|[\s,])--mode\b/.test(help)
+        && !/usage:\s*\S+\s+usage\b/i.test(help)
+        && !/\baccount quota\b/i.test(help)
+      if (isUnknownSubcommandText(help) || looksTopLevel) {
+        return quotaUnsupported("antigravity", agyUsageUnsupportedNote, checkedAt)
+      }
+      supportsJson = /(?:^|[\s,])--json\b/.test(help)
+    }
+    const args = supportsJson ? ["usage", "--json"] : ["usage"]
+
+    const exit = await runQuotaCli(launch, args, options)
+    if (exit.aborted) return quotaError("antigravity", "quota", "Quota probe cancelled.", checkedAt)
+    if (exit.timedOut) return quotaUnavailable("antigravity", "quota", "Quota probe timed out.", checkedAt)
+    if (exit.missingExecutable) return quotaUnavailable("antigravity", "quota", "CLI unavailable.", checkedAt)
+
+    const payload = parseCliEnvelopes(exit.stdout).at(-1)
+    if (payload) {
+      const parsed = parseAntigravityQuotaJson(payload, checkedAt)
+      if (parsed) return parsed
+      const isErrorEnvelope = typeof payload.status === "string" && payload.status.toUpperCase() === "ERROR"
+      const hasQuotaGroups = isObject(payload.command) && isObject(payload.command.data) && "groups" in payload.command.data
+      if (!isErrorEnvelope && hasQuotaGroups) {
+        return quotaError("antigravity", "quota", "Invalid executor response.", checkedAt)
+      }
+      const diagnostic = payload.response ?? payload.message ?? payload.error ?? payload
+      return classifyQuotaDiagnostic(
+        "antigravity", "quota", diagnostic, checkedAt, agyUsageUnsupportedNote,
+        exit.exitCode === 0 ? "Invalid executor response." : undefined,
+      )
+    }
+
+    if (exit.exitCode === 0) {
+      const parsedText = parseAntigravityQuotaText(exit.stdout, checkedAt)
+      if (parsedText) return parsedText
+    }
+
+    const combined = stripAnsi(exit.stdout + "\n" + exit.stderr).trim()
+    if (exit.exitCode === 0) {
+      return quotaError("antigravity", "quota", "Invalid executor response.", checkedAt)
+    }
+    return classifyQuotaDiagnostic("antigravity", "quota", combined, checkedAt, agyUsageUnsupportedNote)
   },
   buildInvocation(context) {
     const { profile, sandbox, model, effort, sessionId, turn, writeJson, isolated } = context

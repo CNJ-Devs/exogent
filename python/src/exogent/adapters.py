@@ -16,6 +16,13 @@ from ._probe import (
     clear_cli_help_cache, merge_probe_env, probe_cli_help_sync, resolve_executable_path,
     strip_ansi, strip_zero_width,
 )
+from ._quota import quota_unsupported, validate_quota_options
+from ._quota_adapters import QUOTA_PROBERS
+from ._quota_adapters.antigravity import parse_antigravity_quota_json, parse_antigravity_quota_text
+from ._quota_adapters.claude import parse_claude_auth_quota
+from ._quota_adapters.codex import parse_codex_rate_limits
+from ._quota_adapters.cursor import parse_cursor_quota_json, parse_cursor_quota_text
+from ._quota_adapters.opencode import parse_opencode_usage_stats
 from .contracts import AdapterCapabilities
 from .core import (
     classify_cli_error, failure, first_non_null, parse_cli_envelopes, recognize_cli_error,
@@ -200,6 +207,9 @@ class Adapter:
     async def list_models(self, profile=None, options=None):
         return await _list_models(self, profile or {}, options or {})
 
+    async def probe_quota(self, profile=None, options=None):
+        return await _probe_quota(self, profile or {}, options or {})
+
 
 _BUILTINS = (
     Adapter("codex", "codex", ("low", "medium", "high", "xhigh", "ultra", "persistent"),
@@ -233,6 +243,25 @@ async def list_models(adapter_or_kind, profile=None, options=None) -> dict:
     if not fn:
         return {"supported": False, "models": [], "reason": f"Adapter {adapter.kind} does not support model discovery."}
     return await fn(profile or {}, options or {})
+
+
+async def _probe_quota(adapter, profile, options) -> dict:
+    validate_quota_options(options)
+    prober = QUOTA_PROBERS.get(adapter.kind)
+    if prober is None:
+        return quota_unsupported(adapter.kind, f"Adapter {adapter.kind} does not support quota probing.")
+    return await prober(profile, options)
+
+
+async def probe_quota(adapter_or_kind, profile=None, options=None) -> dict:
+    """Probe subscription quota or usage telemetry using official read-only CLI commands or RPCs."""
+    opts = options or {}
+    validate_quota_options(opts)
+    adapter = get_builtin_adapter(adapter_or_kind) if isinstance(adapter_or_kind, str) else adapter_or_kind
+    fn = getattr(adapter, "probe_quota", None)
+    if not fn:
+        return quota_unsupported(adapter.kind, f"Adapter {adapter.kind} does not support quota probing.")
+    return await fn(profile or {}, opts)
 
 
 def _rejected(code, message):

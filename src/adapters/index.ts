@@ -4,8 +4,12 @@ import { codexAdapter } from "./codex.js"
 import { cursorAdapter } from "./cursor.js"
 import { customAdapter } from "./custom.js"
 import { opencodeAdapter } from "./opencode.js"
+import { quotaUnsupported, validateQuotaOptions } from "./quota.js"
 import { preflightWorkspace } from "./runtime.js"
-import type { AdapterProfile, ListModelsOptions, ListModelsResult, OneshotCliAdapter, PreflightInput, PreflightResult } from "./types.js"
+import type {
+  AdapterProfile, ListModelsOptions, ListModelsResult, OneshotCliAdapter,
+  PreflightInput, PreflightResult, QuotaProbeOptions, QuotaProbeResult,
+} from "./types.js"
 
 export * from "./types.js"
 export { extractUsage, readUsage } from "./usage.js"
@@ -42,6 +46,20 @@ export async function listModels(
     return { supported: false, models: [], reason: `Adapter ${adapter.kind} does not support model discovery.` }
   }
   return adapter.listModels(profile, options)
+}
+
+/** Probe subscription quota or usage telemetry using official read-only CLI commands or RPCs. */
+export async function probeQuota(
+  adapterOrKind: OneshotCliAdapter | string,
+  profile: AdapterProfile = {},
+  options: QuotaProbeOptions = {},
+): Promise<QuotaProbeResult> {
+  validateQuotaOptions(options)
+  const adapter = typeof adapterOrKind === "string" ? getBuiltinAdapter(adapterOrKind) : adapterOrKind
+  if (!adapter.probeQuota) {
+    return quotaUnsupported(adapter.kind, `Adapter ${adapter.kind} does not support quota probing.`)
+  }
+  return adapter.probeQuota(profile, options)
 }
 
 export function createAdapterRegistry(): Map<string, OneshotCliAdapter> {
