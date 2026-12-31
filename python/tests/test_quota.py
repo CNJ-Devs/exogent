@@ -182,6 +182,16 @@ async def _wait_until_dead(pid: int, timeout_s: float = 1.0) -> bool:
     return not _pid_alive(pid)
 
 
+async def _wait_for_file(path: Path, timeout_s: float = 2.0) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while loop.time() < deadline:
+        if path.exists():
+            return True
+        await asyncio.sleep(0.015)
+    return path.exists()
+
+
 class QuotaParserTests(unittest.TestCase):
     def test_antigravity_json_and_text_parsers(self):
         parsed = parse_antigravity_quota_json(AGY_JSON_PAYLOAD, FIXED_CHECKED_AT)
@@ -250,6 +260,33 @@ class QuotaParserTests(unittest.TestCase):
         self.assertEqual(full["windows"][0]["remainingPercent"], 0)
         self.assertEqual(full["windows"][0]["usedPercent"], 100)
 
+        # Near-zero positive remaining_fraction rounds to 0% display but is NOT exhausted.
+        near_zero = parse_antigravity_quota_json({
+            "status": "SUCCESS",
+            "command": {"name": "usage", "data": {"groups": [
+                {"name": "Group A", "buckets": [{"id": "a", "name": "Weekly", "remaining_fraction": 0.0004}]},
+            ]}},
+        }, FIXED_CHECKED_AT)
+        self.assertFalse(near_zero["exhausted"])
+        self.assertEqual(near_zero["windows"][0]["remainingPercent"], 0)
+
+        # Malformed or huge-int buckets fail closed.
+        self.assertIsNone(parse_antigravity_quota_json({
+            "status": "SUCCESS",
+            "command": {"name": "usage", "data": {"groups": [
+                {"name": "Group A", "buckets": [{"id": "bad", "name": "Weekly"}]},
+            ]}},
+        }, FIXED_CHECKED_AT))
+        self.assertIsNone(parse_antigravity_quota_json({
+            "status": "SUCCESS",
+            "command": {"name": "usage", "data": {"groups": [
+                {"name": "Group A", "buckets": [
+                    {"id": "ok", "name": "Weekly", "remaining_fraction": 0.5},
+                    {"id": "bad", "name": "5h", "remaining_fraction": 10**400},
+                ]},
+            ]}},
+        }, FIXED_CHECKED_AT))
+
         text_parsed = parse_antigravity_quota_text(AGY_TEXT_OUTPUT, FIXED_CHECKED_AT)
         self.assertEqual(len(text_parsed["windows"]), 4)
         self.assertEqual(text_parsed["windows"][0]["remainingPercent"], 51)
@@ -284,6 +321,18 @@ class QuotaParserTests(unittest.TestCase):
         self.assertTrue(clamped["exhausted"])
         self.assertEqual(clamped["windows"][0]["usedPercent"], 100)
         self.assertEqual(clamped["credits"], {"hasCredits": True, "unlimited": False, "balance": "25.00"})
+
+        # Near-100 usedPercent (99.96) is not exhausted; whole-number float balance formats as "25".
+        near_full = parse_cursor_quota_json({
+            "status": "ok",
+            "plan": "Pro+",
+            "period": "monthly",
+            "usedPercent": 99.96,
+            "payAsYouGo": {"mode": "enabled", "balance": 25.0},
+        }, FIXED_CHECKED_AT)
+        self.assertFalse(near_full["exhausted"])
+        self.assertEqual(near_full["windows"][0]["usedPercent"], 100)
+        self.assertEqual(near_full["credits"], {"hasCredits": True, "unlimited": False, "balance": "25"})
 
         text_parsed = parse_cursor_quota_text("Plan: Pro+\nMonthly limit: 3%\nNext reset: January 8, 02:31\n", FIXED_CHECKED_AT)
         self.assertEqual(text_parsed, {
@@ -350,6 +399,31 @@ class QuotaParserTests(unittest.TestCase):
         empty = parse_codex_rate_limits({"rateLimits": None, "rateLimitsByLimitId": {}}, FIXED_CHECKED_AT)
         self.assertEqual(empty["status"], "unsupported")
         self.assertEqual(empty["kind"], "unsupported")
+
+        # Empty rateLimits stub merges with populated rateLimitsByLimitId entry; float balance formats cleanly.
+        merged = parse_codex_rate_limits({
+            "rateLimits": {"limitId": "codex", "primary": None, "secondary": None},
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": {"usedPercent": 99.96, "windowDurationMins": 300},
+                    "planType": "pro",
+                    "credits": {"hasCredits": True, "unlimited": False, "balance": 25.0},
+                },
+            },
+        }, FIXED_CHECKED_AT)
+        self.assertEqual(merged["status"], "ok")
+        self.assertEqual(merged["plan"], "pro")
+        self.assertFalse(merged["exhausted"])
+        self.assertEqual(merged["credits"], {"hasCredits": True, "unlimited": False, "balance": "25"})
+        self.assertEqual(merged["windows"][0]["usedPercent"], 100)
+
+        # Explicit ordinaryUsageAllowed=True is honored even when primary usedPercent == 100.
+        allowed = parse_codex_rate_limits({
+            "ordinaryUsageAllowed": True,
+            "rateLimits": {"limitId": "codex", "primary": {"usedPercent": 100, "windowDurationMins": 300}},
+        }, FIXED_CHECKED_AT)
+        self.assertFalse(allowed["exhausted"])
 
     def test_claude_and_opencode_parsers(self):
         claude_ok = parse_claude_auth_quota(CLAUDE_AUTH_PAYLOAD, FIXED_CHECKED_AT)
@@ -511,20 +585,27 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
     async def test_codex_app_server_rpc_and_process_group_teardown(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            pid_file = root / "pids.json"
+            ok_pid_file = root / "pids-ok.json"
+            timeout_pid_file = root / "pids-timeout.json"
+            cancel_pid_file = root / "pids-cancel.json"
             fake_codex = root / "fake-codex.py"
             fake_codex.write_text(
                 f"import json, os, signal, subprocess, sys, time\n"
                 f"scenario = os.environ.get('CODEX_SCENARIO', 'ok')\n"
+                f"pid_file = os.environ.get('PID_FILE', '')\n"
                 f"if scenario == 'no-subcommand':\n"
                 f"    sys.stderr.write(\"error: unrecognized subcommand 'app-server'\\n\")\n"
                 f"    sys.exit(2)\n"
-                f"grandchild_pid = None\n"
-                f"if scenario in ('ok', 'hang'):\n"
-                f"    gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
-                f"    grandchild_pid = gc.pid\n"
-                f"    with open({str(pid_file)!r}, 'w') as f:\n"
-                f"        json.dump({{'serverPid': os.getpid(), 'grandchildPid': grandchild_pid}}, f)\n"
+                f"if pid_file and scenario in ('ok', 'hang'):\n"
+                f"    if scenario == 'ok' or os.name == 'nt':\n"
+                f"        gc_code = 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)' if scenario == 'ok' else 'import time; time.sleep(60)'\n"
+                f"        gc = subprocess.Popen([sys.executable, '-c', gc_code])\n"
+                f"    else:\n"
+                f"        gc = subprocess.Popen(['/bin/sh', '-c', 'sleep 60'])\n"
+                f"    tmp_path = pid_file + '.tmp'\n"
+                f"    with open(tmp_path, 'w') as f:\n"
+                f"        json.dump({{'serverPid': os.getpid(), 'grandchildPid': gc.pid}}, f)\n"
+                f"    os.replace(tmp_path, pid_file)\n"
                 f"for raw in sys.stdin:\n"
                 f"    if scenario == 'hang':\n"
                 f"        time.sleep(60)\n"
@@ -538,28 +619,36 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 f"    elif method == 'account/rateLimits/read':\n"
                 f"        if scenario == 'unsupported-method':\n"
                 f"            print(json.dumps({{'id': msg['id'], 'error': {{'code': -32601, 'message': 'Method not found'}}}}), flush=True)\n"
+                f"        elif scenario == 'unsupported-serde':\n"
+                f"            print(json.dumps({{'id': msg['id'], 'error': {{'code': -32600, 'message': 'Invalid request: unknown variant `account/rateLimits/read`'}}}}), flush=True)\n"
                 f"        elif scenario == 'unauthorized':\n"
                 f"            print(json.dumps({{'id': msg['id'], 'error': {{'codexErrorInfo': 'unauthorized', 'message': 'secret-leak'}}}}), flush=True)\n"
+                f"        elif scenario == 'deep-json':\n"
+                f"            print(('[' * 2000) + (']' * 2000), flush=True)\n"
                 f"        else:\n"
                 f"            print(json.dumps({{'id': msg['id'], 'result': {CODEX_RPC_RESULT!r}}}), flush=True)\n",
                 encoding="utf-8",
             )
 
-            ok = await probe_quota("codex", {"command": sys.executable, "commandArgs": [str(fake_codex)]})
+            ok = await probe_quota("codex", {
+                "command": sys.executable, "commandArgs": [str(fake_codex)], "env": {"PID_FILE": str(ok_pid_file)},
+            })
             self.assertEqual(ok["status"], "ok")
             self.assertEqual(ok["plan"], "pro")
             self.assertTrue(ok["exhausted"])
             self.assertEqual(ok["windows"][0]["usedPercent"], 100)
-            pids = json.loads(pid_file.read_text(encoding="utf-8"))
+            self.assertTrue(ok_pid_file.exists())
+            pids = json.loads(ok_pid_file.read_text(encoding="utf-8"))
             self.assertTrue(await _wait_until_dead(pids["serverPid"]))
             if os.name != "nt":
                 self.assertTrue(await _wait_until_dead(pids["grandchildPid"]))
 
-            unsup = await probe_quota("codex", {
-                "command": sys.executable, "commandArgs": [str(fake_codex)],
-                "env": {"CODEX_SCENARIO": "unsupported-method"},
-            })
-            self.assertEqual(unsup["status"], "unsupported")
+            for scenario in ("unsupported-method", "unsupported-serde"):
+                unsup = await probe_quota("codex", {
+                    "command": sys.executable, "commandArgs": [str(fake_codex)],
+                    "env": {"CODEX_SCENARIO": scenario},
+                })
+                self.assertEqual(unsup["status"], "unsupported")
 
             unauth = await probe_quota("codex", {
                 "command": sys.executable, "commandArgs": [str(fake_codex)],
@@ -567,6 +656,12 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual(unauth["status"], "needs_auth")
             self.assertNotIn("secret-leak", json.dumps(unauth))
+
+            deep = await probe_quota("codex", {
+                "command": sys.executable, "commandArgs": [str(fake_codex)],
+                "env": {"CODEX_SCENARIO": "deep-json"},
+            })
+            self.assertEqual(deep["status"], "error")
 
             no_sub = await probe_quota("codex", {
                 "command": sys.executable, "commandArgs": [str(fake_codex)],
@@ -576,26 +671,37 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
 
             timed_out = await probe_quota(
                 "codex",
-                {"command": sys.executable, "commandArgs": [str(fake_codex)], "env": {"CODEX_SCENARIO": "hang"}},
-                {"timeoutMs": 120},
+                {
+                    "command": sys.executable,
+                    "commandArgs": [str(fake_codex)],
+                    "env": {"CODEX_SCENARIO": "hang", "PID_FILE": str(timeout_pid_file)},
+                },
+                {"timeoutMs": 800},
             )
             self.assertEqual(timed_out["status"], "unavailable")
             self.assertEqual(timed_out["error"], "Quota probe timed out.")
-            hang_pids = json.loads(pid_file.read_text(encoding="utf-8"))
+            self.assertTrue(timeout_pid_file.exists())
+            hang_pids = json.loads(timeout_pid_file.read_text(encoding="utf-8"))
             self.assertTrue(await _wait_until_dead(hang_pids["serverPid"]))
             if os.name != "nt":
                 self.assertTrue(await _wait_until_dead(hang_pids["grandchildPid"]))
 
             abort_event = asyncio.Event()
-            asyncio.get_running_loop().call_later(0.08, abort_event.set)
-            cancelled = await probe_quota(
+            cancel_task = asyncio.create_task(probe_quota(
                 "codex",
-                {"command": sys.executable, "commandArgs": [str(fake_codex)], "env": {"CODEX_SCENARIO": "hang"}},
+                {
+                    "command": sys.executable,
+                    "commandArgs": [str(fake_codex)],
+                    "env": {"CODEX_SCENARIO": "hang", "PID_FILE": str(cancel_pid_file)},
+                },
                 {"timeoutMs": 5000, "signal": abort_event},
-            )
+            ))
+            self.assertTrue(await _wait_for_file(cancel_pid_file))
+            abort_event.set()
+            cancelled = await cancel_task
             self.assertEqual(cancelled["status"], "error")
             self.assertEqual(cancelled["error"], "Quota probe cancelled.")
-            cancel_pids = json.loads(pid_file.read_text(encoding="utf-8"))
+            cancel_pids = json.loads(cancel_pid_file.read_text(encoding="utf-8"))
             self.assertTrue(await _wait_until_dead(cancel_pids["serverPid"]))
             if os.name != "nt":
                 self.assertTrue(await _wait_until_dead(cancel_pids["grandchildPid"]))
@@ -679,17 +785,83 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await probe_quota(kind, {"command": "missing-exogent-py-bin"}))["status"], "unavailable")
                 self.assertEqual((await probe_quota(kind, {"command": ""}))["status"], "unavailable")
 
-            # Pre-aborted signal & timeout.
+            # Pre-aborted signal never spawns --help or any subprocess.
             pre_aborted = asyncio.Event()
             pre_aborted.set()
-            aborted_res = await probe_quota(
-                "claude",
-                {"command": sys.executable, "commandArgs": [str(fake_claude)]},
-                {"signal": pre_aborted},
-            )
-            self.assertEqual(aborted_res["status"], "error")
-            self.assertEqual(aborted_res["error"], "Quota probe cancelled.")
+            marker_file = root / "should-not-spawn"
+            marker_script = root / "marker.py"
+            marker_script.write_text(f"open({str(marker_file)!r}, 'w').write('ran')\n", encoding="utf-8")
+            for kind in ("antigravity", "cursor", "codex", "claude", "opencode"):
+                aborted_res = await probe_quota(
+                    kind,
+                    {"command": sys.executable, "commandArgs": [str(marker_script)]},
+                    {"signal": pre_aborted},
+                )
+                self.assertEqual(aborted_res["status"], "error")
+                self.assertEqual(aborted_res["error"], "Quota probe cancelled.")
+            self.assertFalse(marker_file.exists())
 
+            # Hanging or empty-failing help probe returns unavailable/timeout, NOT unsupported.
+            hang_script = root / "hang.py"
+            hang_script.write_text("import time; time.sleep(60)\n", encoding="utf-8")
+            empty_fail = root / "empty-fail.py"
+            empty_fail.write_text("import sys; sys.exit(1)\n", encoding="utf-8")
+            for kind in ("cursor", "opencode", "antigravity"):
+                help_timeout = await probe_quota(
+                    kind,
+                    {"command": sys.executable, "commandArgs": [str(hang_script)]},
+                    {"timeoutMs": 80},
+                )
+                self.assertEqual(help_timeout["status"], "unavailable")
+                self.assertEqual(help_timeout["error"], "Quota probe timed out.")
+                help_empty = await probe_quota(
+                    kind,
+                    {"command": sys.executable, "commandArgs": [str(empty_fail)]},
+                )
+                self.assertEqual(help_empty["status"], "unavailable")
+                self.assertEqual(help_empty["error"], "CLI unavailable.")
+
+            # Runtime unknown option maps to unsupported.
+            unknown_opt = root / "unknown-opt.py"
+            unknown_opt.write_text("import sys; sys.stderr.write(\"unknown option '--json'\\n\"); sys.exit(1)\n", encoding="utf-8")
+            opt_res = await probe_quota(
+                "cursor",
+                {"command": sys.executable, "commandArgs": [str(unknown_opt)]},
+                {"skipCliProbe": True},
+            )
+            self.assertEqual(opt_res["status"], "unsupported")
+            self.assertEqual(opt_res["kind"], "unsupported")
+
+            # Outer task cancellation while an unset signal Event is supplied reaps the child process group.
+            outer_pid_file = root / "outer-cancel-pids.json"
+            outer_hang = root / "outer-hang.py"
+            outer_hang.write_text(
+                f"import json, os, signal, subprocess, sys, time\n"
+                f"gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                f"tmp = {str(outer_pid_file)!r} + '.tmp'\n"
+                f"with open(tmp, 'w') as f:\n"
+                f"    json.dump({{'pid': os.getpid(), 'grandchildPid': gc.pid}}, f)\n"
+                f"os.replace(tmp, {str(outer_pid_file)!r})\n"
+                f"time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            unset_signal = asyncio.Event()
+            outer_task = asyncio.create_task(probe_quota(
+                "claude",
+                {"command": sys.executable, "commandArgs": [str(outer_hang)]},
+                {"timeoutMs": 5000, "signal": unset_signal},
+            ))
+            self.assertTrue(await _wait_for_file(outer_pid_file))
+            outer_task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await outer_task
+            outer_pids = json.loads(outer_pid_file.read_text(encoding="utf-8"))
+            self.assertTrue(await _wait_until_dead(outer_pids["pid"]))
+            if os.name != "nt":
+                self.assertTrue(await _wait_until_dead(outer_pids["grandchildPid"]))
+
+            with self.assertRaises(ValueError):
+                await probe_quota("codex", {}, {"timeoutMs": 0})
             with self.assertRaises(ValueError):
                 await probe_quota("codex", {}, {"timeoutMs": -1})
             with self.assertRaises(ValueError):

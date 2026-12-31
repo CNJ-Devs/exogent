@@ -7,11 +7,11 @@ import re
 
 from .._probe import strip_ansi
 from .._quota import (
-    classify_quota_diagnostic, complement_percent, is_unknown_subcommand_text, non_empty_string,
-    now_iso, prepare_quota_launch, probe_quota_help, quota_error, quota_unavailable,
-    quota_unsupported, round_percent, run_quota_cli, slugify_window_id, validate_quota_options,
+    classify_quota_diagnostic, complement_percent, is_quota_aborted, is_unknown_subcommand_text,
+    non_empty_string, now_iso, parse_json_envelopes_safe, prepare_quota_launch, probe_quota_help,
+    quota_error, quota_unavailable, quota_unsupported, round_percent, run_quota_cli,
+    slugify_window_id, validate_quota_options,
 )
-from ..core import parse_cli_envelopes
 
 _UNSUPPORTED_NOTE = "Antigravity CLI does not support the usage subcommand."
 _PERCENT_COL = re.compile(r"^(\d+(?:\.\d+)?)\s*%$")
@@ -29,22 +29,20 @@ def _infer_window(label: str) -> str | None:
     return None
 
 
-def _is_exhausted(windows: list[dict]) -> bool | None:
-    if not windows:
+def _is_exhausted(entries: list[tuple[str | None, bool]]) -> bool | None:
+    if not entries:
         return None
     by_group: dict[str, bool] = {}
-    for win in windows:
-        key = win.get("group") or "__default__"
-        rem = win.get("remainingPercent")
-        used = win.get("usedPercent")
-        bucket_exhausted = (rem is not None and rem <= 0) or (used is not None and used >= 100)
-        by_group[key] = by_group.get(key, False) or bucket_exhausted
+    for group, raw_exhausted in entries:
+        key = group or "__default__"
+        by_group[key] = by_group.get(key, False) or raw_exhausted
     return all(by_group.values())
 
 
 def parse_antigravity_quota_text(raw_text: str, checked_at: str | None = None) -> dict | None:
     ts = checked_at or now_iso()
     windows: list[dict] = []
+    exhaustion_entries: list[tuple[str | None, bool]] = []
     seen_ids: set[str] = set()
     for raw_line in re.split(r"\r?\n", raw_text):
         after_cr = raw_line[raw_line.rfind("\r") + 1:] if "\r" in raw_line else raw_line
@@ -66,10 +64,17 @@ def parse_antigravity_quota_text(raw_text: str, checked_at: str | None = None) -
             continue
         resets_at = non_empty_string(cols[pct_index + 1]) if pct_index + 1 < len(cols) else None
 
-        pct = round_percent(float(match.group(1)))
+        try:
+            raw_num = float(match.group(1))
+        except (ValueError, OverflowError):
+            continue
+        if not math.isfinite(raw_num):
+            continue
+        pct = round_percent(raw_num)
         is_used = re.search(r"\bused\b", label, re.I) is not None and re.search(r"\bremaining\b", label, re.I) is None
         remaining_percent = complement_percent(pct) if is_used else pct
         used_percent = pct if is_used else complement_percent(pct)
+        raw_exhausted = raw_num >= 100.0 if is_used else raw_num <= 0.0
         window = _infer_window(label)
         base_id = slugify_window_id(group, window or label)
         win_id = base_id
@@ -89,6 +94,7 @@ def parse_antigravity_quota_text(raw_text: str, checked_at: str | None = None) -
         if resets_at is not None:
             entry["resetsAt"] = resets_at
         windows.append(entry)
+        exhaustion_entries.append((group, raw_exhausted))
 
     if not windows:
         return None
@@ -99,7 +105,7 @@ def parse_antigravity_quota_text(raw_text: str, checked_at: str | None = None) -
         "checkedAt": ts,
         "windows": windows,
     }
-    exhausted = _is_exhausted(windows)
+    exhausted = _is_exhausted(exhaustion_entries)
     if exhausted is not None:
         result["exhausted"] = exhausted
     return result
@@ -117,18 +123,34 @@ def parse_antigravity_quota_json(payload: dict, checked_at: str | None = None) -
 
     if groups is not None:
         windows: list[dict] = []
+        exhaustion_entries: list[tuple[str | None, bool]] = []
+        malformed = False
         for raw_group in groups:
             if not isinstance(raw_group, dict):
+                malformed = True
+                continue
+            if "buckets" in raw_group and raw_group["buckets"] is not None and not isinstance(raw_group["buckets"], list):
+                malformed = True
                 continue
             group_name = non_empty_string(raw_group.get("name"))
             buckets = raw_group.get("buckets") if isinstance(raw_group.get("buckets"), list) else []
             for raw_bucket in buckets:
                 if not isinstance(raw_bucket, dict):
+                    malformed = True
                     continue
                 raw_frac = raw_bucket.get("remaining_fraction")
-                if not isinstance(raw_frac, (int, float)) or isinstance(raw_frac, bool) or not math.isfinite(raw_frac):
+                if not isinstance(raw_frac, (int, float)) or isinstance(raw_frac, bool):
+                    malformed = True
                     continue
-                clamped = min(1.0, max(0.0, float(raw_frac)))
+                try:
+                    frac_float = float(raw_frac)
+                except OverflowError:
+                    malformed = True
+                    continue
+                if not math.isfinite(frac_float):
+                    malformed = True
+                    continue
+                clamped = min(1.0, max(0.0, frac_float))
                 remaining_percent = round_percent(clamped * 100.0)
                 used_percent = complement_percent(remaining_percent)
                 window = non_empty_string(raw_bucket.get("window"))
@@ -150,7 +172,10 @@ def parse_antigravity_quota_json(payload: dict, checked_at: str | None = None) -
                 if resets_at is not None:
                     entry["resetsAt"] = resets_at
                 windows.append(entry)
+                exhaustion_entries.append((group_name, frac_float <= 0.0))
 
+        if malformed:
+            return None
         result: dict = {
             "adapter": "antigravity",
             "status": "ok",
@@ -158,7 +183,7 @@ def parse_antigravity_quota_json(payload: dict, checked_at: str | None = None) -
             "checkedAt": ts,
             "windows": windows,
         }
-        exhausted = _is_exhausted(windows)
+        exhausted = _is_exhausted(exhaustion_entries)
         if exhausted is not None:
             result["exhausted"] = exhausted
         return result
@@ -171,12 +196,21 @@ def parse_antigravity_quota_json(payload: dict, checked_at: str | None = None) -
 async def probe_quota(profile: dict, options: dict) -> dict:
     validate_quota_options(options)
     checked_at = now_iso()
+    if is_quota_aborted(options):
+        return quota_error("antigravity", "quota", "Quota probe cancelled.", checked_at)
     launch = prepare_quota_launch("antigravity", "agy", profile, options)
     if launch is None:
         return quota_unavailable("antigravity", "quota", "CLI unavailable.", checked_at)
 
-    help_text = probe_quota_help(launch, ["usage", "--help"], options)
-    if help_text is not None:
+    help_outcome = probe_quota_help(launch, ["usage", "--help"], options)
+    if help_outcome["status"] == "timed_out":
+        return quota_unavailable("antigravity", "quota", "Quota probe timed out.", checked_at)
+    if help_outcome["status"] == "unavailable":
+        return quota_unavailable("antigravity", "quota", "CLI unavailable.", checked_at)
+
+    supports_json = True
+    if help_outcome["status"] == "ok":
+        help_text = help_outcome["text"]
         looks_top_level = (
             re.search(r"(?:^|[\s,])--mode\b", help_text) is not None
             and re.search(r"usage:\s*\S+\s+usage\b", help_text, re.I) is None
@@ -184,8 +218,8 @@ async def probe_quota(profile: dict, options: dict) -> dict:
         )
         if is_unknown_subcommand_text(help_text) or looks_top_level:
             return quota_unsupported("antigravity", _UNSUPPORTED_NOTE, checked_at)
+        supports_json = re.search(r"(?:^|[\s,])--json\b", help_text) is not None
 
-    supports_json = help_text is None or re.search(r"(?:^|[\s,])--json\b", help_text) is not None
     args = ["usage", "--json"] if supports_json else ["usage"]
 
     exit_info = await run_quota_cli(launch, args, options)
@@ -196,7 +230,7 @@ async def probe_quota(profile: dict, options: dict) -> dict:
     if exit_info["missingExecutable"]:
         return quota_unavailable("antigravity", "quota", "CLI unavailable.", checked_at)
 
-    records = parse_cli_envelopes(exit_info["stdout"])
+    records = parse_json_envelopes_safe(exit_info["stdout"])
     if records:
         payload = records[-1]
         parsed = parse_antigravity_quota_json(payload, checked_at)

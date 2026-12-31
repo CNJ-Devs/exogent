@@ -3,7 +3,7 @@ import { recognizeCliError } from "../core/errors.js"
 import { replacementEnvironment } from "../process/environment.js"
 import type { SpawnSpec } from "../process/index.js"
 import { launchEnvironment, runCli } from "./child.js"
-import { mergeProbeEnv, probeCliHelpSync, resolveExecutablePath, stripAnsi } from "./probe.js"
+import { mergeProbeEnv, probeCliHelpOutcomeSync, resolveExecutablePath, stripAnsi } from "./probe.js"
 import type { AdapterProfile, QuotaProbeKind, QuotaProbeOptions, QuotaProbeResult } from "./types.js"
 
 export const DEFAULT_QUOTA_TIMEOUT_MS = 15_000
@@ -27,13 +27,23 @@ export interface QuotaCliRunResult {
   missingExecutable: boolean
 }
 
+export type QuotaHelpProbeOutcome =
+  | { status: "ok"; text: string }
+  | { status: "skipped" }
+  | { status: "timed_out" }
+  | { status: "unavailable" }
+
 export function nowIso(): string {
   return new Date().toISOString()
 }
 
+export function isQuotaAborted(options: QuotaProbeOptions = {}): boolean {
+  return Boolean(options.signal?.aborted)
+}
+
 export function validateQuotaOptions(options: QuotaProbeOptions = {}): void {
   if (options.timeoutMs !== undefined) {
-    if (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 0x7fffffff) {
+    if (!Number.isInteger(options.timeoutMs) || options.timeoutMs <= 0 || options.timeoutMs > 0x7fffffff) {
       throw new RangeError("Invalid timeoutMs")
     }
   }
@@ -42,6 +52,14 @@ export function validateQuotaOptions(options: QuotaProbeOptions = {}): void {
       throw new RangeError("Invalid days")
     }
   }
+}
+
+export function formatBalance(value: unknown): string | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : undefined
+  }
+  if (typeof value === "string") return nonEmptyString(value)
+  return undefined
 }
 
 export function clampPercent(value: unknown): number | undefined {
@@ -160,6 +178,9 @@ export function classifyQuotaDiagnostic(
   if (recognized) {
     if (recognized.code === "needs_auth") return quotaNeedsAuth(adapter, kind, recognized.message, checkedAt)
     if (recognized.code === "transient_network") return quotaUnavailable(adapter, kind, recognized.message, checkedAt)
+    if (recognized.code === "unsupported_capability") {
+      return quotaUnsupported(adapter, unsupportedNote ?? recognized.message, checkedAt)
+    }
     return quotaError(adapter, kind, recognized.message, checkedAt)
   }
   return quotaError(adapter, kind, fallbackError ?? classifyCliError(diagnostic).message, checkedAt)
@@ -207,16 +228,19 @@ export function probeQuotaHelp(
   launch: PreparedQuotaLaunch,
   helpArgs: readonly string[],
   options: QuotaProbeOptions,
-): string | undefined {
-  if (options.cliHelp !== undefined) return options.cliHelp
-  if (options.skipCliProbe || options.spawnTransport) return undefined
-  const timeoutMs = Math.min(options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS, 3000)
-  return probeCliHelpSync(launch.command, helpArgs, {
+): QuotaHelpProbeOutcome {
+  if (options.cliHelp !== undefined) return { status: "ok", text: options.cliHelp }
+  if (options.skipCliProbe || options.spawnTransport) return { status: "skipped" }
+  const timeoutMs = Math.max(1, Math.min(options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS, 3000))
+  const outcome = probeCliHelpOutcomeSync(launch.command, helpArgs, {
     commandArgs: launch.commandArgs,
     env: launch.commandEnv,
     cwd: launch.cwd,
     timeoutMs,
-  })?.text
+  })
+  if (outcome.status === "ok") return { status: "ok", text: outcome.text }
+  if (outcome.status === "timed_out") return { status: "timed_out" }
+  return { status: "unavailable" }
 }
 
 export async function runQuotaCli(

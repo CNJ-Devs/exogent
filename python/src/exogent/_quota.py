@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ._cli import run_cli
-from ._probe import merge_probe_env, probe_cli_help_sync, resolve_executable_path, strip_ansi
-from .core import classify_cli_error, recognize_cli_error
+from ._probe import merge_probe_env, probe_cli_help_outcome_sync, resolve_executable_path, strip_ansi
+from .core import classify_cli_error, parse_cli_envelopes, recognize_cli_error
 from .isolation import launch_environment
 
 DEFAULT_QUOTA_TIMEOUT_MS = 15_000
@@ -23,11 +23,23 @@ _UNKNOWN_COMMAND = re.compile(
 
 
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def is_quota_aborted(options: dict | None = None) -> bool:
+    if not options:
+        return False
+    signal = options.get("signal")
+    return bool(signal is not None and signal.is_set())
 
 
 def validate_quota_options(options: dict | None = None) -> None:
@@ -35,12 +47,37 @@ def validate_quota_options(options: dict | None = None) -> None:
         return
     if "timeoutMs" in options and options["timeoutMs"] is not None:
         timeout_ms = options["timeoutMs"]
-        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 0x7FFFFFFF:
+        if type(timeout_ms) is not int or not 1 <= timeout_ms <= 0x7FFFFFFF:
             raise ValueError("Invalid timeoutMs")
     if "days" in options and options["days"] is not None:
         days = options["days"]
         if type(days) is not int or not 0 <= days <= 0x7FFFFFFF:
             raise ValueError("Invalid days")
+
+
+def format_balance(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            fval = float(value)
+        except OverflowError:
+            return None
+        if not math.isfinite(fval):
+            return None
+        if isinstance(value, float) and fval.is_integer():
+            return str(int(fval))
+        return str(value)
+    if isinstance(value, str):
+        return non_empty_string(value)
+    return None
+
+
+def parse_json_envelopes_safe(stdout: str) -> list[dict]:
+    try:
+        return parse_cli_envelopes(stdout)
+    except (ValueError, OverflowError, RecursionError):
+        return []
 
 
 def clamp_percent(value: Any) -> float | None:
@@ -198,6 +235,8 @@ def classify_quota_diagnostic(
             return quota_needs_auth(adapter, kind, recognized["message"], ts)
         if recognized["code"] == "transient_network":
             return quota_unavailable(adapter, kind, recognized["message"], ts)
+        if recognized["code"] == "unsupported_capability":
+            return quota_unsupported(adapter, unsupported_note or recognized["message"], ts)
         return quota_error(adapter, kind, recognized["message"], ts)
     return quota_error(adapter, kind, fallback_error or classify_cli_error(diagnostic)["message"], ts)
 
@@ -247,13 +286,14 @@ def prepare_quota_launch(
     }
 
 
-def probe_quota_help(launch: dict, help_args: list[str] | tuple[str, ...], options: dict) -> str | None:
+def probe_quota_help(launch: dict, help_args: list[str] | tuple[str, ...], options: dict) -> dict[str, str]:
     if options.get("cliHelp") is not None:
-        return options["cliHelp"]
+        return {"status": "ok", "text": options["cliHelp"]}
     if options.get("skipCliProbe") or options.get("spawnTransport") is not None:
-        return None
-    timeout_ms = min(options.get("timeoutMs") if options.get("timeoutMs") is not None else DEFAULT_QUOTA_TIMEOUT_MS, 3000)
-    result = probe_cli_help_sync(
+        return {"status": "skipped"}
+    raw_timeout = options.get("timeoutMs") if options.get("timeoutMs") is not None else DEFAULT_QUOTA_TIMEOUT_MS
+    timeout_ms = max(1, min(raw_timeout, 3000))
+    outcome = probe_cli_help_outcome_sync(
         launch["command"],
         help_args,
         command_args=launch["commandArgs"],
@@ -261,7 +301,11 @@ def probe_quota_help(launch: dict, help_args: list[str] | tuple[str, ...], optio
         cwd=launch["cwd"],
         timeout_ms=timeout_ms,
     )
-    return result["text"] if result is not None else None
+    if outcome["status"] == "ok":
+        return {"status": "ok", "text": outcome["text"]}
+    if outcome["status"] == "timed_out":
+        return {"status": "timed_out"}
+    return {"status": "unavailable"}
 
 
 async def run_quota_cli(
@@ -303,6 +347,16 @@ async def run_quota_cli(
         run_cli(spec, transport=options.get("spawnTransport"), timeout_ms=timeout_ms, line=collect),
     )
     abort_task = asyncio.create_task(signal.wait()) if signal is not None else None
+
+    async def cancel_pending() -> None:
+        if abort_task is not None and not abort_task.done():
+            abort_task.cancel()
+        if not run_task.done():
+            run_task.cancel()
+        pending = [t for t in (abort_task, run_task) if t is not None]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
     try:
         if abort_task is not None:
             done, _ = await asyncio.wait((run_task, abort_task), return_when=asyncio.FIRST_COMPLETED)
@@ -346,6 +400,10 @@ async def run_quota_cli(
             "missingExecutable": False,
         }
     finally:
-        if abort_task is not None and not abort_task.done():
-            abort_task.cancel()
-            await asyncio.gather(abort_task, return_exceptions=True)
+        if (abort_task is not None and not abort_task.done()) or not run_task.done():
+            cleanup = asyncio.create_task(cancel_pending())
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                await asyncio.shield(cleanup)
+                raise

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import math
 import re
 
 from .._invocation import resolve_cursor_command
 from .._probe import strip_ansi, strip_zero_width
 from .._quota import (
-    clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso,
-    is_unknown_subcommand_text, non_empty_string, now_iso, prepare_quota_launch, probe_quota_help,
-    quota_error, quota_unavailable, quota_unsupported, round_percent, run_quota_cli,
-    validate_quota_options,
+    clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso, format_balance,
+    is_quota_aborted, is_unknown_subcommand_text, non_empty_string, now_iso,
+    parse_json_envelopes_safe, prepare_quota_launch, probe_quota_help, quota_error,
+    quota_unavailable, quota_unsupported, round_percent, run_quota_cli, validate_quota_options,
 )
-from ..core import parse_cli_envelopes
 
 _UNSUPPORTED_NOTE = "Cursor CLI does not support the usage subcommand."
 
@@ -64,15 +64,16 @@ def parse_cursor_quota_json(payload: dict, checked_at: str | None = None) -> dic
         mode = non_empty_string(payg.get("mode"))
         if mode and mode.lower() in ("enabled", "unlimited"):
             credits = {"hasCredits": True, "unlimited": mode.lower() == "unlimited"}
-            if payg.get("balance") is not None:
-                balance = non_empty_string(str(payg["balance"]))
-                if balance is not None:
-                    credits["balance"] = balance
+            balance = format_balance(payg.get("balance"))
+            if balance is not None:
+                credits["balance"] = balance
 
     windows: list[dict] = []
+    raw_exhausted = False
     if raw_used is not None or raw_remaining is not None:
         used_percent = round_percent(raw_used) if raw_used is not None else complement_percent(round_percent(raw_remaining))
         remaining_percent = complement_percent(used_percent)
+        raw_exhausted = raw_used >= 100.0 if raw_used is not None else raw_remaining <= 0.0
         window_key = period or "monthly"
         entry: dict = {
             "id": window_key,
@@ -105,7 +106,7 @@ def parse_cursor_quota_json(payload: dict, checked_at: str | None = None) -> dic
         "status": "ok",
         "kind": "quota",
         "checkedAt": ts,
-        "exhausted": any((win.get("usedPercent") or 0) >= 100 for win in windows),
+        "exhausted": raw_exhausted,
         "windows": windows,
     }
     if plan is not None:
@@ -128,23 +129,30 @@ def parse_cursor_quota_text(raw_text: str, checked_at: str | None = None) -> dic
     )
 
     windows: list[dict] = []
+    raw_exhausted = False
     if limit_match:
         raw_period = limit_match.group(1).lower()
         period = "5h" if re.fullmatch(r"5[- ]?hour", raw_period) else raw_period
-        pct = round_percent(float(limit_match.group(2)))
-        is_remaining = (limit_match.group(3) or "").lower() == "remaining"
-        used_percent = complement_percent(pct) if is_remaining else pct
-        remaining_percent = pct if is_remaining else complement_percent(pct)
-        entry: dict = {
-            "id": period,
-            "label": _format_period_label(period),
-            "window": period,
-            "usedPercent": used_percent,
-            "remainingPercent": remaining_percent,
-        }
-        if resets_at is not None:
-            entry["resetsAt"] = resets_at
-        windows.append(entry)
+        try:
+            raw_num = float(limit_match.group(2))
+        except (ValueError, OverflowError):
+            raw_num = float("nan")
+        if math.isfinite(raw_num):
+            pct = round_percent(raw_num)
+            is_remaining = (limit_match.group(3) or "").lower() == "remaining"
+            used_percent = complement_percent(pct) if is_remaining else pct
+            remaining_percent = pct if is_remaining else complement_percent(pct)
+            raw_exhausted = raw_num <= 0.0 if is_remaining else raw_num >= 100.0
+            entry: dict = {
+                "id": period,
+                "label": _format_period_label(period),
+                "window": period,
+                "usedPercent": used_percent,
+                "remainingPercent": remaining_percent,
+            }
+            if resets_at is not None:
+                entry["resetsAt"] = resets_at
+            windows.append(entry)
 
     if not windows:
         if plan is None:
@@ -163,7 +171,7 @@ def parse_cursor_quota_text(raw_text: str, checked_at: str | None = None) -> dic
         "status": "ok",
         "kind": "quota",
         "checkedAt": ts,
-        "exhausted": any((win.get("usedPercent") or 0) >= 100 for win in windows),
+        "exhausted": raw_exhausted,
         "windows": windows,
     }
     if plan is not None:
@@ -174,18 +182,23 @@ def parse_cursor_quota_text(raw_text: str, checked_at: str | None = None) -> dic
 async def probe_quota(profile: dict, options: dict) -> dict:
     validate_quota_options(options)
     checked_at = now_iso()
+    if is_quota_aborted(options):
+        return quota_error("cursor", "quota", "Quota probe cancelled.", checked_at)
     launch = prepare_quota_launch("cursor", "cursor-agent", profile, options, resolve_cursor_command)
     if launch is None:
         return quota_unavailable("cursor", "quota", "CLI unavailable.", checked_at)
 
-    help_text = probe_quota_help(launch, ["usage", "--help"], options)
+    help_outcome = probe_quota_help(launch, ["usage", "--help"], options)
+    if help_outcome["status"] == "timed_out":
+        return quota_unavailable("cursor", "quota", "Quota probe timed out.", checked_at)
+    if help_outcome["status"] == "unavailable":
+        return quota_unavailable("cursor", "quota", "CLI unavailable.", checked_at)
+
     supports_json = True
-    if help_text is not None:
-        supported, supports_json = _parse_usage_help(help_text)
+    if help_outcome["status"] == "ok":
+        supported, supports_json = _parse_usage_help(help_outcome["text"])
         if not supported:
             return quota_unsupported("cursor", _UNSUPPORTED_NOTE, checked_at)
-    elif not options.get("skipCliProbe") and options.get("spawnTransport") is None:
-        return quota_unsupported("cursor", _UNSUPPORTED_NOTE, checked_at)
 
     args = ["usage", "--json"] if supports_json else ["usage"]
     exit_info = await run_quota_cli(launch, args, options)
@@ -196,7 +209,7 @@ async def probe_quota(profile: dict, options: dict) -> dict:
     if exit_info["missingExecutable"]:
         return quota_unavailable("cursor", "quota", "CLI unavailable.", checked_at)
 
-    records = parse_cli_envelopes(exit_info["stdout"])
+    records = parse_json_envelopes_safe(exit_info["stdout"])
     if records:
         payload = records[-1]
         parsed = parse_cursor_quota_json(payload, checked_at)

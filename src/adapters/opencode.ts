@@ -6,9 +6,9 @@ import { healthCheck } from "./health.js"
 import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
 import {
-  classifyQuotaDiagnostic, epochToIso, finiteNonNegative, isUnknownSubcommandText, nonEmptyString,
-  nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable, quotaUnsupported,
-  runQuotaCli, validateQuotaOptions,
+  classifyQuotaDiagnostic, epochToIso, finiteNonNegative, isQuotaAborted, isUnknownSubcommandText,
+  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable,
+  quotaUnsupported, runQuotaCli, validateQuotaOptions,
 } from "./quota.js"
 import type {
   DiscoveredModel, InvocationContext, OneshotCliAdapter, QuotaProbeResult,
@@ -201,11 +201,19 @@ export const opencodeAdapter: OneshotCliAdapter = {
   async probeQuota(profile, options = {}) {
     validateQuotaOptions(options)
     const checkedAt = nowIso()
+    if (isQuotaAborted(options)) return quotaError("opencode", "usage_stats", "Quota probe cancelled.", checkedAt)
     const days = options.days ?? 7
     const launch = prepareQuotaLaunch("opencode", opencodeAdapter.command, profile, options)
     if (!launch) return quotaUnavailable("opencode", "usage_stats", "CLI unavailable.", checkedAt)
 
-    const help = probeQuotaHelp(launch, ["stats", "--help"], options)
+    const helpOutcome = probeQuotaHelp(launch, ["stats", "--help"], options)
+    if (helpOutcome.status === "timed_out") {
+      return quotaUnavailable("opencode", "usage_stats", "Quota probe timed out.", checkedAt)
+    }
+    if (helpOutcome.status === "unavailable") {
+      return quotaUnavailable("opencode", "usage_stats", "CLI unavailable.", checkedAt)
+    }
+    const help = helpOutcome.status === "ok" ? helpOutcome.text : undefined
     if (help !== undefined) {
       if (isUnknownSubcommandText(help)) {
         return quotaUnsupported("opencode", opencodeStatsUnsupportedNote, checkedAt)
@@ -217,8 +225,6 @@ export const opencodeAdapter: OneshotCliAdapter = {
       if (!/(?:^|[\s,])--json\b/.test(help)) {
         return quotaUnsupported("opencode", opencodeStatsJsonUnsupportedNote, checkedAt)
       }
-    } else if (!options.skipCliProbe && !options.spawnTransport) {
-      return quotaUnsupported("opencode", opencodeStatsUnsupportedNote, checkedAt)
     }
 
     const useDays = help === undefined || /(?:^|[\s,])--days\b/.test(help)

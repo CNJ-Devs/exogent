@@ -7,9 +7,10 @@ import { readMessage } from "./messages.js"
 import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, resolveExecutablePath, stripAnsi, stripZeroWidth } from "./probe.js"
 import {
-  clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, isUnknownSubcommandText,
-  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable,
-  quotaUnsupported, roundPercent, runQuotaCli, validateQuotaOptions,
+  clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, formatBalance,
+  isQuotaAborted, isUnknownSubcommandText, nonEmptyString, nowIso, prepareQuotaLaunch,
+  probeQuotaHelp, quotaError, quotaUnavailable, quotaUnsupported, roundPercent, runQuotaCli,
+  validateQuotaOptions,
 } from "./quota.js"
 import type {
   AdapterProfile, CapabilitiesContext, DiscoveredModel, InvocationContext, OneshotCliAdapter,
@@ -216,7 +217,7 @@ export function parseCursorQuotaJson(
   if (isObject(payload.payAsYouGo)) {
     const mode = nonEmptyString(payload.payAsYouGo.mode)?.toLowerCase()
     if (mode === "enabled" || mode === "unlimited") {
-      const balance = payload.payAsYouGo.balance != null ? nonEmptyString(String(payload.payAsYouGo.balance)) : undefined
+      const balance = formatBalance(payload.payAsYouGo.balance)
       credits = {
         hasCredits: true,
         unlimited: mode === "unlimited",
@@ -226,11 +227,13 @@ export function parseCursorQuotaJson(
   }
 
   const windows: QuotaWindow[] = []
+  let rawExhausted = false
   if (rawUsed !== undefined || rawRemaining !== undefined) {
     const usedPercent = rawUsed !== undefined
       ? roundPercent(rawUsed)
       : complementPercent(roundPercent(rawRemaining!))
     const remainingPercent = complementPercent(usedPercent)
+    rawExhausted = rawUsed !== undefined ? rawUsed >= 100 : rawRemaining! <= 0
     const windowKey = period ?? "monthly"
     windows.push({
       id: windowKey,
@@ -263,7 +266,7 @@ export function parseCursorQuotaJson(
     kind: "quota",
     checkedAt,
     ...(plan !== undefined && { plan }),
-    exhausted: windows.some(win => (win.usedPercent ?? 0) >= 100),
+    exhausted: rawExhausted,
     windows,
     ...(credits !== undefined && { credits }),
   }
@@ -276,21 +279,26 @@ export function parseCursorQuotaText(rawText: string, checkedAt = nowIso()): Quo
   const limitMatch = /^\s*(Monthly|Weekly|Daily|Hourly|5[- ]?hour|Usage)\s+limit:\s*(\d+(?:\.\d+)?)\s*%(?:\s*(used|remaining))?/im.exec(clean)
 
   const windows: QuotaWindow[] = []
+  let rawExhausted = false
   if (limitMatch) {
     const rawPeriod = limitMatch[1]!.toLowerCase()
     const period = /^5[- ]?hour$/.test(rawPeriod) ? "5h" : rawPeriod
-    const pct = roundPercent(Number(limitMatch[2]))
-    const isRemaining = limitMatch[3]?.toLowerCase() === "remaining"
-    const usedPercent = isRemaining ? complementPercent(pct) : pct
-    const remainingPercent = isRemaining ? pct : complementPercent(pct)
-    windows.push({
-      id: period,
-      label: formatCursorPeriodLabel(period),
-      window: period,
-      usedPercent,
-      remainingPercent,
-      ...(resetsAt !== undefined && { resetsAt }),
-    })
+    const rawNum = Number(limitMatch[2])
+    if (Number.isFinite(rawNum)) {
+      const pct = roundPercent(rawNum)
+      const isRemaining = limitMatch[3]?.toLowerCase() === "remaining"
+      const usedPercent = isRemaining ? complementPercent(pct) : pct
+      const remainingPercent = isRemaining ? pct : complementPercent(pct)
+      rawExhausted = isRemaining ? rawNum <= 0 : rawNum >= 100
+      windows.push({
+        id: period,
+        label: formatCursorPeriodLabel(period),
+        window: period,
+        usedPercent,
+        remainingPercent,
+        ...(resetsAt !== undefined && { resetsAt }),
+      })
+    }
   }
 
   if (!windows.length) {
@@ -304,7 +312,7 @@ export function parseCursorQuotaText(rawText: string, checkedAt = nowIso()): Quo
     kind: "quota",
     checkedAt,
     ...(plan !== undefined && { plan }),
-    exhausted: windows.some(win => (win.usedPercent ?? 0) >= 100),
+    exhausted: rawExhausted,
     windows,
   }
 }
@@ -347,17 +355,22 @@ export const cursorAdapter: OneshotCliAdapter = {
   async probeQuota(profile, options = {}) {
     validateQuotaOptions(options)
     const checkedAt = nowIso()
+    if (isQuotaAborted(options)) return quotaError("cursor", "quota", "Quota probe cancelled.", checkedAt)
     const launch = prepareQuotaLaunch("cursor", cursorAdapter.command, profile, options, resolveCursorCommand)
     if (!launch) return quotaUnavailable("cursor", "quota", "CLI unavailable.", checkedAt)
 
-    const help = probeQuotaHelp(launch, ["usage", "--help"], options)
+    const helpOutcome = probeQuotaHelp(launch, ["usage", "--help"], options)
+    if (helpOutcome.status === "timed_out") {
+      return quotaUnavailable("cursor", "quota", "Quota probe timed out.", checkedAt)
+    }
+    if (helpOutcome.status === "unavailable") {
+      return quotaUnavailable("cursor", "quota", "CLI unavailable.", checkedAt)
+    }
     let supportsJson = true
-    if (help !== undefined) {
-      const caps = parseCursorUsageHelp(help)
+    if (helpOutcome.status === "ok") {
+      const caps = parseCursorUsageHelp(helpOutcome.text)
       if (!caps.supported) return quotaUnsupported("cursor", cursorUsageUnsupportedNote, checkedAt)
       supportsJson = caps.supportsJson
-    } else if (!options.skipCliProbe && !options.spawnTransport) {
-      return quotaUnsupported("cursor", cursorUsageUnsupportedNote, checkedAt)
     }
 
     const args = supportsJson ? ["usage", "--json"] : ["usage"]

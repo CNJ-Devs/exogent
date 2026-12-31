@@ -11,9 +11,10 @@ import { healthCheck } from "./health.js"
 import { firstString } from "./output.js"
 import { stripAnsi } from "./probe.js"
 import {
-  clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, formatWindowDuration,
-  isUnknownSubcommandText, nonEmptyString, nowIso, prepareQuotaLaunch, quotaError, quotaNeedsAuth,
-  quotaUnavailable, quotaUnsupported, roundPercent, slugifyWindowId, validateQuotaOptions,
+  clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, formatBalance,
+  formatWindowDuration, isQuotaAborted, isUnknownSubcommandText, nonEmptyString, nowIso,
+  prepareQuotaLaunch, quotaError, quotaNeedsAuth, quotaUnavailable, quotaUnsupported, roundPercent,
+  slugifyWindowId, validateQuotaOptions,
   type PreparedQuotaLaunch,
 } from "./quota.js"
 import type {
@@ -87,7 +88,7 @@ const codexRateLimitsUnsupportedNote = "Codex CLI app-server does not support ac
 
 function parseCodexCredits(raw: unknown): QuotaCredits | undefined {
   if (!isObject(raw)) return undefined
-  const balance = raw.balance != null ? nonEmptyString(String(raw.balance)) : undefined
+  const balance = formatBalance(raw.balance)
   return {
     hasCredits: Boolean(raw.hasCredits),
     unlimited: Boolean(raw.unlimited),
@@ -95,19 +96,37 @@ function parseCodexCredits(raw: unknown): QuotaCredits | undefined {
   }
 }
 
+function hasPopulatedCodexSlot(raw: unknown): boolean {
+  return isObject(raw) && clampPercent(raw.usedPercent) !== undefined
+}
+
+function mergeCodexLimitEntry(
+  existing: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    ...incoming,
+    ...existing,
+    primary: hasPopulatedCodexSlot(existing.primary) ? existing.primary : incoming.primary,
+    secondary: hasPopulatedCodexSlot(existing.secondary) ? existing.secondary : incoming.secondary,
+    planType: nonEmptyString(existing.planType) ?? incoming.planType,
+    limitName: nonEmptyString(existing.limitName) ?? incoming.limitName,
+    credits: isObject(existing.credits) ? existing.credits : incoming.credits,
+    rateLimitReachedType: nonEmptyString(existing.rateLimitReachedType) ?? incoming.rateLimitReachedType,
+  }
+}
+
 export function parseCodexRateLimits(
   result: Record<string, unknown>,
   checkedAt = nowIso(),
 ): QuotaProbeResult {
-  const snapshots: { limitId: string; entry: Record<string, unknown> }[] = []
-  const seenLimitIds = new Set<string>()
+  const snapshotById = new Map<string, Record<string, unknown>>()
 
   const addSnapshot = (fallbackId: string, raw: unknown) => {
     if (!isObject(raw)) return
     const limitId = nonEmptyString(raw.limitId) ?? fallbackId
-    if (seenLimitIds.has(limitId)) return
-    seenLimitIds.add(limitId)
-    snapshots.push({ limitId, entry: raw })
+    const existing = snapshotById.get(limitId)
+    snapshotById.set(limitId, existing ? mergeCodexLimitEntry(existing, raw) : raw)
   }
 
   addSnapshot("codex", result.rateLimits)
@@ -117,12 +136,13 @@ export function parseCodexRateLimits(
     }
   }
 
+  const snapshots = [...snapshotById.entries()].map(([limitId, entry]) => ({ limitId, entry }))
   if (!snapshots.length) {
     return quotaUnsupported("codex", "Codex account does not expose subscription rate limits.", checkedAt)
   }
 
   const windows: QuotaWindow[] = []
-  const primaryLimitWindows: QuotaWindow[] = []
+  let primaryLimitRawExhausted = false
   let plan: string | undefined
   let credits: QuotaCredits | undefined
   const primaryLimitId = snapshots[0]!.limitId
@@ -144,7 +164,7 @@ export function parseCodexRateLimits(
       const label = duration?.label ?? (slot === "primary" ? "Primary limit" : "Secondary limit")
       const id = slugifyWindowId(limitId, slot)
       const resetsAt = epochToIso(rawWindow.resetsAt)
-      const normalized: QuotaWindow = {
+      windows.push({
         id,
         label,
         ...(group !== undefined && { group }),
@@ -152,9 +172,8 @@ export function parseCodexRateLimits(
         usedPercent,
         remainingPercent,
         ...(resetsAt !== undefined && { resetsAt }),
-      }
-      windows.push(normalized)
-      if (limitId === primaryLimitId) primaryLimitWindows.push(normalized)
+      })
+      if (limitId === primaryLimitId && rawUsed >= 100) primaryLimitRawExhausted = true
     }
   }
 
@@ -162,10 +181,10 @@ export function parseCodexRateLimits(
     return quotaError("codex", "quota", "Invalid executor response.", checkedAt)
   }
 
-  const primaryEntry = isObject(result.rateLimits) ? result.rateLimits : snapshots[0]?.entry
-  const exhausted = result.ordinaryUsageAllowed === false
-    || nonEmptyString(primaryEntry?.rateLimitReachedType) !== undefined
-    || primaryLimitWindows.some(win => (win.usedPercent ?? 0) >= 100)
+  const primaryEntry = snapshots[0]?.entry
+  const exhausted = typeof result.ordinaryUsageAllowed === "boolean"
+    ? !result.ordinaryUsageAllowed
+    : (nonEmptyString(primaryEntry?.rateLimitReachedType) !== undefined || primaryLimitRawExhausted)
 
   return {
     adapter: "codex",
@@ -179,12 +198,28 @@ export function parseCodexRateLimits(
   }
 }
 
+function isCodexUnsupportedMethodError(error: unknown): boolean {
+  if (!isObject(error)) return false
+  if (error.code === -32601) return true
+  const data = error.data
+  const detail = [
+    error.message,
+    typeof data === "string" ? data : undefined,
+    isObject(data) ? data.message : undefined,
+    isObject(data) ? data.detail : undefined,
+  ].filter((part): part is string => typeof part === "string").join(" ")
+  if (/\b(?:method not found|unknown (?:variant|method)|unsupported method)\b/i.test(detail)) {
+    return true
+  }
+  return error.code === -32600 && /account\/rateLimits\/read|expected one of/i.test(detail)
+}
+
 function classifyCodexRpcError(error: unknown, checkedAt: string): QuotaProbeResult {
-  if (isObject(error)) {
-    if (error.code === -32601) return quotaUnsupported("codex", codexRateLimitsUnsupportedNote, checkedAt)
-    if (error.codexErrorInfo === "unauthorized") {
-      return quotaNeedsAuth("codex", "quota", "Authentication required.", checkedAt)
-    }
+  if (isCodexUnsupportedMethodError(error)) {
+    return quotaUnsupported("codex", codexRateLimitsUnsupportedNote, checkedAt)
+  }
+  if (isObject(error) && error.codexErrorInfo === "unauthorized") {
+    return quotaNeedsAuth("codex", "quota", "Authentication required.", checkedAt)
   }
   return classifyQuotaDiagnostic("codex", "quota", error, checkedAt, codexRateLimitsUnsupportedNote)
 }
@@ -352,6 +387,7 @@ export const codexAdapter: OneshotCliAdapter = {
   async probeQuota(profile, options = {}) {
     validateQuotaOptions(options)
     const checkedAt = nowIso()
+    if (isQuotaAborted(options)) return quotaError("codex", "quota", "Quota probe cancelled.", checkedAt)
     const launch = prepareQuotaLaunch("codex", codexAdapter.command, profile, options)
     if (!launch) return quotaUnavailable("codex", "quota", "CLI unavailable.", checkedAt)
     return runCodexRateLimitsProbe(launch, options, checkedAt)

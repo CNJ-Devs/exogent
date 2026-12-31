@@ -4,7 +4,7 @@ import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
 import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
 import {
-  classifyQuotaDiagnostic, nonEmptyString, nowIso, prepareQuotaLaunch, quotaError,
+  classifyQuotaDiagnostic, isQuotaAborted, nonEmptyString, nowIso, prepareQuotaLaunch, quotaError,
   quotaNeedsAuth, quotaUnavailable, runQuotaCli, validateQuotaOptions,
 } from "./quota.js"
 import type { CreateSessionInput, InvocationContext, OneshotCliAdapter, QuotaProbeResult } from "./types.js"
@@ -100,6 +100,7 @@ export const claudeAdapter: OneshotCliAdapter = {
   async probeQuota(profile, options = {}) {
     validateQuotaOptions(options)
     const checkedAt = nowIso()
+    if (isQuotaAborted(options)) return quotaError("claude", "plan_only", "Quota probe cancelled.", checkedAt)
     const launch = prepareQuotaLaunch("claude", claudeAdapter.command, profile, options)
     if (!launch) return quotaUnavailable("claude", "plan_only", "CLI unavailable.", checkedAt)
 

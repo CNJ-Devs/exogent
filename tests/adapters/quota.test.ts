@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -51,6 +51,15 @@ async function waitUntilDead(pid: number, timeoutMs = 1000): Promise<boolean> {
     await new Promise(resolve => setTimeout(resolve, 15))
   }
   return !pidAlive(pid)
+}
+
+async function waitForFile(path: string, timeoutMs = 2000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (existsSync(path)) return true
+    await new Promise(resolve => setTimeout(resolve, 15))
+  }
+  return existsSync(path)
 }
 
 afterEach(() => {
@@ -263,6 +272,52 @@ describe("per-provider quota parsers (#37)", () => {
     expect(fullyExhausted?.windows[0]?.remainingPercent).toBe(0)
     expect(fullyExhausted?.windows[0]?.usedPercent).toBe(100)
 
+    // Near-zero positive remaining_fraction rounds to 0% display but is NOT exhausted.
+    const nearZero = parseAntigravityQuotaJson({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            { name: "Group A", buckets: [{ id: "a", name: "Weekly", remaining_fraction: 0.0004 }] },
+          ],
+        },
+      },
+    }, fixedCheckedAt)
+    expect(nearZero?.exhausted).toBe(false)
+    expect(nearZero?.windows[0]?.remainingPercent).toBe(0)
+    expect(nearZero?.windows[0]?.usedPercent).toBe(100)
+
+    // Malformed buckets fail closed instead of returning status: ok with empty/partial windows.
+    expect(parseAntigravityQuotaJson({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            { name: "Group A", buckets: [{ id: "bad", name: "Weekly" }] },
+          ],
+        },
+      },
+    }, fixedCheckedAt)).toBeUndefined()
+    expect(parseAntigravityQuotaJson({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Group A",
+              buckets: [
+                { id: "ok", name: "Weekly", remaining_fraction: 0.5 },
+                { id: "bad", name: "5h", remaining_fraction: "not-a-number" },
+              ],
+            },
+          ],
+        },
+      },
+    }, fixedCheckedAt)).toBeUndefined()
+
     // Text fallback parses spinner-prefixed real output.
     const parsedText = parseAntigravityQuotaText(AGY_TEXT_OUTPUT, fixedCheckedAt)
     expect(parsedText).toEqual({
@@ -358,6 +413,18 @@ describe("per-provider quota parsers (#37)", () => {
       ],
       credits: { hasCredits: true, unlimited: false, balance: "25.00" },
     })
+
+    // Near-100 raw usedPercent (99.96) rounds to 100% display without falsely flagging exhausted.
+    const nearFull = parseCursorQuotaJson({
+      status: "ok",
+      plan: "Pro+",
+      period: "monthly",
+      usedPercent: 99.96,
+      payAsYouGo: { mode: "enabled", balance: 25.0 },
+    }, fixedCheckedAt)
+    expect(nearFull?.exhausted).toBe(false)
+    expect(nearFull?.windows[0]?.usedPercent).toBe(100)
+    expect(nearFull?.credits).toEqual({ hasCredits: true, unlimited: false, balance: "25" })
 
     // Real grok text output.
     expect(parseCursorQuotaText("Plan: Pro+\nMonthly limit: 3%\nNext reset: January 8, 02:31\n", fixedCheckedAt)).toEqual({
@@ -464,6 +531,37 @@ describe("per-provider quota parsers (#37)", () => {
       kind: "unsupported",
       windows: [],
     })
+
+    // Empty rateLimits stub does not discard populated rateLimitsByLimitId entry for the same limitId.
+    const merged = parseCodexRateLimits({
+      rateLimits: { limitId: "codex", primary: null, secondary: null },
+      rateLimitsByLimitId: {
+        codex: {
+          limitId: "codex",
+          primary: { usedPercent: 99.96, windowDurationMins: 300 },
+          planType: "pro",
+          credits: { hasCredits: true, unlimited: false, balance: 25.0 },
+        },
+      },
+    }, fixedCheckedAt)
+    expect(merged).toMatchObject({
+      status: "ok",
+      kind: "quota",
+      plan: "pro",
+      exhausted: false,
+      credits: { hasCredits: true, unlimited: false, balance: "25" },
+      windows: [{ id: "codex-primary", window: "5h", usedPercent: 100, remainingPercent: 0 }],
+    })
+
+    // Explicit ordinaryUsageAllowed === true is honored even when primary usedPercent === 100.
+    const explicitlyAllowed = parseCodexRateLimits({
+      ordinaryUsageAllowed: true,
+      rateLimits: {
+        limitId: "codex",
+        primary: { usedPercent: 100, windowDurationMins: 300 },
+      },
+    }, fixedCheckedAt)
+    expect(explicitlyAllowed.exhausted).toBe(false)
   })
 
   it("normalizes Claude auth status honestly as plan_only without leaking PII", () => {
@@ -597,6 +695,17 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     const authFail = await probeQuota("antigravity", { command: process.execPath, commandArgs: [authFailAgy] })
     expect(authFail).toMatchObject({ adapter: "antigravity", status: "needs_auth", kind: "quota", windows: [] })
     expect(JSON.stringify(authFail)).not.toContain("secret-token-xyz")
+
+    const malformedAgy = join(dir, "agy-malformed.mjs")
+    writeFileSync(malformedAgy, `
+      const args = process.argv.slice(2).join(" ")
+      if (args === "usage --help") process.stdout.write("Usage: agy usage\\n  --json\\n")
+      else process.stdout.write('{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"id":"b"}]}]}}}\\n')
+    `)
+    const malformedRes = await probeQuota("antigravity", { command: process.execPath, commandArgs: [malformedAgy] })
+    expect(malformedRes).toMatchObject({
+      adapter: "antigravity", status: "error", kind: "quota", windows: [], error: "Invalid executor response.",
+    })
   })
 
   it("probes Cursor/Grok on isolated PATH, falls back to text, rejects legacy cursor-agent cleanly, and respects spawnTransport", async () => {
@@ -670,27 +779,33 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
 
   it("probes Codex via short-lived app-server JSON-RPC and tears down the entire process group (including grandchildren)", async () => {
     const dir = makeTempDir()
-    const pidFile = join(dir, "pids.json")
+    const okPidFile = join(dir, "pids-ok.json")
+    const timeoutPidFile = join(dir, "pids-timeout.json")
+    const cancelPidFile = join(dir, "pids-cancel.json")
     const fakeCodex = join(dir, "fake-codex.mjs")
     writeFileSync(fakeCodex, `
       import { spawn } from "node:child_process"
-      import { writeFileSync } from "node:fs"
+      import { renameSync, writeFileSync } from "node:fs"
       import { createInterface } from "node:readline"
 
       const scenario = process.env.CODEX_SCENARIO || "ok"
+      const pidFile = process.env.PID_FILE || ""
       if (scenario === "no-subcommand") {
         process.stderr.write("error: unrecognized subcommand 'app-server'\\n")
         process.exit(2)
       }
 
-      let grandchildPid = null
-      if (scenario === "ok" || scenario === "hang") {
-        // Spawn a stubborn grandchild that ignores SIGTERM to prove process-group teardown kills it.
-        const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], {
-          stdio: "ignore",
-        })
-        grandchildPid = child.pid
-        writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify({ serverPid: process.pid, grandchildPid }))
+      if (pidFile && (scenario === "ok" || scenario === "hang")) {
+        // Ignore SIGTERM in the primary "ok" scenario to prove SIGKILL escalation kills stubborn grandchildren;
+        // use a lightweight grandchild in hang scenarios so startup completes well before short timeouts even under heavy load.
+        const child = scenario === "ok" || process.platform === "win32"
+          ? spawn(process.execPath, ["-e", scenario === "ok"
+              ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
+              : "setInterval(() => {}, 1000)"], { stdio: "ignore" })
+          : spawn("/bin/sh", ["-c", "sleep 60"], { stdio: "ignore" })
+        const tmp = pidFile + ".tmp"
+        writeFileSync(tmp, JSON.stringify({ serverPid: process.pid, grandchildPid: child.pid }))
+        renameSync(tmp, pidFile)
       }
 
       const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
@@ -705,6 +820,11 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
         } else if (msg.method === "account/rateLimits/read") {
           if (scenario === "unsupported-method") {
             process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: "Method not found" } }) + "\\n")
+          } else if (scenario === "unsupported-serde") {
+            process.stdout.write(JSON.stringify({
+              id: msg.id,
+              error: { code: -32600, message: "Invalid request: unknown variant \`account/rateLimits/read\`" },
+            }) + "\\n")
           } else if (scenario === "unauthorized") {
             process.stdout.write(JSON.stringify({ id: msg.id, error: { codexErrorInfo: "unauthorized", message: "token-leak" } }) + "\\n")
           } else {
@@ -714,7 +834,9 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
       })
     `)
 
-    const ok = await probeQuota("codex", { command: process.execPath, commandArgs: [fakeCodex] })
+    const ok = await probeQuota("codex", {
+      command: process.execPath, commandArgs: [fakeCodex], env: { PID_FILE: okPidFile },
+    })
     expect(ok).toMatchObject({
       adapter: "codex",
       status: "ok",
@@ -724,15 +846,18 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
       credits: { hasCredits: false, unlimited: false, balance: "0" },
       windows: [{ id: "codex-primary", window: "weekly", usedPercent: 100, remainingPercent: 0 }],
     })
-    const pids = JSON.parse(readFileSync(pidFile, "utf8")) as { serverPid: number; grandchildPid: number }
+    expect(existsSync(okPidFile)).toBe(true)
+    const pids = JSON.parse(readFileSync(okPidFile, "utf8")) as { serverPid: number; grandchildPid: number }
     expect(await waitUntilDead(pids.serverPid)).toBe(true)
     if (process.platform !== "win32") expect(await waitUntilDead(pids.grandchildPid)).toBe(true)
 
-    // Method not found -> unsupported.
-    const unsupportedMethod = await probeQuota("codex", {
-      command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "unsupported-method" },
-    })
-    expect(unsupportedMethod).toMatchObject({ adapter: "codex", status: "unsupported", kind: "unsupported", windows: [] })
+    // Both -32601 and Codex serde -32600 unknown-variant errors map to unsupported.
+    for (const scenario of ["unsupported-method", "unsupported-serde"] as const) {
+      const unsupportedMethod = await probeQuota("codex", {
+        command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: scenario },
+      })
+      expect(unsupportedMethod).toMatchObject({ adapter: "codex", status: "unsupported", kind: "unsupported", windows: [] })
+    }
 
     // Unauthorized RPC error -> needs_auth (redacted).
     const unauth = await probeQuota("codex", {
@@ -747,31 +872,34 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     })
     expect(noSub).toMatchObject({ adapter: "codex", status: "unsupported", kind: "unsupported", windows: [] })
 
-    // Timeout tears down hanging server and stubborn grandchild.
+    // Timeout tears down hanging server and stubborn grandchild (using dedicated PID file).
     const timedOut = await probeQuota(
       "codex",
-      { command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "hang" } },
-      { timeoutMs: 120 },
+      { command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "hang", PID_FILE: timeoutPidFile } },
+      { timeoutMs: 800 },
     )
     expect(timedOut).toMatchObject({
       adapter: "codex", status: "unavailable", kind: "quota", error: "Quota probe timed out.",
     })
-    const hangPids = JSON.parse(readFileSync(pidFile, "utf8")) as { serverPid: number; grandchildPid: number }
+    expect(existsSync(timeoutPidFile)).toBe(true)
+    const hangPids = JSON.parse(readFileSync(timeoutPidFile, "utf8")) as { serverPid: number; grandchildPid: number }
     expect(await waitUntilDead(hangPids.serverPid)).toBe(true)
     if (process.platform !== "win32") expect(await waitUntilDead(hangPids.grandchildPid)).toBe(true)
 
-    // Mid-flight AbortSignal cancels cleanly and tears down server.
+    // Mid-flight AbortSignal waits until server+grandchild PIDs exist before aborting.
     const controller = new AbortController()
-    setTimeout(() => controller.abort(), 80)
-    const cancelled = await probeQuota(
+    const cancelPromise = probeQuota(
       "codex",
-      { command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "hang" } },
+      { command: process.execPath, commandArgs: [fakeCodex], env: { CODEX_SCENARIO: "hang", PID_FILE: cancelPidFile } },
       { timeoutMs: 5000, signal: controller.signal },
     )
+    expect(await waitForFile(cancelPidFile)).toBe(true)
+    controller.abort()
+    const cancelled = await cancelPromise
     expect(cancelled).toMatchObject({
       adapter: "codex", status: "error", kind: "quota", error: "Quota probe cancelled.",
     })
-    const cancelPids = JSON.parse(readFileSync(pidFile, "utf8")) as { serverPid: number; grandchildPid: number }
+    const cancelPids = JSON.parse(readFileSync(cancelPidFile, "utf8")) as { serverPid: number; grandchildPid: number }
     expect(await waitUntilDead(cancelPids.serverPid)).toBe(true)
     if (process.platform !== "win32") expect(await waitUntilDead(cancelPids.grandchildPid)).toBe(true)
   })
@@ -897,12 +1025,59 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
 
     const aborted = new AbortController()
     aborted.abort()
+    const markerFile = join(dir, "should-not-spawn")
+    const markerScript = join(dir, "marker.mjs")
+    writeFileSync(markerScript, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(markerFile)}, "ran")`)
+    for (const kind of ["antigravity", "cursor", "codex", "claude", "opencode"] as const) {
+      expect(await probeQuota(
+        kind,
+        { command: process.execPath, commandArgs: [markerScript] },
+        { signal: aborted.signal },
+      )).toMatchObject({
+        adapter: kind, status: "error", error: "Quota probe cancelled.",
+      })
+    }
+    expect(existsSync(markerFile)).toBe(false)
+
+    // Hanging or silent-crash help probe returns unavailable/timeout (never misclassified as unsupported).
+    const fastHangProfile = process.platform === "win32"
+      ? { command: process.execPath, commandArgs: [hangScript] }
+      : (() => {
+          const sh = join(dir, "hang.sh")
+          writeFileSync(sh, "#!/bin/sh\nsleep 5\n")
+          chmodSync(sh, 0o755)
+          return { command: sh }
+        })()
+    const fastEmptyFailProfile = process.platform === "win32"
+      ? (() => {
+          const s = join(dir, "empty-fail.mjs")
+          writeFileSync(s, "process.exit(1)")
+          return { command: process.execPath, commandArgs: [s] }
+        })()
+      : (() => {
+          const sh = join(dir, "empty-fail.sh")
+          writeFileSync(sh, "#!/bin/sh\nexit 1\n")
+          chmodSync(sh, 0o755)
+          return { command: sh }
+        })()
+    for (const kind of ["cursor", "opencode", "antigravity"] as const) {
+      expect(await probeQuota(kind, fastHangProfile, { timeoutMs: 50 })).toMatchObject({
+        adapter: kind, status: "unavailable", error: "Quota probe timed out.",
+      })
+      expect(await probeQuota(kind, fastEmptyFailProfile)).toMatchObject({
+        adapter: kind, status: "unavailable", error: "CLI unavailable.",
+      })
+    }
+
+    // Runtime unknown option maps to unsupported.
+    const unknownOptScript = join(dir, "unknown-opt.mjs")
+    writeFileSync(unknownOptScript, `process.stderr.write("error: unknown option '--json'\\n"); process.exit(1)`)
     expect(await probeQuota(
-      "claude",
-      { command: process.execPath, commandArgs: [hangScript] },
-      { signal: aborted.signal },
+      "cursor",
+      { command: process.execPath, commandArgs: [unknownOptScript] },
+      { skipCliProbe: true },
     )).toMatchObject({
-      adapter: "claude", status: "error", kind: "plan_only", error: "Quota probe cancelled.",
+      adapter: "cursor", status: "unsupported", kind: "unsupported", windows: [],
     })
 
     // Custom OneshotCliAdapter without probeQuota degrades cleanly to unsupported.
@@ -917,7 +1092,8 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
       adapter: "minimal", status: "unsupported", kind: "unsupported", windows: [],
     })
 
-    // Invalid options throw RangeError.
+    // Invalid options (including timeoutMs: 0) throw RangeError.
+    await expect(probeQuota("codex", {}, { timeoutMs: 0 })).rejects.toThrow(RangeError)
     await expect(probeQuota("codex", {}, { timeoutMs: -1 })).rejects.toThrow(RangeError)
     await expect(probeQuota("opencode", {}, { days: -5 })).rejects.toThrow(RangeError)
     await expect(probeQuota("unknown-provider")).rejects.toThrow(RangeError)

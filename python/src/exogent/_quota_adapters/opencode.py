@@ -6,11 +6,11 @@ import re
 
 from .._probe import strip_ansi
 from .._quota import (
-    classify_quota_diagnostic, epoch_to_iso, finite_non_negative, is_unknown_subcommand_text,
-    non_empty_string, now_iso, prepare_quota_launch, probe_quota_help, quota_error,
-    quota_unavailable, quota_unsupported, run_quota_cli, validate_quota_options,
+    classify_quota_diagnostic, epoch_to_iso, finite_non_negative, is_quota_aborted,
+    is_unknown_subcommand_text, non_empty_string, now_iso, parse_json_envelopes_safe,
+    prepare_quota_launch, probe_quota_help, quota_error, quota_unavailable, quota_unsupported,
+    run_quota_cli, validate_quota_options,
 )
-from ..core import parse_cli_envelopes
 
 _STATS_UNSUPPORTED_NOTE = "OpenCode CLI does not support the stats subcommand."
 _STATS_JSON_UNSUPPORTED_NOTE = "OpenCode CLI stats command does not support --json output."
@@ -139,12 +139,20 @@ def parse_opencode_usage_stats(
 async def probe_quota(profile: dict, options: dict) -> dict:
     validate_quota_options(options)
     checked_at = now_iso()
+    if is_quota_aborted(options):
+        return quota_error("opencode", "usage_stats", "Quota probe cancelled.", checked_at)
     days = options["days"] if options.get("days") is not None else 7
     launch = prepare_quota_launch("opencode", "opencode", profile, options)
     if launch is None:
         return quota_unavailable("opencode", "usage_stats", "CLI unavailable.", checked_at)
 
-    help_text = probe_quota_help(launch, ["stats", "--help"], options)
+    help_outcome = probe_quota_help(launch, ["stats", "--help"], options)
+    if help_outcome["status"] == "timed_out":
+        return quota_unavailable("opencode", "usage_stats", "Quota probe timed out.", checked_at)
+    if help_outcome["status"] == "unavailable":
+        return quota_unavailable("opencode", "usage_stats", "CLI unavailable.", checked_at)
+
+    help_text = help_outcome["text"] if help_outcome["status"] == "ok" else None
     if help_text is not None:
         if is_unknown_subcommand_text(help_text):
             return quota_unsupported("opencode", _STATS_UNSUPPORTED_NOTE, checked_at)
@@ -157,8 +165,6 @@ async def probe_quota(profile: dict, options: dict) -> dict:
             return quota_unsupported("opencode", _STATS_UNSUPPORTED_NOTE, checked_at)
         if re.search(r"(?:^|[\s,])--json\b", help_text) is None:
             return quota_unsupported("opencode", _STATS_JSON_UNSUPPORTED_NOTE, checked_at)
-    elif not options.get("skipCliProbe") and options.get("spawnTransport") is None:
-        return quota_unsupported("opencode", _STATS_UNSUPPORTED_NOTE, checked_at)
 
     use_days = help_text is None or re.search(r"(?:^|[\s,])--days\b", help_text) is not None
     args = ["stats"]
@@ -176,7 +182,7 @@ async def probe_quota(profile: dict, options: dict) -> dict:
     if exit_info["missingExecutable"]:
         return quota_unavailable("opencode", "usage_stats", "CLI unavailable.", checked_at)
 
-    records = parse_cli_envelopes(exit_info["stdout"])
+    records = parse_json_envelopes_safe(exit_info["stdout"])
     if records:
         payload = records[-1]
         if exit_info["exitCode"] == 0:

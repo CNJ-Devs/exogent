@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 from .._probe import strip_ansi
 from .._quota import (
-    clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso,
-    format_window_duration, is_unknown_subcommand_text, non_empty_string, now_iso,
-    prepare_quota_launch, quota_error, quota_needs_auth, quota_unavailable, quota_unsupported,
-    round_percent, slugify_window_id, validate_quota_options,
+    clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso, format_balance,
+    format_window_duration, is_quota_aborted, is_unknown_subcommand_text, non_empty_string,
+    now_iso, prepare_quota_launch, quota_error, quota_needs_auth, quota_unavailable,
+    quota_unsupported, round_percent, slugify_window_id, validate_quota_options,
 )
 from ..contracts import CLIENT_INFO
 from ..process import spawn_process_group, stop_process_group
@@ -25,26 +26,41 @@ def _parse_credits(raw) -> dict | None:
     if not isinstance(raw, dict):
         return None
     credits = {"hasCredits": bool(raw.get("hasCredits")), "unlimited": bool(raw.get("unlimited"))}
-    if raw.get("balance") is not None:
-        balance = non_empty_string(str(raw["balance"]))
-        if balance is not None:
-            credits["balance"] = balance
+    balance = format_balance(raw.get("balance"))
+    if balance is not None:
+        credits["balance"] = balance
     return credits
+
+
+def _has_populated_slot(raw) -> bool:
+    return isinstance(raw, dict) and clamp_percent(raw.get("usedPercent")) is not None
+
+
+def _merge_limit_entry(existing: dict, incoming: dict) -> dict:
+    return {
+        **incoming,
+        **existing,
+        "primary": existing.get("primary") if _has_populated_slot(existing.get("primary")) else incoming.get("primary"),
+        "secondary": existing.get("secondary") if _has_populated_slot(existing.get("secondary")) else incoming.get("secondary"),
+        "planType": non_empty_string(existing.get("planType")) or incoming.get("planType"),
+        "limitName": non_empty_string(existing.get("limitName")) or incoming.get("limitName"),
+        "credits": existing.get("credits") if isinstance(existing.get("credits"), dict) else incoming.get("credits"),
+        "rateLimitReachedType": (
+            non_empty_string(existing.get("rateLimitReachedType")) or incoming.get("rateLimitReachedType")
+        ),
+    }
 
 
 def parse_codex_rate_limits(result: dict, checked_at: str | None = None) -> dict:
     ts = checked_at or now_iso()
-    snapshots: list[tuple[str, dict]] = []
-    seen_ids: set[str] = set()
+    snapshot_by_id: dict[str, dict] = {}
 
     def add_snapshot(fallback_id: str, raw) -> None:
         if not isinstance(raw, dict):
             return
         limit_id = non_empty_string(raw.get("limitId")) or fallback_id
-        if limit_id in seen_ids:
-            return
-        seen_ids.add(limit_id)
-        snapshots.append((limit_id, raw))
+        existing = snapshot_by_id.get(limit_id)
+        snapshot_by_id[limit_id] = _merge_limit_entry(existing, raw) if existing is not None else raw
 
     add_snapshot("codex", result.get("rateLimits"))
     by_id = result.get("rateLimitsByLimitId")
@@ -52,11 +68,12 @@ def parse_codex_rate_limits(result: dict, checked_at: str | None = None) -> dict
         for key, value in by_id.items():
             add_snapshot(str(key), value)
 
+    snapshots = list(snapshot_by_id.items())
     if not snapshots:
         return quota_unsupported("codex", "Codex account does not expose subscription rate limits.", ts)
 
     windows: list[dict] = []
-    primary_limit_windows: list[dict] = []
+    primary_limit_raw_exhausted = False
     plan = None
     credits = None
     primary_limit_id = snapshots[0][0]
@@ -91,18 +108,21 @@ def parse_codex_rate_limits(result: dict, checked_at: str | None = None) -> dict
             if resets_at is not None:
                 normalized["resetsAt"] = resets_at
             windows.append(normalized)
-            if limit_id == primary_limit_id:
-                primary_limit_windows.append(normalized)
+            if limit_id == primary_limit_id and raw_used >= 100.0:
+                primary_limit_raw_exhausted = True
 
     if not windows and plan is None and credits is None:
         return quota_error("codex", "quota", "Invalid executor response.", ts)
 
-    primary_entry = result.get("rateLimits") if isinstance(result.get("rateLimits"), dict) else snapshots[0][1]
-    exhausted = (
-        result.get("ordinaryUsageAllowed") is False
-        or non_empty_string(primary_entry.get("rateLimitReachedType")) is not None
-        or any((win.get("usedPercent") or 0) >= 100 for win in primary_limit_windows)
-    )
+    primary_entry = snapshots[0][1]
+    ordinary_allowed = result.get("ordinaryUsageAllowed")
+    if isinstance(ordinary_allowed, bool):
+        exhausted = not ordinary_allowed
+    else:
+        exhausted = (
+            non_empty_string(primary_entry.get("rateLimitReachedType")) is not None
+            or primary_limit_raw_exhausted
+        )
 
     out: dict = {
         "adapter": "codex",
@@ -120,12 +140,29 @@ def parse_codex_rate_limits(result: dict, checked_at: str | None = None) -> dict
     return out
 
 
+def _is_unsupported_method_error(error) -> bool:
+    if not isinstance(error, dict):
+        return False
+    if error.get("code") == -32601:
+        return True
+    data = error.get("data")
+    parts = [
+        error.get("message"),
+        data if isinstance(data, str) else None,
+        data.get("message") if isinstance(data, dict) else None,
+        data.get("detail") if isinstance(data, dict) else None,
+    ]
+    detail = " ".join(part for part in parts if isinstance(part, str))
+    if re.search(r"\b(?:method not found|unknown (?:variant|method)|unsupported method)\b", detail, re.I):
+        return True
+    return error.get("code") == -32600 and re.search(r"account/rateLimits/read|expected one of", detail, re.I) is not None
+
+
 def _classify_rpc_error(error, checked_at: str) -> dict:
-    if isinstance(error, dict):
-        if error.get("code") == -32601:
-            return quota_unsupported("codex", _RATE_LIMITS_UNSUPPORTED_NOTE, checked_at)
-        if error.get("codexErrorInfo") == "unauthorized":
-            return quota_needs_auth("codex", "quota", "Authentication required.", checked_at)
+    if _is_unsupported_method_error(error):
+        return quota_unsupported("codex", _RATE_LIMITS_UNSUPPORTED_NOTE, checked_at)
+    if isinstance(error, dict) and error.get("codexErrorInfo") == "unauthorized":
+        return quota_needs_auth("codex", "quota", "Authentication required.", checked_at)
     return classify_quota_diagnostic("codex", "quota", error, checked_at, _RATE_LIMITS_UNSUPPORTED_NOTE)
 
 
@@ -178,49 +215,59 @@ async def _run_rate_limits_probe(launch: dict, options: dict, checked_at: str) -
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
-        async for raw_line in child.stdout:
-            line = raw_line.decode("utf-8", errors="replace").strip()
-            if not line:
-                continue
-            try:
-                frame = json.loads(line)
-            except ValueError:
-                return quota_error("codex", "quota", "Invalid executor response.", checked_at)
-            if not isinstance(frame, dict) or ("jsonrpc" in frame and frame.get("jsonrpc") != "2.0"):
-                return quota_error("codex", "quota", "Invalid executor response.", checked_at)
-
-            if isinstance(frame.get("method"), str):
-                req_id = frame.get("id")
-                if type(req_id) in (int, str):
-                    try:
-                        await write_frame({
-                            "id": req_id,
-                            "error": {"code": -32601, "message": "Method not found"},
-                        })
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        pass
-                continue
-
-            if frame.get("id") == 1:
-                if "error" in frame:
-                    return _classify_rpc_error(frame["error"], checked_at)
-                if not isinstance(frame.get("result"), dict):
-                    return quota_error("codex", "quota", "Invalid executor response.", checked_at)
+        try:
+            async for raw_line in child.stdout:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
                 try:
-                    await write_frame({"method": "initialized", "params": {}})
-                    await write_frame({"id": 2, "method": "account/rateLimits/read", "params": {}})
-                except (BrokenPipeError, ConnectionResetError, OSError):
-                    break
-                continue
-
-            if frame.get("id") == 2:
-                if "error" in frame:
-                    return _classify_rpc_error(frame["error"], checked_at)
-                if not isinstance(frame.get("result"), dict):
+                    frame = json.loads(line)
+                except (ValueError, OverflowError, RecursionError):
                     return quota_error("codex", "quota", "Invalid executor response.", checked_at)
-                return parse_codex_rate_limits(frame["result"], checked_at)
+                if not isinstance(frame, dict) or ("jsonrpc" in frame and frame.get("jsonrpc") != "2.0"):
+                    return quota_error("codex", "quota", "Invalid executor response.", checked_at)
 
-        await asyncio.sleep(0)
+                if isinstance(frame.get("method"), str):
+                    req_id = frame.get("id")
+                    if type(req_id) in (int, str):
+                        try:
+                            await write_frame({
+                                "id": req_id,
+                                "error": {"code": -32601, "message": "Method not found"},
+                            })
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            pass
+                    continue
+
+                if frame.get("id") == 1:
+                    if "error" in frame:
+                        return _classify_rpc_error(frame["error"], checked_at)
+                    if not isinstance(frame.get("result"), dict):
+                        return quota_error("codex", "quota", "Invalid executor response.", checked_at)
+                    try:
+                        await write_frame({"method": "initialized", "params": {}})
+                        await write_frame({"id": 2, "method": "account/rateLimits/read", "params": {}})
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        break
+                    continue
+
+                if frame.get("id") == 2:
+                    if "error" in frame:
+                        return _classify_rpc_error(frame["error"], checked_at)
+                    if not isinstance(frame.get("result"), dict):
+                        return quota_error("codex", "quota", "Invalid executor response.", checked_at)
+                    try:
+                        return parse_codex_rate_limits(frame["result"], checked_at)
+                    except (ValueError, OverflowError, RecursionError):
+                        return quota_error("codex", "quota", "Invalid executor response.", checked_at)
+        except (ValueError, OverflowError, RecursionError):
+            return quota_error("codex", "quota", "Invalid executor response.", checked_at)
+
+        # Give stderr reader a brief window to finish draining after early stdout EOF.
+        try:
+            await asyncio.wait_for(asyncio.shield(stderr_task), timeout=0.2)
+        except (asyncio.TimeoutError, Exception):
+            pass
         clean_err = strip_ansi(stderr_buf.decode("utf-8", errors="replace")).strip()
         if is_unknown_subcommand_text(clean_err):
             return quota_unsupported("codex", _APP_SERVER_UNSUPPORTED_NOTE, checked_at)
@@ -243,7 +290,10 @@ async def _run_rate_limits_probe(launch: dict, options: dict, checked_at: str) -
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await stop_process_group(child, grace_ms=500)
+        try:
+            await stop_process_group(child, grace_ms=500)
+        except Exception:
+            pass
 
     try:
         wait_targets = [exchange_task] + ([abort_task] if abort_task is not None else [])
@@ -269,6 +319,8 @@ async def _run_rate_limits_probe(launch: dict, options: dict, checked_at: str) -
 async def probe_quota(profile: dict, options: dict) -> dict:
     validate_quota_options(options)
     checked_at = now_iso()
+    if is_quota_aborted(options):
+        return quota_error("codex", "quota", "Quota probe cancelled.", checked_at)
     launch = prepare_quota_launch("codex", "codex", profile, options)
     if launch is None:
         return quota_unavailable("codex", "quota", "CLI unavailable.", checked_at)

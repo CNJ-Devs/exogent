@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from .._probe import strip_ansi
 from .._quota import (
-    classify_quota_diagnostic, non_empty_string, now_iso, prepare_quota_launch, quota_error,
-    quota_needs_auth, quota_unavailable, run_quota_cli, validate_quota_options,
+    classify_quota_diagnostic, is_quota_aborted, non_empty_string, now_iso,
+    parse_json_envelopes_safe, prepare_quota_launch, quota_error, quota_needs_auth,
+    quota_unavailable, run_quota_cli, validate_quota_options,
 )
-from ..core import parse_cli_envelopes
 
 _CLAUDE_PLAN_ONLY_NOTE = "Claude CLI exposes subscription tier only; live usage percentage is unavailable via CLI."
 
@@ -35,6 +35,8 @@ def parse_claude_auth_quota(payload: dict, checked_at: str | None = None) -> dic
 async def probe_quota(profile: dict, options: dict) -> dict:
     validate_quota_options(options)
     checked_at = now_iso()
+    if is_quota_aborted(options):
+        return quota_error("claude", "plan_only", "Quota probe cancelled.", checked_at)
     launch = prepare_quota_launch("claude", "claude", profile, options)
     if launch is None:
         return quota_unavailable("claude", "plan_only", "CLI unavailable.", checked_at)
@@ -47,7 +49,7 @@ async def probe_quota(profile: dict, options: dict) -> dict:
     if exit_info["missingExecutable"]:
         return quota_unavailable("claude", "plan_only", "CLI unavailable.", checked_at)
 
-    records = parse_cli_envelopes(exit_info["stdout"])
+    records = parse_json_envelopes_safe(exit_info["stdout"])
     if records:
         payload = records[-1]
         if exit_info["exitCode"] == 0 or payload.get("loggedIn") is False:
