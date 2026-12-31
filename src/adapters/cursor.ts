@@ -1,12 +1,20 @@
 import { isObject } from "../core/errors.js"
-import { UnsupportedCapabilityError } from "../core/index.js"
+import { parseCliEnvelopes, UnsupportedCapabilityError } from "../core/index.js"
 import { runListModelsCommand } from "./child.js"
 import { applyToggles, capabilities, flags, flagValue, option, outputFormat, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
 import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, resolveExecutablePath, stripAnsi, stripZeroWidth } from "./probe.js"
-import type { AdapterProfile, CapabilitiesContext, DiscoveredModel, InvocationContext, OneshotCliAdapter } from "./types.js"
+import {
+  clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, isUnknownSubcommandText,
+  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable,
+  quotaUnsupported, roundPercent, runQuotaCli, validateQuotaOptions,
+} from "./quota.js"
+import type {
+  AdapterProfile, CapabilitiesContext, DiscoveredModel, InvocationContext, OneshotCliAdapter,
+  QuotaCredits, QuotaProbeResult, QuotaWindow,
+} from "./types.js"
 
 const cursorApiKeyEnvVars = ["CURSOR_API_KEY", "GROK_BUILD_API_KEY", "XAI_API_KEY"] as const
 const cursorCommandFallbacks = ["cursor-agent", "agent", "grok"] as const
@@ -170,6 +178,137 @@ export function parseCursorModels(lines: readonly string[]): DiscoveredModel[] {
   return models
 }
 
+const cursorUsageUnsupportedNote = "Cursor CLI does not support the usage subcommand."
+
+function parseCursorUsageHelp(help: string): { supported: boolean; supportsJson: boolean } {
+  if (isUnknownSubcommandText(help)) return { supported: false, supportsJson: false }
+  const looksTopLevel = /(?:^|[\s,])--(?:output-format|sandbox|workspace|permission-mode)\b/.test(help)
+    && !/usage:\s*\S+\s+usage\b/i.test(help)
+  if (looksTopLevel) return { supported: false, supportsJson: false }
+  const confirmsUsage = /usage:\s*\S+\s+usage\b/i.test(help)
+    || /\busage limit\b/i.test(help)
+    || /(?:^|[\s,])--json\b/.test(help)
+  if (!confirmsUsage) return { supported: false, supportsJson: false }
+  return { supported: true, supportsJson: /(?:^|[\s,])--json\b/.test(help) }
+}
+
+function formatCursorPeriodLabel(period: string | undefined): string {
+  if (!period) return "Usage limit"
+  const lower = period.toLowerCase()
+  if (lower === "5h") return "5-hour limit"
+  return `${lower[0]!.toUpperCase()}${lower.slice(1)} limit`
+}
+
+export function parseCursorQuotaJson(
+  payload: Record<string, unknown>,
+  checkedAt = nowIso(),
+): QuotaProbeResult | undefined {
+  const status = nonEmptyString(payload.status)?.toLowerCase()
+  if (status && status !== "ok" && status !== "success") return undefined
+
+  const plan = nonEmptyString(payload.plan)
+  const rawUsed = clampPercent(payload.usedPercent)
+  const rawRemaining = clampPercent(payload.remainingPercent)
+  const period = nonEmptyString(payload.period)?.toLowerCase()
+  const resetsAt = epochToIso(payload.resetsAt)
+
+  let credits: QuotaCredits | undefined
+  if (isObject(payload.payAsYouGo)) {
+    const mode = nonEmptyString(payload.payAsYouGo.mode)?.toLowerCase()
+    if (mode === "enabled" || mode === "unlimited") {
+      const balance = payload.payAsYouGo.balance != null ? nonEmptyString(String(payload.payAsYouGo.balance)) : undefined
+      credits = {
+        hasCredits: true,
+        unlimited: mode === "unlimited",
+        ...(balance !== undefined && { balance }),
+      }
+    }
+  }
+
+  const windows: QuotaWindow[] = []
+  if (rawUsed !== undefined || rawRemaining !== undefined) {
+    const usedPercent = rawUsed !== undefined
+      ? roundPercent(rawUsed)
+      : complementPercent(roundPercent(rawRemaining!))
+    const remainingPercent = complementPercent(usedPercent)
+    const windowKey = period ?? "monthly"
+    windows.push({
+      id: windowKey,
+      label: formatCursorPeriodLabel(period ?? "monthly"),
+      window: windowKey,
+      usedPercent,
+      remainingPercent,
+      ...(resetsAt !== undefined && { resetsAt }),
+    })
+  }
+
+  if (!windows.length) {
+    if (plan !== undefined && payload.partialFailure == null) {
+      return {
+        adapter: "cursor",
+        status: "ok",
+        kind: "plan_only",
+        checkedAt,
+        plan,
+        windows: [],
+        ...(credits !== undefined && { credits }),
+      }
+    }
+    return undefined
+  }
+
+  return {
+    adapter: "cursor",
+    status: "ok",
+    kind: "quota",
+    checkedAt,
+    ...(plan !== undefined && { plan }),
+    exhausted: windows.some(win => (win.usedPercent ?? 0) >= 100),
+    windows,
+    ...(credits !== undefined && { credits }),
+  }
+}
+
+export function parseCursorQuotaText(rawText: string, checkedAt = nowIso()): QuotaProbeResult | undefined {
+  const clean = stripZeroWidth(stripAnsi(rawText))
+  const plan = nonEmptyString(/^\s*Plan:\s*(.+?)\s*$/im.exec(clean)?.[1])
+  const resetsAt = nonEmptyString(/^\s*(?:Next\s+reset|Resets(?:\s+at)?):\s*(.+?)\s*$/im.exec(clean)?.[1])
+  const limitMatch = /^\s*(Monthly|Weekly|Daily|Hourly|5[- ]?hour|Usage)\s+limit:\s*(\d+(?:\.\d+)?)\s*%(?:\s*(used|remaining))?/im.exec(clean)
+
+  const windows: QuotaWindow[] = []
+  if (limitMatch) {
+    const rawPeriod = limitMatch[1]!.toLowerCase()
+    const period = /^5[- ]?hour$/.test(rawPeriod) ? "5h" : rawPeriod
+    const pct = roundPercent(Number(limitMatch[2]))
+    const isRemaining = limitMatch[3]?.toLowerCase() === "remaining"
+    const usedPercent = isRemaining ? complementPercent(pct) : pct
+    const remainingPercent = isRemaining ? pct : complementPercent(pct)
+    windows.push({
+      id: period,
+      label: formatCursorPeriodLabel(period),
+      window: period,
+      usedPercent,
+      remainingPercent,
+      ...(resetsAt !== undefined && { resetsAt }),
+    })
+  }
+
+  if (!windows.length) {
+    if (!plan) return undefined
+    return { adapter: "cursor", status: "ok", kind: "plan_only", checkedAt, plan, windows: [] }
+  }
+
+  return {
+    adapter: "cursor",
+    status: "ok",
+    kind: "quota",
+    checkedAt,
+    ...(plan !== undefined && { plan }),
+    exhausted: windows.some(win => (win.usedPercent ?? 0) >= 100),
+    windows,
+  }
+}
+
 export const cursorAdapter: OneshotCliAdapter = {
   kind: "cursor",
   command: "cursor-agent",
@@ -204,6 +343,52 @@ export const cursorAdapter: OneshotCliAdapter = {
       }),
       parseCursorModels,
     )
+  },
+  async probeQuota(profile, options = {}) {
+    validateQuotaOptions(options)
+    const checkedAt = nowIso()
+    const launch = prepareQuotaLaunch("cursor", cursorAdapter.command, profile, options, resolveCursorCommand)
+    if (!launch) return quotaUnavailable("cursor", "quota", "CLI unavailable.", checkedAt)
+
+    const help = probeQuotaHelp(launch, ["usage", "--help"], options)
+    let supportsJson = true
+    if (help !== undefined) {
+      const caps = parseCursorUsageHelp(help)
+      if (!caps.supported) return quotaUnsupported("cursor", cursorUsageUnsupportedNote, checkedAt)
+      supportsJson = caps.supportsJson
+    } else if (!options.skipCliProbe && !options.spawnTransport) {
+      return quotaUnsupported("cursor", cursorUsageUnsupportedNote, checkedAt)
+    }
+
+    const args = supportsJson ? ["usage", "--json"] : ["usage"]
+    const exit = await runQuotaCli(launch, args, options)
+    if (exit.aborted) return quotaError("cursor", "quota", "Quota probe cancelled.", checkedAt)
+    if (exit.timedOut) return quotaUnavailable("cursor", "quota", "Quota probe timed out.", checkedAt)
+    if (exit.missingExecutable) return quotaUnavailable("cursor", "quota", "CLI unavailable.", checkedAt)
+
+    const payload = parseCliEnvelopes(exit.stdout).at(-1)
+    if (payload) {
+      const parsed = parseCursorQuotaJson(payload, checkedAt)
+      if (parsed) return parsed
+      return classifyQuotaDiagnostic(
+        "cursor", "quota", payload, checkedAt, cursorUsageUnsupportedNote,
+        exit.exitCode === 0 ? "Invalid executor response." : undefined,
+      )
+    }
+
+    if (exit.exitCode === 0) {
+      const parsedText = parseCursorQuotaText(exit.stdout, checkedAt)
+      if (parsedText) return parsedText
+    }
+
+    const combined = stripAnsi(exit.stdout + "\n" + exit.stderr).trim()
+    if (exit.exitCode !== 0 && /\b(?:background service|daemon|leader)\b.*\b(?:not running|unavailable|failed|connect)\b/i.test(combined)) {
+      return quotaUnavailable("cursor", "quota", "Cursor background service unavailable.", checkedAt)
+    }
+    if (exit.exitCode === 0) {
+      return quotaError("cursor", "quota", "Invalid executor response.", checkedAt)
+    }
+    return classifyQuotaDiagnostic("cursor", "quota", combined, checkedAt, cursorUsageUnsupportedNote)
   },
   buildInvocation(context) {
     const { profile, model, effort, cwd, sandbox, sessionId, turn } = context

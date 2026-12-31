@@ -1,9 +1,13 @@
-import { UnsupportedCapabilityError } from "../core/index.js"
+import { parseCliEnvelopes, UnsupportedCapabilityError } from "../core/index.js"
 import { applyToggles, capabilities, flags, flagValue, option, outputFormat, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { readMessage } from "./messages.js"
-import { mergeProbeEnv, probeCliHelpSync } from "./probe.js"
-import type { CreateSessionInput, InvocationContext, OneshotCliAdapter } from "./types.js"
+import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
+import {
+  classifyQuotaDiagnostic, nonEmptyString, nowIso, prepareQuotaLaunch, quotaError,
+  quotaNeedsAuth, quotaUnavailable, runQuotaCli, validateQuotaOptions,
+} from "./quota.js"
+import type { CreateSessionInput, InvocationContext, OneshotCliAdapter, QuotaProbeResult } from "./types.js"
 
 // Interactive stream-json sessions delegate non-edit approvals over --permission-prompt-tool stdio.
 const streamPermission = { "read-only": "plan", "workspace-write": "acceptEdits", "danger-full-access": "bypassPermissions" } as const
@@ -61,6 +65,28 @@ export function claudeStreamArgs(input: CreateSessionInput, args: readonly strin
   ])
 }
 
+const claudePlanOnlyNote = "Claude CLI exposes subscription tier only; live usage percentage is unavailable via CLI."
+
+export function parseClaudeAuthQuota(
+  payload: Record<string, unknown>,
+  checkedAt = nowIso(),
+): QuotaProbeResult | undefined {
+  if (payload.loggedIn === false) {
+    return quotaNeedsAuth("claude", "plan_only", "Authentication required.", checkedAt)
+  }
+  if (payload.loggedIn !== true) return undefined
+  const plan = nonEmptyString(payload.planTier) ?? nonEmptyString(payload.subscriptionType)
+  return {
+    adapter: "claude",
+    status: "ok",
+    kind: "plan_only",
+    checkedAt,
+    ...(plan !== undefined && { plan }),
+    windows: [],
+    note: claudePlanOnlyNote,
+  }
+}
+
 export const claudeAdapter: OneshotCliAdapter = {
   kind: "claude",
   command: "claude",
@@ -70,6 +96,35 @@ export const claudeAdapter: OneshotCliAdapter = {
   readEvent: readMessage,
   async listModels() {
     return { supported: false, models: [], reason: "Claude Code CLI does not provide a model listing command." }
+  },
+  async probeQuota(profile, options = {}) {
+    validateQuotaOptions(options)
+    const checkedAt = nowIso()
+    const launch = prepareQuotaLaunch("claude", claudeAdapter.command, profile, options)
+    if (!launch) return quotaUnavailable("claude", "plan_only", "CLI unavailable.", checkedAt)
+
+    const exit = await runQuotaCli(launch, ["auth", "status"], options)
+    if (exit.aborted) return quotaError("claude", "plan_only", "Quota probe cancelled.", checkedAt)
+    if (exit.timedOut) return quotaUnavailable("claude", "plan_only", "Quota probe timed out.", checkedAt)
+    if (exit.missingExecutable) return quotaUnavailable("claude", "plan_only", "CLI unavailable.", checkedAt)
+
+    const payload = parseCliEnvelopes(exit.stdout).at(-1)
+    if (payload) {
+      if (exit.exitCode === 0 || payload.loggedIn === false) {
+        const parsed = parseClaudeAuthQuota(payload, checkedAt)
+        if (parsed) return parsed
+      }
+      return classifyQuotaDiagnostic(
+        "claude", "plan_only", payload, checkedAt, undefined,
+        exit.exitCode === 0 ? "Invalid executor response." : undefined,
+      )
+    }
+
+    const combined = stripAnsi(exit.stdout + "\n" + exit.stderr).trim()
+    if (exit.exitCode !== 0) {
+      return classifyQuotaDiagnostic("claude", "plan_only", combined, checkedAt)
+    }
+    return quotaError("claude", "plan_only", "Invalid executor response.", checkedAt)
   },
   buildInvocation(context) {
     const { profile, model, effort, ephemeral, sessionId, turn, mcpServers, writeJson, isolated } = context

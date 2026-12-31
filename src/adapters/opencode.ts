@@ -1,11 +1,19 @@
 import { isObject } from "../core/errors.js"
-import { UnsupportedCapabilityError } from "../core/index.js"
+import { parseCliEnvelopes, UnsupportedCapabilityError } from "../core/index.js"
 import { runListModelsCommand } from "./child.js"
 import { applyToggles, capabilities, flags, flagValue, option, toggle } from "./flags.js"
 import { healthCheck } from "./health.js"
 import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
-import type { DiscoveredModel, InvocationContext, OneshotCliAdapter } from "./types.js"
+import {
+  classifyQuotaDiagnostic, epochToIso, finiteNonNegative, isUnknownSubcommandText, nonEmptyString,
+  nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable, quotaUnsupported,
+  runQuotaCli, validateQuotaOptions,
+} from "./quota.js"
+import type {
+  DiscoveredModel, InvocationContext, OneshotCliAdapter, QuotaProbeResult,
+  QuotaUsageModel, QuotaUsageStats, QuotaUsageTokens,
+} from "./types.js"
 import { extractUsage } from "./usage.js"
 
 interface OpenCodeRunCapabilities {
@@ -46,6 +54,104 @@ export function parseOpenCodeModels(lines: readonly string[]): DiscoveredModel[]
     models.push({ id: line, provider: match[1]! })
   }
   return models
+}
+
+const opencodeStatsUnsupportedNote = "OpenCode CLI does not support the stats subcommand."
+const opencodeStatsJsonUnsupportedNote = "OpenCode CLI stats command does not support --json output."
+
+function parseOpenCodeTokens(raw: unknown): QuotaUsageTokens | undefined {
+  if (!isObject(raw)) return undefined
+  const input = finiteNonNegative(raw.input)
+  const output = finiteNonNegative(raw.output)
+  const reasoning = finiteNonNegative(raw.reasoning)
+  const cache = isObject(raw.cache) ? raw.cache : undefined
+  const cacheRead = finiteNonNegative(cache?.read ?? raw.cacheRead)
+  const cacheWrite = finiteNonNegative(cache?.write ?? raw.cacheWrite)
+  const explicitTotal = finiteNonNegative(raw.total)
+  if (input === undefined && output === undefined && reasoning === undefined
+    && cacheRead === undefined && cacheWrite === undefined && explicitTotal === undefined) {
+    return undefined
+  }
+  const effectiveInput = input ?? 0
+  const effectiveOutput = output ?? 0
+  const total = explicitTotal ?? (effectiveInput + effectiveOutput + (reasoning ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0))
+  return {
+    input: effectiveInput,
+    output: effectiveOutput,
+    ...(reasoning !== undefined && { reasoning }),
+    ...(cacheRead !== undefined && { cacheRead }),
+    ...(cacheWrite !== undefined && { cacheWrite }),
+    total,
+  }
+}
+
+export function parseOpenCodeUsageStats(
+  payload: Record<string, unknown>,
+  periodDays?: number,
+  checkedAt = nowIso(),
+): QuotaProbeResult | undefined {
+  const hasStatsField = ["sessions", "prompts", "steps", "tokens", "cost", "models", "range", "activeDays"]
+    .some(key => key in payload)
+  if (!hasStatsField) return undefined
+
+  const range = isObject(payload.range) ? payload.range : undefined
+  const from = epochToIso(range?.from)
+  const to = epochToIso(range?.to)
+  const sessions = finiteNonNegative(payload.sessions)
+  const prompts = finiteNonNegative(payload.prompts)
+  const steps = finiteNonNegative(payload.steps)
+  const activeDays = finiteNonNegative(payload.activeDays)
+  const costUsd = finiteNonNegative(payload.cost ?? payload.costUsd)
+  const tokens = parseOpenCodeTokens(payload.tokens)
+
+  let models: QuotaUsageModel[] | undefined
+  if (Array.isArray(payload.models)) {
+    models = []
+    for (const rawModel of payload.models) {
+      if (!isObject(rawModel)) continue
+      const nested = isObject(rawModel.model) ? rawModel.model : undefined
+      const id = nonEmptyString(nested?.id) ?? nonEmptyString(rawModel.id) ?? nonEmptyString(rawModel.model)
+      if (!id) continue
+      const provider = nonEmptyString(nested?.providerID)
+        ?? nonEmptyString(nested?.provider)
+        ?? nonEmptyString(rawModel.providerID)
+        ?? nonEmptyString(rawModel.provider)
+      const variant = nonEmptyString(nested?.variant) ?? nonEmptyString(rawModel.variant)
+      const modelSteps = finiteNonNegative(rawModel.steps)
+      const modelCost = finiteNonNegative(rawModel.cost ?? rawModel.costUsd)
+      const modelTokens = parseOpenCodeTokens(rawModel.tokens)
+      models.push({
+        id,
+        ...(provider !== undefined && { provider }),
+        ...(variant !== undefined && { variant }),
+        ...(modelSteps !== undefined && { steps: modelSteps }),
+        ...(modelCost !== undefined && { costUsd: modelCost }),
+        ...(modelTokens !== undefined && { tokens: modelTokens }),
+      })
+    }
+  }
+
+  const usageStats: QuotaUsageStats = {
+    ...(periodDays !== undefined && { periodDays }),
+    ...(from !== undefined && { from }),
+    ...(to !== undefined && { to }),
+    ...(sessions !== undefined && { sessions }),
+    ...(prompts !== undefined && { prompts }),
+    ...(steps !== undefined && { steps }),
+    ...(activeDays !== undefined && { activeDays }),
+    ...(costUsd !== undefined && { costUsd }),
+    ...(tokens !== undefined && { tokens }),
+    ...(models !== undefined && { models }),
+  }
+
+  return {
+    adapter: "opencode",
+    status: "ok",
+    kind: "usage_stats",
+    checkedAt,
+    windows: [],
+    usageStats,
+  }
 }
 
 export const opencodeAdapter: OneshotCliAdapter = {
@@ -91,6 +197,60 @@ export const opencodeAdapter: OneshotCliAdapter = {
       },
       parseOpenCodeModels,
     )
+  },
+  async probeQuota(profile, options = {}) {
+    validateQuotaOptions(options)
+    const checkedAt = nowIso()
+    const days = options.days ?? 7
+    const launch = prepareQuotaLaunch("opencode", opencodeAdapter.command, profile, options)
+    if (!launch) return quotaUnavailable("opencode", "usage_stats", "CLI unavailable.", checkedAt)
+
+    const help = probeQuotaHelp(launch, ["stats", "--help"], options)
+    if (help !== undefined) {
+      if (isUnknownSubcommandText(help)) {
+        return quotaUnsupported("opencode", opencodeStatsUnsupportedNote, checkedAt)
+      }
+      const isStatsHelp = /\bopencode\s+stats\b/i.test(help)
+        || /\busage statistics\b/i.test(help)
+        || /(?:^|[\s,])--days\b/.test(help)
+      if (!isStatsHelp) return quotaUnsupported("opencode", opencodeStatsUnsupportedNote, checkedAt)
+      if (!/(?:^|[\s,])--json\b/.test(help)) {
+        return quotaUnsupported("opencode", opencodeStatsJsonUnsupportedNote, checkedAt)
+      }
+    } else if (!options.skipCliProbe && !options.spawnTransport) {
+      return quotaUnsupported("opencode", opencodeStatsUnsupportedNote, checkedAt)
+    }
+
+    const useDays = help === undefined || /(?:^|[\s,])--days\b/.test(help)
+    const args = ["stats"]
+    if (useDays) args.push("--days", String(days))
+    args.push("--json")
+    if (options.isolation !== undefined && help !== undefined && /(?:^|[\s,])--standalone\b/.test(help)) {
+      args.push("--standalone")
+    }
+
+    const exit = await runQuotaCli(launch, args, options)
+    if (exit.aborted) return quotaError("opencode", "usage_stats", "Quota probe cancelled.", checkedAt)
+    if (exit.timedOut) return quotaUnavailable("opencode", "usage_stats", "Quota probe timed out.", checkedAt)
+    if (exit.missingExecutable) return quotaUnavailable("opencode", "usage_stats", "CLI unavailable.", checkedAt)
+
+    const payload = parseCliEnvelopes(exit.stdout).at(-1)
+    if (payload) {
+      if (exit.exitCode === 0) {
+        const parsed = parseOpenCodeUsageStats(payload, useDays ? days : undefined, checkedAt)
+        if (parsed) return parsed
+      }
+      return classifyQuotaDiagnostic(
+        "opencode", "usage_stats", payload, checkedAt, opencodeStatsUnsupportedNote,
+        exit.exitCode === 0 ? "Invalid executor response." : undefined,
+      )
+    }
+
+    const combined = stripAnsi(exit.stdout + "\n" + exit.stderr).trim()
+    if (exit.exitCode === 0) {
+      return quotaError("opencode", "usage_stats", "Invalid executor response.", checkedAt)
+    }
+    return classifyQuotaDiagnostic("opencode", "usage_stats", combined, checkedAt, opencodeStatsUnsupportedNote)
   },
   buildInvocation(context) {
     const { profile, sessionId, model, sandbox, effort, turn, isolated } = context
