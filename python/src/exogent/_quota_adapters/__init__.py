@@ -11,7 +11,13 @@ QUOTA_PROBERS = {
     "opencode": opencode.probe_quota,
 }
 
+PASSIVE_QUOTA_PARSERS = {
+    "claude": claude.parse_claude_rate_limit_event,
+    "cursor": cursor.parse_cursor_quota_limit_observation,
+}
+
 __all__ = [
+    "PASSIVE_QUOTA_PARSERS",
     "QUOTA_PROBERS",
     "antigravity",
     "claude",

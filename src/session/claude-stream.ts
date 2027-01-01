@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
-import { claudeAdapter, claudeStreamArgs } from "../adapters/claude.js"
+import { claudeAdapter, claudeStreamArgs, parseClaudeRateLimitEvent } from "../adapters/claude.js"
 import { InvocationFiles } from "../adapters/files.js"
 import { firstString, TurnOutput } from "../adapters/output.js"
+import type { QuotaObservation } from "../adapters/types.js"
 import type { AdapterCapabilities } from "../contracts/index.js"
 import { failure, isObject } from "../core/errors.js"
 import { UnsupportedCapabilityError } from "../core/index.js"
@@ -38,6 +39,7 @@ export class ClaudeStream {
   private readonly lines
   private readonly files
   private readonly pending = new Map<string, AbortController>()
+  private readonly onQuotaObservation: ((observation: QuotaObservation) => void) | undefined
   private active: Submission | undefined
   private stopped = false
   private stderr = ""
@@ -46,6 +48,7 @@ export class ClaudeStream {
   constructor(spec: SpawnSpec, config: CreateSessionOptions, private readonly identify: (id: string) => void,
     private readonly failed: (reason: unknown) => void) {
     this.requestTimeoutMs = config.requestTimeoutMs ?? 30_000
+    this.onQuotaObservation = config.onQuotaObservation
     const files = this.files = new InvocationFiles(config.isolation?.profileDir)
     try {
       const servers = config.options.attachMcpServers
@@ -109,7 +112,7 @@ export class ClaudeStream {
       if (event.type === "tool_event") {
         turn.tool(event.toolCallId, event.toolName, event.phase)
       } else turn.emit(event)
-    }, this.identify)
+    }, this.identify, this.onQuotaObservation)
     this.active = { turn, output }
     this.write(userFrame(turn.input.prompt))
   }
@@ -148,7 +151,19 @@ export class ClaudeStream {
           && response.subtype !== "success") this.failed(failure("protocol_error"))
         return
     }
-    if (!active) return
+    if (!active) {
+      if (frame.type === "rate_limit_event" && this.onQuotaObservation) {
+        const observation = parseClaudeRateLimitEvent(frame)
+        if (observation) {
+          try {
+            this.onQuotaObservation(observation)
+          } catch {
+            // Passive telemetry hooks must never abort the session stream.
+          }
+        }
+      }
+      return
+    }
     const { turn, output } = active
     if (frame.type === "system" && frame.subtype === "init" &&
       (typeof frame.session_id !== "string" || !frame.session_id.trim())) throw failure("protocol_error")
@@ -165,7 +180,7 @@ export class ClaudeStream {
       turn.fail(frame)
     } else if (frame.type === "tool_progress") {
       turn.progress(firstString(frame.tool_name) ?? "Tool running")
-    } else if (["system", "assistant", "user", "stream_event", "progress"].includes(frame.type)) {
+    } else if (["system", "assistant", "user", "stream_event", "progress", "rate_limit_event"].includes(frame.type)) {
       output.record(frame)
     }
   }

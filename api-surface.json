@@ -152,6 +152,79 @@
         "kind": "class",
         "methods": {}
       },
+      "QuotaObservation": {
+        "fields": {
+          "limited": {
+            "optional": true
+          },
+          "model": {
+            "optional": true
+          },
+          "note": {
+            "optional": true
+          },
+          "observedAt": {
+            "optional": false
+          },
+          "pool": {
+            "optional": true
+          },
+          "provider": {
+            "optional": false
+          },
+          "resetsAt": {
+            "optional": true
+          },
+          "source": {
+            "optional": false
+          },
+          "status": {
+            "optional": true
+          },
+          "windows": {
+            "optional": false
+          }
+        },
+        "isTypedDict": true,
+        "kind": "class",
+        "methods": {}
+      },
+      "QuotaObservationStatus": {
+        "kind": "variable",
+        "members": [
+          "\"limited\"",
+          "\"ok\"",
+          "\"warning\""
+        ]
+      },
+      "QuotaWindow": {
+        "fields": {
+          "group": {
+            "optional": true
+          },
+          "id": {
+            "optional": false
+          },
+          "label": {
+            "optional": false
+          },
+          "remainingPercent": {
+            "optional": true
+          },
+          "resetsAt": {
+            "optional": true
+          },
+          "usedPercent": {
+            "optional": true
+          },
+          "window": {
+            "optional": true
+          }
+        },
+        "isTypedDict": true,
+        "kind": "class",
+        "methods": {}
+      },
       "Session": {
         "constructor": {
           "acceptedArgs": [
@@ -881,6 +954,32 @@
         ],
         "requiredKwOnlyArgs": []
       },
+      "parse_claude_rate_limit_event": {
+        "acceptedArgs": [
+          "options",
+          "record"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "record"
+          },
+          {
+            "hasDefault": true,
+            "kind": "pos_or_kw",
+            "name": "options"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
       "parse_cli_envelope": {
         "acceptedArgs": [
           "value"
@@ -917,6 +1016,64 @@
             "hasDefault": false,
             "kind": "pos_or_kw",
             "name": "stdout"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
+      "parse_cursor_quota_limit_observation": {
+        "acceptedArgs": [
+          "options",
+          "value"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "value"
+          },
+          {
+            "hasDefault": true,
+            "kind": "pos_or_kw",
+            "name": "options"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
+      "parse_passive_quota_observation": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "options",
+          "value"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 2,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "adapter_or_kind"
+          },
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "value"
+          },
+          {
+            "hasDefault": true,
+            "kind": "pos_or_kw",
+            "name": "options"
           }
         ],
         "requiredKwOnlyArgs": []
@@ -2006,6 +2163,31 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "parse_quota_observation": {
+            "acceptedArgs": [
+              "options",
+              "value"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 1,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "value"
+              },
+              {
+                "hasDefault": true,
+                "kind": "pos_or_kw",
+                "name": "options"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "preflight": {
             "acceptedArgs": [
               "config"
@@ -2191,6 +2373,32 @@
         ],
         "requiredKwOnlyArgs": []
       },
+      "parse_claude_rate_limit_event": {
+        "acceptedArgs": [
+          "options",
+          "record"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "record"
+          },
+          {
+            "hasDefault": true,
+            "kind": "pos_or_kw",
+            "name": "options"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
       "parse_cursor_models": {
         "acceptedArgs": [
           "lines"
@@ -2211,6 +2419,32 @@
         ],
         "requiredKwOnlyArgs": []
       },
+      "parse_cursor_quota_limit_observation": {
+        "acceptedArgs": [
+          "options",
+          "value"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "value"
+          },
+          {
+            "hasDefault": true,
+            "kind": "pos_or_kw",
+            "name": "options"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
       "parse_opencode_models": {
         "acceptedArgs": [
           "lines"
@@ -2227,6 +2461,38 @@
             "hasDefault": false,
             "kind": "pos_or_kw",
             "name": "lines"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
+      "parse_passive_quota_observation": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "options",
+          "value"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 2,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "adapter_or_kind"
+          },
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "value"
+          },
+          {
+            "hasDefault": true,
+            "kind": "pos_or_kw",
+            "name": "options"
           }
         ],
         "requiredKwOnlyArgs": []
@@ -5225,6 +5491,27 @@
             ],
             "type": "(message: string) => void"
           },
+          "quotaObservation": {
+            "optional": true,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "QuotaObservation"
+                  }
+                ],
+                "returnType": "void"
+              }
+            ],
+            "type": "(observation: QuotaObservation) => void"
+          },
           "resultPart": {
             "optional": false,
             "readonly": false,
@@ -5323,6 +5610,27 @@
             "optional": true,
             "readonly": false,
             "type": "string"
+          },
+          "onQuotaObservation": {
+            "optional": true,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "QuotaObservation"
+                  }
+                ],
+                "returnType": "void"
+              }
+            ],
+            "type": "(observation: QuotaObservation) => void"
           },
           "options": {
             "optional": false,
@@ -5894,6 +6202,32 @@
             ],
             "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
+          "parseQuotaObservation": {
+            "optional": true,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "unknown"
+                  },
+                  {
+                    "optional": true,
+                    "rest": false,
+                    "type": "QuotaObservationOptions | undefined"
+                  }
+                ],
+                "returnType": "QuotaObservation | undefined"
+              }
+            ],
+            "type": "(input: unknown, options?: QuotaObservationOptions | undefined) => QuotaObservation | undefined"
+          },
           "preflight": {
             "optional": true,
             "readonly": false,
@@ -6316,6 +6650,91 @@
             "type": "boolean"
           }
         }
+      },
+      "QuotaObservation": {
+        "hasValue": false,
+        "kind": "interface",
+        "properties": {
+          "limited": {
+            "optional": true,
+            "readonly": false,
+            "type": "boolean"
+          },
+          "model": {
+            "optional": true,
+            "readonly": false,
+            "type": "string"
+          },
+          "note": {
+            "optional": true,
+            "readonly": false,
+            "type": "string"
+          },
+          "observedAt": {
+            "optional": false,
+            "readonly": false,
+            "type": "string"
+          },
+          "pool": {
+            "optional": true,
+            "readonly": false,
+            "type": "string"
+          },
+          "provider": {
+            "optional": false,
+            "readonly": false,
+            "type": "string"
+          },
+          "resetsAt": {
+            "optional": true,
+            "readonly": false,
+            "type": "string"
+          },
+          "source": {
+            "optional": false,
+            "readonly": false,
+            "type": "QuotaObservationSource"
+          },
+          "status": {
+            "optional": true,
+            "readonly": false,
+            "type": "QuotaObservationStatus"
+          },
+          "windows": {
+            "optional": false,
+            "readonly": false,
+            "type": "readonly QuotaWindow[]"
+          }
+        }
+      },
+      "QuotaObservationOptions": {
+        "hasValue": false,
+        "kind": "interface",
+        "properties": {
+          "observedAt": {
+            "optional": true,
+            "readonly": false,
+            "type": "string"
+          }
+        }
+      },
+      "QuotaObservationSource": {
+        "hasValue": false,
+        "kind": "type",
+        "unionMembers": [
+          "\"claude_rate_limit_event\"",
+          "\"cursor_3p_limit\"",
+          "string & {}"
+        ]
+      },
+      "QuotaObservationStatus": {
+        "hasValue": false,
+        "kind": "type",
+        "members": [
+          "\"limited\"",
+          "\"ok\"",
+          "\"warning\""
+        ]
       },
       "QuotaProbeKind": {
         "hasValue": false,
@@ -6887,6 +7306,32 @@
             ],
             "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
+          "parseQuotaObservation": {
+            "optional": false,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "unknown"
+                  },
+                  {
+                    "optional": true,
+                    "rest": false,
+                    "type": "QuotaObservationOptions | undefined"
+                  }
+                ],
+                "returnType": "QuotaObservation | undefined"
+              }
+            ],
+            "type": "(input: unknown, options?: QuotaObservationOptions | undefined) => QuotaObservation | undefined"
+          },
           "probeQuota": {
             "optional": false,
             "readonly": false,
@@ -7349,6 +7794,32 @@
               }
             ],
             "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
+          },
+          "parseQuotaObservation": {
+            "optional": false,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "unknown"
+                  },
+                  {
+                    "optional": true,
+                    "rest": false,
+                    "type": "QuotaObservationOptions | undefined"
+                  }
+                ],
+                "returnType": "QuotaObservation | undefined"
+              }
+            ],
+            "type": "(input: unknown, options?: QuotaObservationOptions | undefined) => QuotaObservation | undefined"
           },
           "probeQuota": {
             "optional": false,
@@ -7853,6 +8324,31 @@
           }
         }
       },
+      "parseClaudeRateLimitEvent": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "sync",
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "unknown"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "QuotaObservationOptions | undefined"
+              }
+            ],
+            "returnType": "QuotaObservation | undefined"
+          }
+        ]
+      },
       "parseCliEnvelope": {
         "hasValue": true,
         "kind": "function",
@@ -7890,6 +8386,61 @@
               }
             ],
             "returnType": "Record<string, unknown>[]"
+          }
+        ]
+      },
+      "parseCursorQuotaLimitObservation": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "sync",
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "unknown"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "QuotaObservationOptions | undefined"
+              }
+            ],
+            "returnType": "QuotaObservation | undefined"
+          }
+        ]
+      },
+      "parsePassiveQuotaObservation": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "sync",
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "string | OneshotCliAdapter"
+              },
+              {
+                "optional": false,
+                "rest": false,
+                "type": "unknown"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "QuotaObservationOptions | undefined"
+              }
+            ],
+            "returnType": "QuotaObservation | undefined"
           }
         ]
       },
@@ -8470,6 +9021,32 @@
             ],
             "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
+          "parseQuotaObservation": {
+            "optional": false,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "unknown"
+                  },
+                  {
+                    "optional": true,
+                    "rest": false,
+                    "type": "QuotaObservationOptions | undefined"
+                  }
+                ],
+                "returnType": "QuotaObservation | undefined"
+              }
+            ],
+            "type": "(input: unknown, options?: QuotaObservationOptions | undefined) => QuotaObservation | undefined"
+          },
           "probeQuota": {
             "optional": false,
             "readonly": false,
@@ -8581,6 +9158,31 @@
               }
             ],
             "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      },
+      "parseClaudeRateLimitEvent": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "sync",
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "unknown"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "QuotaObservationOptions | undefined"
+              }
+            ],
+            "returnType": "QuotaObservation | undefined"
           }
         ]
       }
@@ -8949,6 +9551,32 @@
             ],
             "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
+          "parseQuotaObservation": {
+            "optional": false,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "unknown"
+                  },
+                  {
+                    "optional": true,
+                    "rest": false,
+                    "type": "QuotaObservationOptions | undefined"
+                  }
+                ],
+                "returnType": "QuotaObservation | undefined"
+              }
+            ],
+            "type": "(input: unknown, options?: QuotaObservationOptions | undefined) => QuotaObservation | undefined"
+          },
           "probeQuota": {
             "optional": false,
             "readonly": false,
@@ -9071,6 +9699,31 @@
               }
             ],
             "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      },
+      "parseCursorQuotaLimitObservation": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "sync",
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "unknown"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "QuotaObservationOptions | undefined"
+              }
+            ],
+            "returnType": "QuotaObservation | undefined"
           }
         ]
       },
@@ -11370,6 +12023,27 @@
               }
             ],
             "type": "PermissionRequestHandler"
+          },
+          "onQuotaObservation": {
+            "optional": true,
+            "readonly": false,
+            "signatures": [
+              {
+                "asyncMode": "sync",
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "params": [
+                  {
+                    "optional": false,
+                    "rest": false,
+                    "type": "QuotaObservation"
+                  }
+                ],
+                "returnType": "void"
+              }
+            ],
+            "type": "(observation: QuotaObservation) => void"
           },
           "options": {
             "optional": false,

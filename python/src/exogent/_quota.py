@@ -6,16 +6,99 @@ import asyncio
 import math
 import os
 import re
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal, TypedDict
 
 from ._cli import run_cli
 from ._probe import (
     merge_probe_env, probe_cli_help_outcome_async, probe_cli_help_outcome_sync,
     resolve_executable_path, strip_ansi,
 )
-from .core import classify_cli_error, parse_cli_envelopes, recognize_cli_error
+from .core import classify_cli_error, parse_cli_envelope, parse_cli_envelopes, recognize_cli_error
 from .isolation import launch_environment
+
+QuotaObservationStatus = Literal["ok", "warning", "limited"]
+
+
+class _QuotaWindowRequired(TypedDict):
+    id: str
+    label: str
+
+
+class QuotaWindow(_QuotaWindowRequired, total=False):
+    group: str
+    window: str
+    usedPercent: float
+    remainingPercent: float
+    resetsAt: str
+
+
+class _QuotaObservationRequired(TypedDict):
+    provider: str
+    source: str
+    observedAt: str
+    windows: list[QuotaWindow]
+
+
+class QuotaObservation(_QuotaObservationRequired, total=False):
+    status: QuotaObservationStatus
+    pool: str
+    model: str
+    limited: bool
+    resetsAt: str
+    note: str
+
+
+_MIN_UNIX_EPOCH_SECONDS = 946_684_800  # 2000-01-01T00:00:00.000Z
+_MAX_UNIX_EPOCH_MS = 253_402_300_799_999  # 9999-12-31T23:59:59.999Z
+_MAX_RELATIVE_RESET_SECONDS = 366 * 86_400
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+_ISO_TIMESTAMP_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})$",
+    re.I,
+)
+_ISO_IN_TEXT_RE = re.compile(
+    r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2}))\b",
+    re.I,
+)
+_MONTH_NAMES = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+_NAMED_MONTH_UTC_RE = re.compile(
+    r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\s+(\d{1,2}),?\s+(\d{4})(?:,?\s*(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?\s*(utc|gmt)\b",
+    re.I,
+)
+_DAY_MONTH_UTC_RE = re.compile(
+    r"\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\s+(\d{4})(?:,?\s*(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?\s*(utc|gmt)\b",
+    re.I,
+)
+_RESET_DURATION_CUE_RE = re.compile(
+    r"\b(?:resets?\s+in|try\s+again\s+in|retry\s+(?:in|after)|available\s+(?:again\s+)?in|"
+    r"wait(?:\s+for)?|back\s+in)\s+(?:about\s+|approximately\s+)?([^\r\n.;]+)",
+    re.I,
+)
+_DURATION_TOKEN_RE = re.compile(
+    r"^(?:(?:,\s*and|and|,)\s+)?(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])\s*",
+    re.I,
+)
+_SAFE_MODEL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._:/-]{1,63}$", re.I)
+_SECRET_PREFIX_RE = re.compile(r"^(?:sk-|pk-|gh[pousr]_|xox[baprs]-|eyj[a-z0-9_-]{8,}|bearer\b|https?://)", re.I)
 
 DEFAULT_QUOTA_TIMEOUT_MS = 15_000
 _QUOTA_OUTPUT_LIMIT = 512 * 1024
@@ -76,6 +159,13 @@ def format_balance(value: Any) -> str | None:
     return None
 
 
+def parse_json_envelope_safe(value: Any) -> dict | None:
+    try:
+        return parse_cli_envelope(value)
+    except (ValueError, OverflowError, RecursionError, TypeError):
+        return None
+
+
 def parse_json_envelopes_safe(stdout: str) -> list[dict]:
     try:
         return parse_cli_envelopes(stdout)
@@ -125,6 +215,230 @@ def epoch_to_iso(value: Any) -> str | None:
     except (OverflowError, OSError, ValueError):
         return None
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _is_leap_year(year: int) -> bool:
+    return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+
+
+def _days_in_month(year: int, month: int) -> int:
+    if month == 2:
+        return 29 if _is_leap_year(year) else 28
+    if month in (4, 6, 9, 11):
+        return 30
+    return 31
+
+
+def _build_validated_utc_ms(
+    year: int,
+    month: int,
+    day: int,
+    hour: int,
+    minute: int,
+    second: int,
+    millisecond: int,
+    offset_minutes: int = 0,
+) -> int | None:
+    if year < 2000 or year > 9999:
+        return None
+    if month < 1 or month > 12:
+        return None
+    if day < 1 or day > _days_in_month(year, month):
+        return None
+    if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
+        return None
+    if millisecond < 0 or millisecond > 999:
+        return None
+    try:
+        dt = datetime(year, month, day, hour, minute, second, millisecond * 1000, tzinfo=timezone.utc)
+        dt = dt - timedelta(minutes=offset_minutes)
+    except (OverflowError, ValueError):
+        return None
+    delta = dt - _UNIX_EPOCH
+    ms = delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
+    if ms < _MIN_UNIX_EPOCH_SECONDS * 1000 or ms > _MAX_UNIX_EPOCH_MS:
+        return None
+    return ms
+
+
+def ms_to_iso_utc(ms: int | float) -> str | None:
+    if not _is_finite_number(ms):
+        return None
+    rounded = int(math.floor(float(ms) + 0.5))
+    if rounded < _MIN_UNIX_EPOCH_SECONDS * 1000 or rounded > _MAX_UNIX_EPOCH_MS:
+        return None
+    try:
+        dt = _UNIX_EPOCH + timedelta(milliseconds=rounded)
+    except (OverflowError, ValueError):
+        return None
+    return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def resolve_observed_at(options: dict | None = None) -> str:
+    if isinstance(options, dict):
+        ts = non_empty_string(options.get("observedAt"))
+        if ts is not None:
+            return ts
+    return now_iso()
+
+
+def parse_timestamp_ms(value: Any) -> int | None:
+    if _is_finite_number(value):
+        fval = float(value)
+        if fval < _MIN_UNIX_EPOCH_SECONDS:
+            return None
+        ms = fval if fval >= 1e12 else fval * 1000.0
+        rounded = int(math.floor(ms + 0.5))
+        if _MIN_UNIX_EPOCH_SECONDS * 1000 <= rounded <= _MAX_UNIX_EPOCH_MS:
+            return rounded
+        return None
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    if not trimmed:
+        return None
+    if re.fullmatch(r"\d{10,13}", trimmed):
+        return parse_timestamp_ms(int(trimmed))
+    match = _ISO_TIMESTAMP_RE.match(trimmed)
+    if not match:
+        return None
+    year = int(match.group(1))
+    month = int(match.group(2))
+    day = int(match.group(3))
+    hour = int(match.group(4))
+    minute = int(match.group(5))
+    second = int(match.group(6)) if match.group(6) else 0
+    frac = int(match.group(7)[:3].ljust(3, "0")) if match.group(7) else 0
+    tz = match.group(8).upper()
+    offset_minutes = 0
+    if tz not in ("Z", "UTC", "GMT"):
+        sign = -1 if tz[0] == "-" else 1
+        digits = tz[1:].replace(":", "")
+        tz_hours = int(digits[:2])
+        tz_mins = int(digits[2:4])
+        if tz_hours > 23 or tz_mins > 59:
+            return None
+        offset_minutes = sign * (tz_hours * 60 + tz_mins)
+    return _build_validated_utc_ms(year, month, day, hour, minute, second, frac, offset_minutes)
+
+
+def normalize_iso_timestamp(value: Any) -> str | None:
+    ms = parse_timestamp_ms(value)
+    return None if ms is None else ms_to_iso_utc(ms)
+
+
+def _parse_utc_named_date_match(
+    month_name: str,
+    day_str: str,
+    year_str: str,
+    hour_str: str,
+    minute_str: str,
+    second_str: str | None,
+    ampm: str | None,
+) -> str | None:
+    month = _MONTH_NAMES.get(month_name.lower())
+    if month is None:
+        return None
+    day = int(day_str)
+    year = int(year_str)
+    hour = int(hour_str)
+    minute = int(minute_str)
+    second = int(second_str) if second_str else 0
+    if ampm:
+        if hour < 1 or hour > 12:
+            return None
+        meridiem = ampm.lower()
+        if meridiem == "am":
+            hour = 0 if hour == 12 else hour
+        else:
+            hour = 12 if hour == 12 else hour + 12
+    ms = _build_validated_utc_ms(year, month, day, hour, minute, second, 0, 0)
+    return None if ms is None else ms_to_iso_utc(ms)
+
+
+def parse_utc_datetime_from_text(text: str) -> str | None:
+    iso_match = _ISO_IN_TEXT_RE.search(text)
+    if iso_match:
+        parsed = normalize_iso_timestamp(iso_match.group(1))
+        if parsed is not None:
+            return parsed
+    mdy = _NAMED_MONTH_UTC_RE.search(text)
+    if mdy:
+        parsed = _parse_utc_named_date_match(
+            mdy.group(1), mdy.group(2), mdy.group(3), mdy.group(4), mdy.group(5), mdy.group(6), mdy.group(7),
+        )
+        if parsed is not None:
+            return parsed
+    dmy = _DAY_MONTH_UTC_RE.search(text)
+    if dmy:
+        parsed = _parse_utc_named_date_match(
+            dmy.group(2), dmy.group(1), dmy.group(3), dmy.group(4), dmy.group(5), dmy.group(6), dmy.group(7),
+        )
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def parse_relative_reset_from_text(text: str, observed_at: str) -> str | None:
+    base_ms = parse_timestamp_ms(observed_at)
+    if base_ms is None:
+        return None
+    cue = _RESET_DURATION_CUE_RE.search(text)
+    if not cue:
+        return None
+    remainder = cue.group(1).strip()
+    total_seconds = 0
+    matched_any = False
+    while remainder:
+        token = _DURATION_TOKEN_RE.match(remainder)
+        if not token:
+            break
+        amount = int(token.group(1))
+        unit = token.group(2).lower()
+        if amount <= 0 or amount > 2**53 - 1:
+            return None
+        if unit.startswith("d"):
+            total_seconds += amount * 86_400
+        elif unit.startswith("h"):
+            total_seconds += amount * 3_600
+        elif unit.startswith("m"):
+            total_seconds += amount * 60
+        else:
+            total_seconds += amount
+        matched_any = True
+        remainder = remainder[token.end():]
+    if not matched_any or total_seconds <= 0 or total_seconds > _MAX_RELATIVE_RESET_SECONDS:
+        return None
+    return ms_to_iso_utc(base_ms + total_seconds * 1000)
+
+
+def parse_utilization_percent(value: Any, scale: str = "auto") -> int | float | None:
+    if not _is_finite_number(value):
+        return None
+    fval = float(value)
+    if fval < 0.0:
+        return None
+    if scale == "ratio":
+        return round_percent(fval * 100.0) if fval <= 1.0 else None
+    if scale == "percent":
+        return round_percent(fval) if fval <= 100.0 else None
+    if fval <= 1.0:
+        return round_percent(fval * 100.0)
+    if fval <= 100.0:
+        return round_percent(fval)
+    return None
+
+
+def sanitize_model_identifier(value: Any) -> str | None:
+    text = non_empty_string(value)
+    if text is None:
+        return None
+    cleaned = re.sub(r"^[(\"'`\[]+|[.,;:)\"'`\]]+$", "", text)
+    if not cleaned or not _SAFE_MODEL_ID_RE.fullmatch(cleaned):
+        return None
+    if _SECRET_PREFIX_RE.search(cleaned):
+        return None
+    return cleaned.lower()
 
 
 def format_window_duration(minutes: Any) -> tuple[str, str] | None:

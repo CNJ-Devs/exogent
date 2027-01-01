@@ -189,7 +189,9 @@ class OneshotSession(Session):
             if not self._ephemeral and sid.strip() and not sid.startswith("pending:"):
                 self._bind(sid)
 
-        output = TurnOutput(self._adapter, turn_id, self._events.put_nowait, identify)
+        output = TurnOutput(
+            self._adapter, turn_id, self._events.put_nowait, identify, self.config.get("onQuotaObservation"),
+        )
         try:
             try:
                 result = await run_cli(spec, self.config.get("spawnTransport"), self.config.get("timeoutMs"),

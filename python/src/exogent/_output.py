@@ -3,6 +3,8 @@
 import json
 import math
 
+from ._quota_adapters.claude import parse_claude_rate_limit_event
+from ._quota_adapters.cursor import parse_cursor_quota_limit_observation
 from .core import (
     CliEnvelopeReader, classify_cli_error, failure, first_non_null, first_string, recognize_cli_error, verify_cli_output,
 )
@@ -143,6 +145,15 @@ def read_event(kind, record, sink):
         return _read_codex(record, sink)
     if kind == "opencode":
         return _read_opencode(record, sink)
+    if kind == "claude":
+        if record.get("type") == "rate_limit_event":
+            observation = parse_claude_rate_limit_event(record)
+            if observation is not None:
+                notify = getattr(sink, "quota_observation", None)
+                if notify is not None:
+                    notify(observation)
+            return True
+        return _read_message(record, sink)
     if kind == "cursor":
         if record.get("type") == "thinking":
             return True
@@ -174,15 +185,25 @@ def read_event(kind, record, sink):
                             "failed" if block.get("is_error") else "completed",
                         )
                 return True
+        if _read_message(record, sink):
+            return True
+        observation = parse_cursor_quota_limit_observation(record)
+        if observation is not None:
+            notify = getattr(sink, "quota_observation", None)
+            if notify is not None:
+                notify(observation)
+        return False
     return _read_message(record, sink)
 
 
 class TurnOutput:
-    def __init__(self, adapter, turn_id, emit, identify):
+    def __init__(self, adapter, turn_id, emit, identify, on_quota_observation=None):
         self.turn_id = turn_id
         self.emit = emit
         self.identify = identify
+        self.on_quota_observation = on_quota_observation
         self.read_event = getattr(adapter, "read_event", None)
+        self.parse_quota_observation = getattr(adapter, "parse_quota_observation", None)
         self.plain = getattr(adapter, "accepts_plain_text", False)
         self.reconnect_notice = getattr(adapter, "is_reconnect_notice", None)
         self.reader = CliEnvelopeReader()
@@ -191,6 +212,7 @@ class TurnOutput:
         self.output = ""
         self.item_id = self.envelope = self.error = None
         self.streaming = self.has_parts = self.saw_record = self.reconnecting = self.failed_step = False
+        self.observed_quota = False
 
     def _emit(self, kind, **fields):
         self.emit({"type": kind, "turnId": self.turn_id, **fields})
@@ -234,6 +256,23 @@ class TurnOutput:
         for key, value in usage.items():
             self.usage[key] = self.usage.get(key, 0) + value
 
+    def quota_observation(self, observation):
+        self.observed_quota = True
+        if self.on_quota_observation is None:
+            return
+        try:
+            self.on_quota_observation(observation)
+        except Exception:
+            # Passive telemetry hooks must never corrupt or abort the turn event stream.
+            pass
+
+    def _observe_quota(self, value):
+        if self.parse_quota_observation is None:
+            return
+        observation = self.parse_quota_observation(value)
+        if observation is not None:
+            self.quota_observation(observation)
+
     def line(self, line: str):
         if not line.strip() and not self.reader.pending and not self.streaming:
             return
@@ -276,6 +315,7 @@ class TurnOutput:
             # Incomplete metadata lacks a success marker. Invalid controls still veto completion.
             if (verdict["error"]["code"] != "protocol_error" or kind == "result"
                     or not verify_cli_output({"exitCode": 0, "envelope": {"ok": True, **record}})["ok"]):
+                self._observe_quota(record)
                 self.error = self.error or verdict["error"]
                 return
         if self.read_event and self.read_event(record, self):
@@ -303,6 +343,8 @@ class TurnOutput:
 
     def finish(self, exit_code, stderr=""):
         def failed(error):
+            if not self.observed_quota and isinstance(stderr, str) and stderr.strip():
+                self._observe_quota(stderr)
             return {"type": "error", "turnId": self.turn_id, "error": error}
 
         if self.error:

@@ -1,0 +1,680 @@
+{
+  "observedAt": "2027-01-01T00:00:00.000Z",
+  "claude": [
+    {
+      "name": "official camelCase five_hour allowed with epoch seconds and stripped PII",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "resetsAt": 1798786800,
+          "rateLimitType": "five_hour",
+          "utilization": 0.42,
+          "isUsingOverage": false,
+          "email": "private-user@example.invalid",
+          "account_id": "acct-secret-123"
+        },
+        "uuid": "550e8400-e29b-41d4-a716-446655440000",
+        "session_id": "cc-private-session"
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "pool": "five_hour",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 42,
+            "remainingPercent": 58,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "official allowed_warning with fractional ratio and epoch milliseconds",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed_warning",
+          "resetsAt": 1798786800000,
+          "rateLimitType": "five_hour",
+          "utilization": 0.854,
+          "surpassedThreshold": 0.75
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "warning",
+        "limited": false,
+        "pool": "five_hour",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 85.4,
+            "remainingPercent": 14.6,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "snake_case seven_day_sonnet rejected with ISO timestamp and ratio 1",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "rejected",
+          "resets_at": "2027-01-05T00:00:00Z",
+          "rate_limit_type": "seven_day_sonnet",
+          "utilization": 1
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "seven_day_sonnet",
+        "model": "sonnet",
+        "resetsAt": "2027-01-05T00:00:00.000Z",
+        "windows": [
+          {
+            "id": "seven-day-sonnet",
+            "label": "7-day Sonnet limit",
+            "group": "Sonnet",
+            "window": "7d",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-05T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rejected without utilization omits percentages instead of guessing",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "rejected",
+          "resetsAt": "2027-01-01T15:00:00+08:00",
+          "rateLimitType": "seven_day_opus"
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "seven_day_opus",
+        "model": "opus",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "seven-day-opus",
+            "label": "7-day Opus limit",
+            "group": "Opus",
+            "window": "7d",
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "zero utilization preserves exact 0 used and 100 remaining",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "resetsAt": 1798786800,
+          "rateLimitType": "seven_day",
+          "utilization": 0
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "pool": "seven_day",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "seven-day",
+            "label": "7-day limit",
+            "window": "7d",
+            "usedPercent": 0,
+            "remainingPercent": 100,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "percentage scale utilization (0..100) and non-model oauth_apps pool",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "rate_limit_type": "seven_day_oauth_apps",
+          "utilization": 62.5,
+          "resets_at": "2027-01-07T00:00:00Z"
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "pool": "seven_day_oauth_apps",
+        "resetsAt": "2027-01-07T00:00:00.000Z",
+        "windows": [
+          {
+            "id": "seven-day-oauth-apps",
+            "label": "7-day OAuth Apps limit",
+            "group": "OAuth Apps",
+            "window": "7d",
+            "usedPercent": 62.5,
+            "remainingPercent": 37.5,
+            "resetsAt": "2027-01-07T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi-window named map in rate_limit_info selects earliest reset",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "five_hour": {
+            "utilization": 0.24,
+            "resets_at": 1798786800000
+          },
+          "seven_day": {
+            "utilization": 61.5,
+            "resets_at": "2027-01-07T00:00:00Z"
+          },
+          "seven_day_opus": {
+            "utilization": 0.1,
+            "resets_at": "2027-01-07T00:00:00Z"
+          }
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 24,
+            "remainingPercent": 76,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          },
+          {
+            "id": "seven-day",
+            "label": "7-day limit",
+            "window": "7d",
+            "usedPercent": 61.5,
+            "remainingPercent": 38.5,
+            "resetsAt": "2027-01-07T00:00:00.000Z"
+          },
+          {
+            "id": "seven-day-opus",
+            "label": "7-day Opus limit",
+            "group": "Opus",
+            "window": "7d",
+            "usedPercent": 10,
+            "remainingPercent": 90,
+            "resetsAt": "2027-01-07T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi-window array with explicit used_percent and remaining_percent",
+      "input": {
+        "type": "rate_limit_event",
+        "rateLimitInfo": {
+          "windows": [
+            {
+              "rateLimitType": "five_hour",
+              "status": "allowed_warning",
+              "usedPercent": 90,
+              "resetsAt": 1798786800
+            },
+            {
+              "rate_limit_type": "seven_day",
+              "status": "allowed",
+              "remaining_percent": 45.5,
+              "resets_at": "2027-01-07T00:00:00Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "warning",
+        "limited": false,
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 90,
+            "remainingPercent": 10,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          },
+          {
+            "id": "seven-day",
+            "label": "7-day limit",
+            "window": "7d",
+            "usedPercent": 54.5,
+            "remainingPercent": 45.5,
+            "resetsAt": "2027-01-07T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "raw JSONL string input with top-level overage fields",
+      "input": "{\"type\":\"rate_limit_event\",\"status\":\"rejected\",\"rate_limit_type\":\"overage\",\"resets_at\":1798866000,\"utilization\":100}",
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "overage",
+        "resetsAt": "2027-01-02T05:00:00.000Z",
+        "windows": [
+          {
+            "id": "overage",
+            "label": "Overage limit",
+            "window": "overage",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-02T05:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "explicit usedPercent of 1 stays 1 percent rather than 100 percent",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "usedPercent": 1,
+          "resetsAt": 1798786800
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "pool": "five_hour",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 1,
+            "remainingPercent": 99,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    }
+  ],
+  "cursor": [
+    {
+      "name": "unified grok 2.0 result error envelope with ISO reset and Claude model",
+      "input": {
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": true,
+        "result": "You have reached your 3P model limit for claude-opus-4-6. Your limit resets at 2027-01-02T00:00:00Z.",
+        "session_id": "grok-session-123"
+      },
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "model": "claude-opus-4-6",
+        "resetsAt": "2027-01-02T00:00:00.000Z",
+        "windows": [
+          {
+            "id": "third-party-claude-opus-4-6",
+            "label": "Third-party model limit (claude-opus-4-6)",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-02T00:00:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached for claude-opus-4-6."
+      }
+    },
+    {
+      "name": "structured error envelope with nested 3P pool, model, and relative duration",
+      "input": {
+        "type": "error",
+        "error": {
+          "code": "quota_exhausted",
+          "message": "Third-party model quota reached for gpt-5.4. Try again in 2h 30m.",
+          "pool": "3p",
+          "model": "gpt-5.4"
+        }
+      },
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "model": "gpt-5.4",
+        "resetsAt": "2027-01-01T02:30:00.000Z",
+        "windows": [
+          {
+            "id": "third-party-gpt-5-4",
+            "label": "Third-party model limit (gpt-5.4)",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-01T02:30:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached for gpt-5.4."
+      }
+    },
+    {
+      "name": "structured error envelope with retryAfterSeconds and epoch reset precedence",
+      "input": {
+        "type": "error",
+        "error": {
+          "message": "Third-party model cap exceeded",
+          "pool": "third_party",
+          "model": "claude-sonnet-4-6",
+          "retry_after_seconds": 5400
+        }
+      },
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "model": "claude-sonnet-4-6",
+        "resetsAt": "2027-01-01T01:30:00.000Z",
+        "windows": [
+          {
+            "id": "third-party-claude-sonnet-4-6",
+            "label": "Third-party model limit (claude-sonnet-4-6)",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-01T01:30:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached for claude-sonnet-4-6."
+      }
+    },
+    {
+      "name": "ANSI stderr with named UTC date and embedded PII/secrets produces sanitized note",
+      "input": "\u001b[31mError:\u001b[0m Third-party (3P) model usage limit exceeded for Anthropic claude-sonnet-4-6 (user: alice@example.invalid, Authorization: Bearer sk-secret-token-99999). Resets on Jan 3, 2027 at 06:30 UTC.\n    at fetch (/internal/secret/path.js:42:11)",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "model": "claude-sonnet-4-6",
+        "resetsAt": "2027-01-03T06:30:00.000Z",
+        "windows": [
+          {
+            "id": "third-party-claude-sonnet-4-6",
+            "label": "Third-party model limit (claude-sonnet-4-6)",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-03T06:30:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached for claude-sonnet-4-6."
+      }
+    },
+    {
+      "name": "weekly 3P model cap without model name and compound relative duration",
+      "input": "Error: You have hit your weekly 3P model cap. Limit resets in 1 day, 4 hours and 15 minutes.",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "resetsAt": "2027-01-02T04:15:00.000Z",
+        "windows": [
+          {
+            "id": "third-party-weekly",
+            "label": "Weekly third-party model limit",
+            "group": "Third-party models",
+            "window": "weekly",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-02T04:15:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "compact relative duration 2h30m in JSONL string error envelope",
+      "input": "{\"type\":\"result\",\"is_error\":true,\"result\":\"OpenAI gpt-5.3-codex quota limit reached; retry after 2h30m.\"}",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "model": "gpt-5.3-codex",
+        "resetsAt": "2027-01-01T02:30:00.000Z",
+        "windows": [
+          {
+            "id": "third-party-gpt-5-3-codex",
+            "label": "Third-party model limit (gpt-5.3-codex)",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-01T02:30:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached for gpt-5.3-codex."
+      }
+    },
+    {
+      "name": "3P limit without timezone-safe reset omits resetsAt instead of guessing",
+      "input": {
+        "type": "result",
+        "is_error": true,
+        "result": "Third-party model limit reached for claude-opus-4-6. Resets at 3pm local time."
+      },
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "model": "claude-opus-4-6",
+        "windows": [
+          {
+            "id": "third-party-claude-opus-4-6",
+            "label": "Third-party model limit (claude-opus-4-6)",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached for claude-opus-4-6."
+      }
+    }
+  ],
+  "negative": [
+    {
+      "name": "claude malformed JSON string",
+      "provider": "claude",
+      "input": "{\"type\":\"rate_limit_event\",\"rate_limit_info\":"
+    },
+    {
+      "name": "claude empty rate_limit_event",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event" }
+    },
+    {
+      "name": "claude empty rate_limit_info object",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": {} }
+    },
+    {
+      "name": "claude bare rateLimitType without status, utilization, or reset",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "rateLimitType": "five_hour" } }
+    },
+    {
+      "name": "claude negative utilization",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "utilization": -0.1 } }
+    },
+    {
+      "name": "claude utilization above 100",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "utilization": 105 } }
+    },
+    {
+      "name": "claude usedFraction above 1",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "usedFraction": 50 } }
+    },
+    {
+      "name": "claude invalid status string",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "unknown_state", "rateLimitType": "five_hour", "utilization": 0.5 } }
+    },
+    {
+      "name": "claude invalid resetsAt string",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "resetsAt": "not-a-timestamp" } }
+    },
+    {
+      "name": "claude negative resetsAt epoch",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "resetsAt": -100 } }
+    },
+    {
+      "name": "claude tiny non-epoch resetsAt number",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "resetsAt": 60 } }
+    },
+    {
+      "name": "claude unrelated assistant event",
+      "provider": "claude",
+      "input": { "type": "assistant", "message": { "content": [{ "type": "text", "text": "rate_limit_event five_hour" }] } }
+    },
+    {
+      "name": "cursor malformed JSON string",
+      "provider": "cursor",
+      "input": "{\"type\":\"result\",\"is_error\":true,\"result\":\"3P model limit\""
+    },
+    {
+      "name": "cursor successful result discussing 3P limits in prose",
+      "provider": "cursor",
+      "input": { "type": "result", "subtype": "success", "is_error": false, "result": "You have reached your 3P model limit for claude-opus-4-6. Resets at 2027-01-02T00:00:00Z." }
+    },
+    {
+      "name": "cursor assistant message discussing 3P limits in prose",
+      "provider": "cursor",
+      "input": { "type": "assistant", "message": { "content": [{ "type": "text", "text": "Third-party model quota limit reached for gpt-5.4." }] } }
+    },
+    {
+      "name": "cursor auth error mentioning 3P model",
+      "provider": "cursor",
+      "input": { "type": "result", "is_error": true, "result": "HTTP 401 Unauthorized: invalid API key for third-party model claude-opus-4-6" }
+    },
+    {
+      "name": "cursor network timeout mentioning 3P model",
+      "provider": "cursor",
+      "input": { "type": "error", "message": "ECONNRESET while connecting to third-party model claude-opus-4-6" }
+    },
+    {
+      "name": "cursor syntax error",
+      "provider": "cursor",
+      "input": "SyntaxError: Unexpected token '}' at line 1"
+    },
+    {
+      "name": "cursor model unsupported error",
+      "provider": "cursor",
+      "input": { "type": "result", "is_error": true, "result": "3P model claude-opus-4-6 is not supported on your current tier" }
+    },
+    {
+      "name": "cursor context window limit error",
+      "provider": "cursor",
+      "input": { "type": "result", "is_error": true, "result": "Context window limit exceeded for claude-opus-4-6" }
+    },
+    {
+      "name": "cursor first-party non-3P Grok limit",
+      "provider": "cursor",
+      "input": { "type": "result", "is_error": true, "result": "Monthly Cursor Pro usage limit reached for grok-code-fast-1." }
+    },
+    {
+      "name": "cursor structured 3P error with negative resetsAt fails closed",
+      "provider": "cursor",
+      "input": { "type": "error", "error": { "message": "3P model limit reached", "pool": "3p", "resetsAt": -5 } }
+    },
+    {
+      "name": "cursor structured 3P error with negative retryAfterSeconds fails closed",
+      "provider": "cursor",
+      "input": { "type": "error", "error": { "message": "3P model limit reached", "pool": "3p", "retryAfterSeconds": -10 } }
+    },
+    {
+      "name": "unknown provider returns undefined",
+      "provider": "unknown-provider",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.5 } }
+    }
+  ]
+}

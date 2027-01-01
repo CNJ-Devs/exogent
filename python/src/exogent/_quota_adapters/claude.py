@@ -1,15 +1,398 @@
-"""Claude Code subscription tier quota probe and parser."""
+"""Claude Code subscription tier quota probe and passive rate-limit parser."""
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from .._probe import strip_ansi
 from .._quota import (
-    classify_quota_diagnostic, is_quota_aborted, non_empty_string, now_iso,
-    parse_json_envelopes_safe, prepare_quota_launch, quota_error, quota_needs_auth,
-    quota_unavailable, run_quota_cli, validate_quota_options,
+    QuotaObservation, classify_quota_diagnostic, complement_percent, is_quota_aborted,
+    non_empty_string, normalize_iso_timestamp, now_iso, parse_json_envelope_safe,
+    parse_json_envelopes_safe, parse_timestamp_ms, parse_utilization_percent,
+    prepare_quota_launch, quota_error, quota_needs_auth, quota_unavailable,
+    resolve_observed_at, run_quota_cli, sanitize_model_identifier, slugify_window_id,
+    validate_quota_options,
 )
 
 _CLAUDE_PLAN_ONLY_NOTE = "Claude CLI exposes subscription tier only; live usage percentage is unavailable via CLI."
+_CLAUDE_MODEL_FAMILIES = frozenset(("sonnet", "opus", "haiku"))
+_CLAUDE_MULTI_WINDOW_KEY_RE = re.compile(
+    r"^(?:five_hour|fiveHour|seven_day|sevenDay|overage)(?:_[a-z0-9]+|[A-Z][a-zA-Z0-9]*)?$",
+)
+_CLAUDE_SAFE_RATE_LIMIT_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
+
+
+def _title_case_token(token: str) -> str:
+    lower = token.lower()
+    if lower == "oauth":
+        return "OAuth"
+    if lower == "api":
+        return "API"
+    return f"{lower[0].upper()}{lower[1:]}" if lower else ""
+
+
+def _format_claude_group_name(raw_suffix: str) -> str:
+    return " ".join(_title_case_token(part) for part in raw_suffix.split("_") if part)
+
+
+def _canonicalize_claude_rate_limit_type(raw: str) -> str:
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw.strip())
+    text = re.sub(r"[\s-]+", "_", text)
+    text = re.sub(r"_+", "_", text).strip("_").lower()
+    return text
+
+
+def _describe_claude_rate_limit_type(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, str):
+        return None
+    normalized = _canonicalize_claude_rate_limit_type(raw)
+    if not normalized or not _CLAUDE_SAFE_RATE_LIMIT_TYPE_RE.fullmatch(normalized):
+        return None
+
+    if normalized in ("five_hour", "5h", "5_hour"):
+        return {"pool": "five_hour", "id": "five-hour", "label": "5-hour limit", "window": "5h"}
+    if normalized in ("seven_day", "7d", "7_day", "weekly"):
+        return {"pool": "seven_day", "id": "seven-day", "label": "7-day limit", "window": "7d"}
+    if normalized == "overage":
+        return {"pool": "overage", "id": "overage", "label": "Overage limit", "window": "overage"}
+    if normalized.startswith("seven_day_"):
+        suffix = normalized[len("seven_day_"):]
+        group = _format_claude_group_name(suffix)
+        desc: dict[str, str] = {
+            "pool": normalized,
+            "id": slugify_window_id(normalized),
+            "label": f"7-day {group} limit" if group else "7-day limit",
+            "window": "7d",
+        }
+        if group:
+            desc["group"] = group
+        if suffix in _CLAUDE_MODEL_FAMILIES:
+            desc["model"] = suffix
+        return desc
+    if normalized.startswith("five_hour_"):
+        suffix = normalized[len("five_hour_"):]
+        group = _format_claude_group_name(suffix)
+        desc = {
+            "pool": normalized,
+            "id": slugify_window_id(normalized),
+            "label": f"5-hour {group} limit" if group else "5-hour limit",
+            "window": "5h",
+        }
+        if group:
+            desc["group"] = group
+        if suffix in _CLAUDE_MODEL_FAMILIES:
+            desc["model"] = suffix
+        return desc
+    if normalized == "daily":
+        return {"pool": "daily", "id": "daily", "label": "Daily limit", "window": "daily"}
+    if normalized == "monthly":
+        return {"pool": "monthly", "id": "monthly", "label": "Monthly limit", "window": "monthly"}
+    if normalized in ("hourly", "1h", "one_hour"):
+        return {"pool": normalized, "id": slugify_window_id(normalized), "label": "1-hour limit", "window": "1h"}
+    title = _format_claude_group_name(normalized)
+    return {
+        "pool": normalized,
+        "id": slugify_window_id(normalized),
+        "label": f"{title} limit" if title else "Rate limit",
+        "window": normalized,
+    }
+
+
+def _parse_claude_status(value: Any) -> tuple[bool, str | None]:
+    if value is None:
+        return (True, None)
+    if not isinstance(value, str):
+        return (False, None)
+    normalized = value.strip().lower()
+    if normalized in ("allowed", "ok"):
+        return (True, "ok")
+    if normalized in ("allowed_warning", "warning"):
+        return (True, "warning")
+    if normalized in ("rejected", "limited", "rate_limited"):
+        return (True, "limited")
+    return (False, None)
+
+
+def _parse_claude_reset_field(obj: dict) -> tuple[bool, str | None]:
+    resets_at: str | None = None
+    for key in ("resetsAt", "resets_at", "resetAt", "reset_at"):
+        raw = obj.get(key)
+        if raw is None:
+            continue
+        normalized = normalize_iso_timestamp(raw)
+        if normalized is None:
+            return (False, None)
+        if resets_at is None:
+            resets_at = normalized
+    return (True, resets_at)
+
+
+def _parse_claude_utilization(obj: dict) -> tuple[bool, int | float | None, int | float | None, bool]:
+    used_percent: int | float | None = None
+    remaining_percent: int | float | None = None
+    raw_exhausted = False
+
+    for key in ("usedPercent", "used_percent", "utilizationPercent", "utilization_percent"):
+        raw = obj.get(key)
+        if raw is None:
+            continue
+        pct = parse_utilization_percent(raw, "percent")
+        if pct is None:
+            return (False, None, None, False)
+        if used_percent is None:
+            used_percent = pct
+            remaining_percent = complement_percent(pct)
+            raw_exhausted = float(raw) >= 100.0
+
+    for key in ("remainingPercent", "remaining_percent"):
+        raw = obj.get(key)
+        if raw is None:
+            continue
+        pct = parse_utilization_percent(raw, "percent")
+        if pct is None:
+            return (False, None, None, False)
+        if used_percent is None:
+            remaining_percent = pct
+            used_percent = complement_percent(pct)
+            raw_exhausted = float(raw) <= 0.0
+
+    for key in ("usedFraction", "used_fraction", "utilizationRatio", "utilization_ratio"):
+        raw = obj.get(key)
+        if raw is None:
+            continue
+        pct = parse_utilization_percent(raw, "ratio")
+        if pct is None:
+            return (False, None, None, False)
+        if used_percent is None:
+            used_percent = pct
+            remaining_percent = complement_percent(pct)
+            raw_exhausted = float(raw) >= 1.0
+
+    for key in ("remainingFraction", "remaining_fraction"):
+        raw = obj.get(key)
+        if raw is None:
+            continue
+        pct = parse_utilization_percent(raw, "ratio")
+        if pct is None:
+            return (False, None, None, False)
+        if used_percent is None:
+            remaining_percent = pct
+            used_percent = complement_percent(pct)
+            raw_exhausted = float(raw) <= 0.0
+
+    raw_util = obj.get("utilization")
+    if raw_util is not None:
+        pct = parse_utilization_percent(raw_util, "auto")
+        if pct is None:
+            return (False, None, None, False)
+        if used_percent is None:
+            used_percent = pct
+            remaining_percent = complement_percent(pct)
+            fval = float(raw_util)
+            raw_exhausted = (fval >= 1.0) if fval <= 1.0 else (fval >= 100.0)
+
+    return (True, used_percent, remaining_percent, raw_exhausted)
+
+
+def _raw_claude_type_field(obj: dict) -> Any:
+    for key in ("rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket"):
+        if obj.get(key) is not None:
+            return obj[key]
+    return None
+
+
+def _pick_earliest_reset(resets: list[str]) -> str | None:
+    best_iso: str | None = None
+    best_ms: int | None = None
+    for iso in resets:
+        ms = parse_timestamp_ms(iso)
+        if ms is None:
+            continue
+        if best_ms is None or ms < best_ms:
+            best_ms = ms
+            best_iso = iso
+    return best_iso
+
+
+def _merge_claude_status(statuses: list[str]) -> str | None:
+    if "limited" in statuses:
+        return "limited"
+    if "warning" in statuses:
+        return "warning"
+    if "ok" in statuses:
+        return "ok"
+    return None
+
+
+def parse_claude_rate_limit_event(record: Any, options: dict | None = None) -> QuotaObservation | None:
+    """Parse a passive, non-sensitive quota observation from an official Claude Code rate_limit_event record."""
+    if isinstance(record, str):
+        envelope = parse_json_envelope_safe(record)
+    elif isinstance(record, dict):
+        envelope = record
+    else:
+        return None
+    if not isinstance(envelope, dict) or envelope.get("type") != "rate_limit_event":
+        return None
+
+    raw_info = envelope.get("rate_limit_info") if "rate_limit_info" in envelope else envelope.get("rateLimitInfo")
+    if raw_info is None and "rateLimitInfo" in envelope:
+        raw_info = envelope.get("rateLimitInfo")
+    if raw_info is not None and not isinstance(raw_info, dict):
+        return None
+    info = raw_info if isinstance(raw_info, dict) else envelope
+
+    raw_status = info.get("status")
+    if raw_status is None and info is not envelope:
+        raw_status = envelope.get("status")
+    status_ok, top_status = _parse_claude_status(raw_status)
+    if not status_ok:
+        return None
+    reset_ok, top_resets_at = _parse_claude_reset_field(info)
+    if not reset_ok:
+        return None
+
+    windows: list[dict] = []
+    window_statuses: list[str] = []
+    limited_resets: list[str] = []
+    all_resets: list[str] = []
+    any_exhausted = False
+    single_descriptor: dict[str, str] | None = None
+    window_count = 0
+
+    def add_window(
+        descriptor: dict[str, str] | None,
+        used_percent: int | float | None,
+        remaining_percent: int | float | None,
+        raw_exhausted: bool,
+        resets_at: str | None,
+        item_status: str | None,
+    ) -> None:
+        nonlocal any_exhausted, single_descriptor, window_count
+        is_limited = item_status == "limited" or raw_exhausted
+        if item_status is not None:
+            window_statuses.append(item_status)
+        if raw_exhausted:
+            any_exhausted = True
+        if resets_at is not None:
+            all_resets.append(resets_at)
+            if is_limited:
+                limited_resets.append(resets_at)
+        if descriptor is None and used_percent is None:
+            return
+        desc = descriptor or {"pool": "rate_limit", "id": "rate-limit", "label": "Rate limit"}
+        window_count += 1
+        single_descriptor = descriptor if window_count == 1 else None
+        entry: dict = {"id": desc["id"], "label": desc["label"]}
+        if "group" in desc:
+            entry["group"] = desc["group"]
+        if "window" in desc:
+            entry["window"] = desc["window"]
+        if used_percent is not None:
+            entry["usedPercent"] = used_percent
+            entry["remainingPercent"] = remaining_percent
+        if resets_at is not None:
+            entry["resetsAt"] = resets_at
+        windows.append(entry)
+
+    handled_collection = False
+
+    if info.get("windows") is not None:
+        raw_windows = info["windows"]
+        if not isinstance(raw_windows, list):
+            return None
+        handled_collection = True
+        for item in raw_windows:
+            if not isinstance(item, dict):
+                return None
+            raw_type = _raw_claude_type_field(item)
+            if raw_type is None:
+                raw_type = item.get("id")
+            desc = _describe_claude_rate_limit_type(raw_type)
+            if desc is None:
+                return None
+            ok_s, item_status = _parse_claude_status(item.get("status"))
+            if not ok_s:
+                return None
+            ok_r, item_reset = _parse_claude_reset_field(item)
+            if not ok_r:
+                return None
+            ok_u, used_p, rem_p, exhausted = _parse_claude_utilization(item)
+            if not ok_u:
+                return None
+            if used_p is None and item_reset is None and item_status is None:
+                return None
+            add_window(desc, used_p, rem_p, exhausted, item_reset, item_status)
+
+    for key, value in info.items():
+        if not isinstance(key, str) or not _CLAUDE_MULTI_WINDOW_KEY_RE.fullmatch(key):
+            continue
+        if value is None:
+            continue
+        if not isinstance(value, dict):
+            return None
+        desc = _describe_claude_rate_limit_type(key)
+        if desc is None:
+            return None
+        handled_collection = True
+        ok_s, item_status = _parse_claude_status(value.get("status"))
+        if not ok_s:
+            return None
+        ok_r, item_reset = _parse_claude_reset_field(value)
+        if not ok_r:
+            return None
+        ok_u, used_p, rem_p, exhausted = _parse_claude_utilization(value)
+        if not ok_u:
+            return None
+        if used_p is None and item_reset is None and item_status is None:
+            return None
+        add_window(desc, used_p, rem_p, exhausted, item_reset, item_status)
+
+    raw_top_type = _raw_claude_type_field(info)
+    top_descriptor: dict[str, str] | None = None
+    if raw_top_type is not None:
+        top_descriptor = _describe_claude_rate_limit_type(raw_top_type)
+        if top_descriptor is None:
+            return None
+
+    ok_u, used_p, rem_p, exhausted = _parse_claude_utilization(info)
+    if not ok_u:
+        return None
+
+    if not handled_collection:
+        if used_p is None and top_resets_at is None and top_status is None:
+            return None
+        add_window(top_descriptor, used_p, rem_p, exhausted, top_resets_at, top_status)
+    elif not windows:
+        return None
+
+    status = top_status or _merge_claude_status(window_statuses) or ("limited" if any_exhausted else "ok")
+    limited = status == "limited"
+    resets_at = top_resets_at
+    if resets_at is None and limited:
+        resets_at = _pick_earliest_reset(limited_resets)
+    if resets_at is None:
+        resets_at = _pick_earliest_reset(all_resets)
+    pool = (top_descriptor or {}).get("pool") or (single_descriptor or {}).get("pool")
+    explicit_model = sanitize_model_identifier(info.get("model")) or sanitize_model_identifier(envelope.get("model"))
+    model = explicit_model or (top_descriptor or {}).get("model") or (single_descriptor or {}).get("model")
+
+    result: QuotaObservation = {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": resolve_observed_at(options),
+        "status": status,
+        "limited": limited,
+        "windows": windows,
+    }
+    if pool is not None:
+        result["pool"] = pool
+    if model is not None:
+        result["model"] = model
+    if resets_at is not None:
+        result["resetsAt"] = resets_at
+    return result
 
 
 def parse_claude_auth_quota(payload: dict, checked_at: str | None = None) -> dict | None:

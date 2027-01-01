@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 
-from .adapters import TurnOutput, claude_stream_args, get_builtin_adapter
+from .adapters import TurnOutput, claude_stream_args, get_builtin_adapter, parse_claude_rate_limit_event
 from .core import ExogentError, UnsupportedCapabilityError, first_string
 
 
@@ -44,7 +44,10 @@ class ClaudeStream:
                 turn.emit(event)
 
         self.interrupt_id = None
-        self.output = TurnOutput(get_builtin_adapter("claude"), turn.input["turnId"], emit, self.session.identify)
+        self.output = TurnOutput(
+            get_builtin_adapter("claude"), turn.input["turnId"], emit, self.session.identify,
+            self.session.config.get("onQuotaObservation"),
+        )
         self.session.write(_user_frame(turn.input["prompt"]))
 
     async def steer(self, turn, text):
@@ -139,8 +142,18 @@ class ClaudeStream:
                     turn.emit(output.finish(0, self.session.stderr))
             elif kind == "tool_progress":
                 turn.progress(first_string(frame.get("tool_name")) or "Tool running")
-            elif kind in ("system", "assistant", "user", "stream_event", "progress"):
+            elif kind in ("system", "assistant", "user", "stream_event", "progress", "rate_limit_event"):
                 self.output.record(frame)
+        elif kind == "rate_limit_event":
+            callback = self.session.config.get("onQuotaObservation")
+            if callback is not None:
+                observation = parse_claude_rate_limit_event(frame)
+                if observation is not None:
+                    try:
+                        callback(observation)
+                    except Exception:
+                        # Passive telemetry hooks must never abort the session stream.
+                        pass
 
     def shutdown(self):
         self._revoke(deny=False)

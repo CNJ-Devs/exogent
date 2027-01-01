@@ -17,12 +17,17 @@ from ._probe import (
     probe_cli_help_outcome_sync, probe_cli_help_sync, resolve_executable_path,
     strip_ansi, strip_zero_width,
 )
-from ._quota import quota_unsupported, validate_quota_options
-from ._quota_adapters import QUOTA_PROBERS
+from ._quota import (
+    QuotaObservation, QuotaObservationStatus, QuotaWindow, quota_unsupported, validate_quota_options,
+)
+from ._quota_adapters import PASSIVE_QUOTA_PARSERS, QUOTA_PROBERS
 from ._quota_adapters.antigravity import parse_antigravity_quota_json, parse_antigravity_quota_text
-from ._quota_adapters.claude import parse_claude_auth_quota
+from ._quota_adapters.claude import parse_claude_auth_quota, parse_claude_rate_limit_event as _parse_claude_rate_limit_event
 from ._quota_adapters.codex import parse_codex_rate_limits
-from ._quota_adapters.cursor import parse_cursor_quota_json, parse_cursor_quota_text
+from ._quota_adapters.cursor import (
+    parse_cursor_quota_json, parse_cursor_quota_limit_observation as _parse_cursor_quota_limit_observation,
+    parse_cursor_quota_text,
+)
 from ._quota_adapters.opencode import parse_opencode_usage_stats
 from .contracts import AdapterCapabilities
 from .core import (
@@ -199,6 +204,10 @@ class Adapter:
     def read_event(self, record, sink):
         return read_event(self.kind, record, sink)
 
+    def parse_quota_observation(self, value, options=None):
+        parser = PASSIVE_QUOTA_PARSERS.get(self.kind)
+        return parser(value, options) if parser is not None else None
+
     def preflight(self, config):
         return _codex_preflight(config) if self.kind == "codex" else {"ok": True}
 
@@ -263,6 +272,28 @@ async def probe_quota(adapter_or_kind, profile=None, options=None) -> dict:
     if not fn:
         return quota_unsupported(adapter.kind, f"Adapter {adapter.kind} does not support quota probing.")
     return await fn(profile or {}, opts)
+
+
+def parse_claude_rate_limit_event(record, options=None) -> QuotaObservation | None:
+    """Parse a passive, non-sensitive quota observation from an official Claude Code rate_limit_event record."""
+    return _parse_claude_rate_limit_event(record, options)
+
+
+def parse_cursor_quota_limit_observation(value, options=None) -> QuotaObservation | None:
+    """Parse a passive, non-sensitive third-party (3P) quota-limit observation from Cursor / Grok Build output."""
+    return _parse_cursor_quota_limit_observation(value, options)
+
+
+def parse_passive_quota_observation(adapter_or_kind, value, options=None) -> QuotaObservation | None:
+    """Parse a passive, non-sensitive quota observation for an adapter or provider name without spawning a CLI."""
+    if isinstance(adapter_or_kind, str):
+        adapter = next((candidate for candidate in _BUILTINS if candidate.kind == adapter_or_kind), None)
+    else:
+        adapter = adapter_or_kind
+    if adapter is None:
+        return None
+    fn = getattr(adapter, "parse_quota_observation", None)
+    return fn(value, options) if fn is not None else None
 
 
 def _rejected(code, message):

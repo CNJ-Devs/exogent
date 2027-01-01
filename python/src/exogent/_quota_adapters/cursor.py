@@ -1,20 +1,364 @@
-"""Cursor / Grok Build subscription quota probe and parsers."""
+"""Cursor / Grok Build subscription quota probe and passive 3P limit parsers."""
 
 from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 from .._invocation import resolve_cursor_command
 from .._probe import strip_ansi, strip_zero_width
 from .._quota import (
-    clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso, format_balance,
-    is_quota_aborted, is_unknown_subcommand_text, non_empty_string, now_iso,
-    parse_json_envelopes_safe, prepare_quota_launch, probe_quota_help_async, quota_error,
-    quota_unavailable, quota_unsupported, round_percent, run_quota_cli, validate_quota_options,
+    QuotaObservation, clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso,
+    format_balance, is_quota_aborted, is_unknown_subcommand_text, ms_to_iso_utc, non_empty_string,
+    normalize_iso_timestamp, now_iso, parse_json_envelope_safe, parse_json_envelopes_safe,
+    parse_relative_reset_from_text, parse_timestamp_ms, parse_utc_datetime_from_text,
+    parse_utilization_percent, prepare_quota_launch, probe_quota_help_async, quota_error,
+    quota_unavailable, quota_unsupported, round_percent, resolve_observed_at, run_quota_cli,
+    sanitize_model_identifier, slugify_window_id, validate_quota_options,
 )
 
 _UNSUPPORTED_NOTE = "Cursor CLI does not support the usage subcommand."
+_CURSOR_NON_ERROR_TYPES = frozenset((
+    "assistant", "user", "system", "thinking", "stream_event", "tool_call", "tool_use",
+    "tool_result", "tool_event", "progress", "turn.started", "turn_started",
+    "turn.completed", "turn_completed", "thread.started", "step_start",
+))
+_CURSOR_ERROR_TYPE_RE = re.compile(r"^(?:error|rate_limit_event|quota_limit|turn[._]failed)$", re.I)
+_CURSOR_ERROR_MARKER_RE = re.compile(
+    r"^(?:error(?:[_-].*)?|failed|failure|rejected|limited|quota_exhausted|"
+    r"rate_limit(?:_exceeded)?|3p_limit(?:_reached)?|third_party_limit(?:_reached)?)$",
+    re.I,
+)
+_CURSOR_LIMIT_CODE_RE = re.compile(
+    r"^(?:429|quota_exhausted|rate_limit(?:_exceeded)?|3p_limit(?:_reached)?|"
+    r"third_party_limit(?:_reached)?|limit_reached)$",
+    re.I,
+)
+_CURSOR_3P_POOL_RE = re.compile(
+    r"^(?:3p|third[_ -]?party|external[_ -]?models?|claude[_ -]?(?:and[_ -]?)?gpt)$",
+    re.I,
+)
+_CURSOR_3P_TEXT_RE = re.compile(r"\b(?:3p|third[- ]party)\b", re.I)
+_CURSOR_3P_PROVIDER_OR_MODEL_RE = re.compile(
+    r"\b(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|anthropic|gpt-[a-z0-9][a-z0-9._-]*|"
+    r"openai|gemini(?:-[a-z0-9][a-z0-9._-]*)?|o[134]-[a-z0-9][a-z0-9._-]*)\b",
+    re.I,
+)
+_CURSOR_3P_MODEL_ID_RE = re.compile(
+    r"\b((?:claude|gpt|gemini)-[a-z0-9][a-z0-9._-]*|o[134]-[a-z0-9][a-z0-9._-]*)\b",
+    re.I,
+)
+_CURSOR_EXPLICIT_MODEL_RE = re.compile(
+    r"\bmodel\s*(?:[:=]\s*|\s+)[\"'`]?([a-z0-9][a-z0-9._:/-]+)[\"'`]?",
+    re.I,
+)
+_CURSOR_MODEL_STOP_WORDS = frozenset((
+    "limit", "limits", "cap", "caps", "quota", "usage", "pool", "tier", "error",
+    "is", "not", "was", "for", "in", "on", "at", "by", "or", "and", "the", "your", "reached", "exceeded",
+))
+_CURSOR_QUOTA_LIMIT_TEXT_RE = re.compile(
+    r"\b(?:quota(?:\s+(?:limit|cap|exceeded|exhausted|reached))?|usage\s+limit|rate\s+limit(?:ed)?|"
+    r"too\s+many\s+requests|http\s*429|(?:3p|third[- ]party)\s+(?:[\w.-]+\s+){0,3}(?:limit|cap|quota|allowance)|"
+    r"model\s+(?:limit|cap|quota)|(?:limit|cap|quota|allowance)\s+(?:reached|exceeded|exhausted|hit)|"
+    r"(?:reached|exceeded|exhausted|hit)\s+(?:your\s+|the\s+)?(?:[\w.-]+\s+){0,4}(?:limit|cap|quota|allowance))\b",
+    re.I,
+)
+
+
+def _is_finite_number(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
+def _collect_cursor_error_fields(obj: dict, out: dict[str, Any], depth: int = 0) -> None:
+    if depth > 3:
+        return
+    for key in ("message", "detail", "result", "response", "reason"):
+        val = obj.get(key)
+        if isinstance(val, str):
+            cleaned = strip_zero_width(strip_ansi(val)).strip()
+            if cleaned:
+                out["texts"].append(cleaned)
+    for key in ("code", "subtype", "status", "statusCode", "status_code"):
+        val = obj.get(key)
+        if isinstance(val, str) and val.strip():
+            out["codes"].append(val.strip())
+        elif _is_finite_number(val):
+            fval = float(val)
+            out["codes"].append(str(int(fval)) if fval.is_integer() else str(val))
+    for field_name, keys in (
+        ("rawPool", ("pool", "quotaPool", "quota_pool", "limitPool", "limit_pool", "bucket", "tier")),
+        ("rawModel", ("model", "modelId", "model_id")),
+        ("rawResetsAt", ("resetsAt", "resets_at", "resetAt", "reset_at")),
+        ("rawRetryAfter", ("retryAfterSeconds", "retry_after_seconds", "retryAfter", "retry_after")),
+        ("rawWindow", ("window", "period")),
+        ("rawUsedPercent", ("usedPercent", "used_percent")),
+        ("rawRemainingPercent", ("remainingPercent", "remaining_percent")),
+        ("rawUtilization", ("utilization",)),
+    ):
+        if out[field_name] is None:
+            for key in keys:
+                if obj.get(key) is not None:
+                    out[field_name] = obj[key]
+                    break
+    for key in ("error", "data"):
+        nested = obj.get(key)
+        if isinstance(nested, str):
+            cleaned = strip_zero_width(strip_ansi(nested)).strip()
+            if cleaned:
+                out["texts"].append(cleaned)
+        elif isinstance(nested, dict):
+            _collect_cursor_error_fields(nested, out, depth + 1)
+    errors = obj.get("errors")
+    if isinstance(errors, list):
+        for item in errors[:4]:
+            if isinstance(item, str):
+                cleaned = strip_zero_width(strip_ansi(item)).strip()
+                if cleaned:
+                    out["texts"].append(cleaned)
+            elif isinstance(item, dict):
+                _collect_cursor_error_fields(item, out, depth + 1)
+
+
+def _is_cursor_error_envelope(envelope: dict) -> bool:
+    raw_type = envelope.get("type")
+    kind = raw_type.strip().lower() if isinstance(raw_type, str) else ""
+    if kind in _CURSOR_NON_ERROR_TYPES:
+        return False
+    if (envelope.get("is_error") is False or envelope.get("isError") is False
+            or envelope.get("ok") is True or envelope.get("success") is True):
+        return False
+    if _CURSOR_ERROR_TYPE_RE.fullmatch(kind):
+        return True
+    if (envelope.get("is_error") is True or envelope.get("isError") is True
+            or envelope.get("ok") is False or envelope.get("success") is False):
+        return True
+    err = envelope.get("error")
+    if err is not None and err is not False and err != "":
+        return True
+    errors = envelope.get("errors")
+    if isinstance(errors, list) and len(errors) > 0:
+        return True
+    for key in ("subtype", "status", "code", "statusCode", "status_code"):
+        val = envelope.get(key)
+        if _is_finite_number(val):
+            fval = float(val)
+            if fval == 429 or 400 <= fval < 600:
+                return True
+        elif isinstance(val, str):
+            trimmed = val.strip()
+            if _CURSOR_ERROR_MARKER_RE.fullmatch(trimmed) or re.fullmatch(r"[45]\d\d", trimmed):
+                return True
+    return False
+
+
+def _parse_cursor_retry_after(value: Any, observed_at: str) -> str | None:
+    if _is_finite_number(value):
+        fval = float(value)
+        if fval <= 0:
+            return None
+        if fval >= 946_684_800:
+            return normalize_iso_timestamp(fval)
+        if fval > 366 * 86_400:
+            return None
+        base_ms = parse_timestamp_ms(observed_at)
+        if base_ms is None:
+            return None
+        return ms_to_iso_utc(base_ms + fval * 1000.0)
+    if isinstance(value, str):
+        trimmed = value.strip()
+        if not trimmed:
+            return None
+        if re.fullmatch(r"\d+(?:\.\d+)?", trimmed):
+            return _parse_cursor_retry_after(float(trimmed), observed_at)
+        return normalize_iso_timestamp(trimmed) or parse_relative_reset_from_text(f"retry after {trimmed}", observed_at)
+    return None
+
+
+def _infer_cursor_3p_window(raw_window: Any, text: str) -> str | None:
+    candidate = raw_window.strip().lower() if isinstance(raw_window, str) else ""
+    if candidate == "5h" or re.fullmatch(r"5[- _]?hour", candidate):
+        return "5h"
+    if candidate in ("daily", "day"):
+        return "daily"
+    if candidate in ("weekly", "7d") or re.fullmatch(r"7[- _]?day", candidate):
+        return "weekly"
+    if candidate in ("monthly", "month"):
+        return "monthly"
+    if re.search(r"\b(?:5[- ]?hour|5h)\b", text, re.I):
+        return "5h"
+    if re.search(r"\bdaily\b", text, re.I):
+        return "daily"
+    if re.search(r"\b(?:weekly|7[- ]?day)\b", text, re.I):
+        return "weekly"
+    if re.search(r"\bmonthly\b", text, re.I):
+        return "monthly"
+    return None
+
+
+def _format_cursor_3p_window_label(window_cadence: str | None, model: str | None) -> str:
+    if window_cadence == "5h":
+        prefix = "5-hour third-party model limit"
+    elif window_cadence:
+        prefix = f"{window_cadence[0].upper()}{window_cadence[1:]} third-party model limit"
+    else:
+        prefix = "Third-party model limit"
+    return f"{prefix} ({model})" if model else prefix
+
+
+def _extract_cursor_3p_model(raw_model: Any, text: str) -> str | None:
+    from_field = sanitize_model_identifier(raw_model)
+    if from_field and from_field not in _CURSOR_MODEL_STOP_WORDS:
+        return from_field
+    known = _CURSOR_3P_MODEL_ID_RE.search(text)
+    if known:
+        cleaned = sanitize_model_identifier(known.group(1))
+        if cleaned:
+            return cleaned
+    explicit = _CURSOR_EXPLICIT_MODEL_RE.search(text)
+    if explicit:
+        cleaned = sanitize_model_identifier(explicit.group(1))
+        if cleaned and cleaned not in _CURSOR_MODEL_STOP_WORDS and re.search(r"[-0-9]", cleaned):
+            return cleaned
+    return None
+
+
+def parse_cursor_quota_limit_observation(value: Any, options: dict | None = None) -> QuotaObservation | None:
+    """Parse a passive, non-sensitive third-party (3P) quota-limit observation from Cursor / Grok Build output."""
+    observed_at = resolve_observed_at(options)
+    envelope: dict | None = None
+    plain_text: str | None = None
+
+    if isinstance(value, str):
+        clean = strip_zero_width(strip_ansi(value)).strip()
+        if not clean:
+            return None
+        if clean.startswith("{"):
+            parsed = parse_json_envelope_safe(clean)
+            if not isinstance(parsed, dict):
+                return None
+            envelope = parsed
+        else:
+            plain_text = clean
+    elif isinstance(value, dict):
+        envelope = value
+    else:
+        return None
+
+    extracted: dict[str, Any] = {
+        "texts": [],
+        "codes": [],
+        "rawPool": None,
+        "rawModel": None,
+        "rawResetsAt": None,
+        "rawRetryAfter": None,
+        "rawWindow": None,
+        "rawUsedPercent": None,
+        "rawRemainingPercent": None,
+        "rawUtilization": None,
+    }
+    if envelope is not None:
+        if not _is_cursor_error_envelope(envelope):
+            return None
+        _collect_cursor_error_fields(envelope, extracted)
+    elif plain_text is not None:
+        extracted["texts"].append(plain_text)
+
+    combined_text = " ".join(extracted["texts"]).strip()
+    text_without_context = re.sub(r"\bcontext\s+(?:window|length|token)\s+limit\b", " ", combined_text, flags=re.I)
+
+    has_limit_code = any(_CURSOR_LIMIT_CODE_RE.fullmatch(code) for code in extracted["codes"])
+    has_limit_text = _CURSOR_QUOTA_LIMIT_TEXT_RE.search(text_without_context) is not None
+    if not has_limit_code and not has_limit_text:
+        return None
+
+    raw_pool_str = extracted["rawPool"].strip() if isinstance(extracted["rawPool"], str) else ""
+    has_3p_pool = bool(raw_pool_str and _CURSOR_3P_POOL_RE.fullmatch(raw_pool_str))
+    has_3p_text = (
+        _CURSOR_3P_TEXT_RE.search(combined_text) is not None
+        or _CURSOR_3P_PROVIDER_OR_MODEL_RE.search(combined_text) is not None
+    )
+    model = _extract_cursor_3p_model(extracted["rawModel"], combined_text)
+    model_is_3p = bool(model and _CURSOR_3P_PROVIDER_OR_MODEL_RE.search(model))
+    if not has_3p_pool and not has_3p_text and not model_is_3p:
+        return None
+
+    resets_at: str | None = None
+    if extracted["rawResetsAt"] is not None:
+        resets_at = normalize_iso_timestamp(extracted["rawResetsAt"])
+        if resets_at is None:
+            return None
+    if extracted["rawRetryAfter"] is not None:
+        parsed_retry = _parse_cursor_retry_after(extracted["rawRetryAfter"], observed_at)
+        if parsed_retry is None:
+            return None
+        if resets_at is None:
+            resets_at = parsed_retry
+
+    used_percent: int | float | None = None
+    if extracted["rawUsedPercent"] is not None:
+        used_percent = parse_utilization_percent(extracted["rawUsedPercent"], "percent")
+        if used_percent is None:
+            return None
+    if extracted["rawRemainingPercent"] is not None:
+        rem = parse_utilization_percent(extracted["rawRemainingPercent"], "percent")
+        if rem is None:
+            return None
+        if used_percent is None:
+            used_percent = complement_percent(rem)
+    if extracted["rawUtilization"] is not None:
+        pct = parse_utilization_percent(extracted["rawUtilization"], "auto")
+        if pct is None:
+            return None
+        if used_percent is None:
+            used_percent = pct
+
+    if resets_at is None:
+        resets_at = parse_utc_datetime_from_text(combined_text) or parse_relative_reset_from_text(
+            combined_text, observed_at,
+        )
+    final_used = used_percent if used_percent is not None else 100
+    final_remaining = complement_percent(final_used)
+    window_cadence = _infer_cursor_3p_window(extracted["rawWindow"], combined_text)
+    window_id = slugify_window_id("third-party", model, window_cadence)
+    note = (
+        f"Third-party model quota limit reached for {model}."
+        if model
+        else "Third-party model quota limit reached."
+    )
+
+    window_entry: dict = {
+        "id": window_id,
+        "label": _format_cursor_3p_window_label(window_cadence, model),
+        "group": "Third-party models",
+        "usedPercent": final_used,
+        "remainingPercent": final_remaining,
+    }
+    if window_cadence is not None:
+        window_entry["window"] = window_cadence
+    if resets_at is not None:
+        window_entry["resetsAt"] = resets_at
+
+    result: QuotaObservation = {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": observed_at,
+        "status": "limited",
+        "limited": True,
+        "pool": "third_party",
+        "windows": [window_entry],
+        "note": note,
+    }
+    if model is not None:
+        result["model"] = model
+    if resets_at is not None:
+        result["resetsAt"] = resets_at
+    return result
 
 
 def _parse_usage_help(help_text: str) -> tuple[bool, bool]:

@@ -1,14 +1,15 @@
 import { antigravityAdapter } from "./antigravity.js"
-import { claudeAdapter } from "./claude.js"
+import { claudeAdapter, parseClaudeRateLimitEvent } from "./claude.js"
 import { codexAdapter } from "./codex.js"
-import { cursorAdapter } from "./cursor.js"
+import { cursorAdapter, parseCursorQuotaLimitObservation } from "./cursor.js"
 import { customAdapter } from "./custom.js"
 import { opencodeAdapter } from "./opencode.js"
 import { quotaUnsupported, validateQuotaOptions } from "./quota.js"
 import { preflightWorkspace } from "./runtime.js"
 import type {
   AdapterProfile, ListModelsOptions, ListModelsResult, OneshotCliAdapter,
-  PreflightInput, PreflightResult, QuotaProbeOptions, QuotaProbeResult,
+  PreflightInput, PreflightResult, QuotaObservation, QuotaObservationOptions,
+  QuotaProbeOptions, QuotaProbeResult,
 } from "./types.js"
 
 export * from "./types.js"
@@ -21,7 +22,10 @@ export {
   type ProbeCliHelpAsyncOptions, type ProbeCliHelpAsyncOutcome, type ProbeCliHelpOptions,
   type ProbeCliHelpOutcome, type ProbeCliHelpResult,
 } from "./probe.js"
-export { antigravityAdapter, claudeAdapter, codexAdapter, cursorAdapter, customAdapter, opencodeAdapter }
+export {
+  antigravityAdapter, claudeAdapter, codexAdapter, cursorAdapter, customAdapter, opencodeAdapter,
+  parseClaudeRateLimitEvent, parseCursorQuotaLimitObservation,
+}
 
 const builtins = [codexAdapter, antigravityAdapter, claudeAdapter, opencodeAdapter, cursorAdapter, customAdapter]
 
@@ -62,6 +66,18 @@ export async function probeQuota(
     return quotaUnsupported(adapter.kind, `Adapter ${adapter.kind} does not support quota probing.`)
   }
   return adapter.probeQuota(profile, options)
+}
+
+/** Parse a passive, non-sensitive quota observation for an adapter or provider name without spawning a CLI. */
+export function parsePassiveQuotaObservation(
+  adapterOrKind: OneshotCliAdapter | string,
+  input: unknown,
+  options?: QuotaObservationOptions,
+): QuotaObservation | undefined {
+  const adapter = typeof adapterOrKind === "string"
+    ? builtins.find(candidate => candidate.kind === adapterOrKind)
+    : adapterOrKind
+  return adapter?.parseQuotaObservation?.(input, options)
 }
 
 export function createAdapterRegistry(): Map<string, OneshotCliAdapter> {
