@@ -46,7 +46,6 @@ function minimalTsConfig(): string {
       lib: ["ES2022"],
       types: [],
       strict: true,
-      noEmit: true,
       skipLibCheck: true,
     },
     include: ["src"],
@@ -121,8 +120,8 @@ function makeBaseSurface(): ApiSurface {
           kind: "interface",
           hasValue: false,
           properties: {
-            cwd: { optional: false, type: "string" },
-            timeoutMs: { optional: true, type: "number | undefined" },
+            cwd: { optional: false, readonly: false, type: "string" },
+            timeoutMs: { optional: true, readonly: false, type: "number | undefined" },
           },
         },
         probeCliHelpSync: {
@@ -145,9 +144,10 @@ function makeBaseSurface(): ApiSurface {
           kind: "variable",
           hasValue: true,
           properties: {
-            kind: { optional: false, type: "string" },
+            kind: { optional: false, readonly: true, type: "string" },
             probeQuota: {
               optional: false,
+              readonly: false,
               type: "((profile: Record<string, unknown>, options?: ProbeOptions) => Promise<QuotaStatus>) | undefined",
               signatures: [{
                 minArgs: 1,
@@ -169,6 +169,7 @@ function makeBaseSurface(): ApiSurface {
       exogent: {
         probe_cli_help_sync: {
           kind: "function",
+          execMode: "sync",
           isAsync: false,
           params: [
             { name: "command", kind: "pos_or_kw", hasDefault: false },
@@ -184,6 +185,7 @@ function makeBaseSurface(): ApiSurface {
         },
         probe_quota: {
           kind: "async_function",
+          execMode: "async",
           isAsync: true,
           params: [
             { name: "adapter_or_kind", kind: "pos_or_kw", hasDefault: false },
@@ -238,11 +240,13 @@ describe("committed repository baseline", () => {
     const pyRoot = result.surface.python.exogent
     expect(pyRoot).toBeDefined()
     expect(pyRoot?.probe_quota?.kind).toBe("async_function")
+    expect(pyRoot?.probe_quota?.execMode).toBe("async")
     expect(pyRoot?.probe_quota?.isAsync).toBe(true)
     expect(pyRoot?.probe_quota?.minPosArgs).toBeLessThanOrEqual(1)
     expect(pyRoot?.probe_quota?.maxPosArgs === null || (pyRoot?.probe_quota?.maxPosArgs ?? 0) >= 3).toBe(true)
 
     expect(pyRoot?.probe_cli_help_sync?.kind).toBe("function")
+    expect(pyRoot?.probe_cli_help_sync?.execMode).toBe("sync")
     expect(pyRoot?.probe_cli_help_sync?.isAsync).toBe(false)
     expect(pyRoot?.probe_cli_help_sync?.minPosArgs).toBeLessThanOrEqual(2)
     expect(pyRoot?.probe_cli_help_sync?.maxPosArgs === null || (pyRoot?.probe_cli_help_sync?.maxPosArgs ?? 0) >= 2).toBe(true)
@@ -250,6 +254,10 @@ describe("committed repository baseline", () => {
     const sessionCtor = pyRoot?.Session?.constructor as PyFunctionSignature | undefined
     expect(sessionCtor?.minPosArgs).toBeLessThanOrEqual(2)
     expect(sessionCtor?.maxPosArgs === null || (sessionCtor?.maxPosArgs ?? 0) >= 2).toBe(true)
+    expect(pyRoot?.Session?.methods?.__aiter__?.execMode).toBe("async_generator")
+    expect(pyRoot?.Session?.methods?.__aenter__?.execMode).toBe("async")
+    expect(pyRoot?.Session?.methods?.__aexit__?.execMode).toBe("async")
+    expect(pyRoot?.Session?.properties?.route?.execMode).toBe("sync")
     expect(pyRoot?.AgentEvent?.unionMembers).toContain("TurnCompleted")
   })
 })
@@ -281,8 +289,16 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
       rest: false,
       type: "boolean",
     })
-    next.typescript["./adapters"]!.ProbeOptions!.properties!.signal = { optional: true, type: "AbortSignal | undefined" }
-    next.typescript["./adapters"]!.codexAdapter!.properties!.newRuntimeFlag = { optional: false, type: "boolean" }
+    next.typescript["./adapters"]!.ProbeOptions!.properties!.signal = {
+      optional: true,
+      readonly: false,
+      type: "AbortSignal | undefined",
+    }
+    next.typescript["./adapters"]!.codexAdapter!.properties!.newRuntimeFlag = {
+      optional: false,
+      readonly: false,
+      type: "boolean",
+    }
     ;(next.typescript["./adapters"]!.QuotaStatus!.members as string[]).push('"needs_auth"')
     next.typescript["./telemetry"] = {
       emitMetric: {
@@ -302,6 +318,7 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
 
     next.python.exogent!.probe_cli_help_async = {
       kind: "async_function",
+      execMode: "async",
       isAsync: true,
       params: [
         { name: "command", kind: "pos_or_kw", hasDefault: false },
@@ -369,7 +386,7 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
     expect(compareApiSurfaces(base, incompatibleReturn).ok).toBe(false)
   })
 
-  it("fails when removing an interface property, tightening optional -> required, adding a new required property, or removing a union member", () => {
+  it("fails when removing an interface property, flipping optionality either way, turning writable -> readonly, adding a required property, or removing a union member", () => {
     const base = makeBaseSurface()
 
     const propRemoved = cloneSurface(base)
@@ -382,8 +399,24 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
     expect(reqDiff.ok).toBe(false)
     expect(reqDiff.breaking.some(msg => msg.includes("timeoutMs") && msg.includes("optional to required"))).toBe(true)
 
+    const propOptional = cloneSurface(base)
+    propOptional.typescript["./adapters"]!.ProbeOptions!.properties!.cwd!.optional = true
+    const optDiff = compareApiSurfaces(base, propOptional)
+    expect(optDiff.ok).toBe(false)
+    expect(optDiff.breaking.some(msg => msg.includes("cwd") && msg.includes("required to optional"))).toBe(true)
+
+    const propReadonly = cloneSurface(base)
+    propReadonly.typescript["./adapters"]!.ProbeOptions!.properties!.timeoutMs!.readonly = true
+    const roDiff = compareApiSurfaces(base, propReadonly)
+    expect(roDiff.ok).toBe(false)
+    expect(roDiff.breaking.some(msg => msg.includes("timeoutMs") && msg.includes("writable to readonly"))).toBe(true)
+
     const newRequiredProp = cloneSurface(base)
-    newRequiredProp.typescript["./adapters"]!.ProbeOptions!.properties!.mustProvide = { optional: false, type: "string" }
+    newRequiredProp.typescript["./adapters"]!.ProbeOptions!.properties!.mustProvide = {
+      optional: false,
+      readonly: false,
+      type: "string",
+    }
     const newReqDiff = compareApiSurfaces(base, newRequiredProp)
     expect(newReqDiff.ok).toBe(false)
     expect(newReqDiff.breaking.some(msg => msg.includes("mustProvide") && msg.includes("required"))).toBe(true)
@@ -412,35 +445,30 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
     expect(flipDiff.breaking.some(msg => msg.includes("codexAdapter.probeQuota"))).toBe(true)
   })
 
-  it("P1-1: fails closed on malformed top-level AND malformed nested signatures ({minArgs,maxArgs}, isAsync:'no', arity mismatch)", () => {
+  it("P1-1 (R2): fails closed on malformed top-level AND malformed nested signatures ({minArgs,maxArgs}, isAsync:'no', arity mismatch)", () => {
     const valid = makeBaseSurface()
     expect(validateApiSurface({})).not.toEqual([])
     expect(validateApiSurface({ schemaVersion: 2, typescript: {}, typescriptConditions: {}, python: {} })).not.toEqual([])
     expect(compareApiSurfaces({} as unknown as ApiSurface, valid).ok).toBe(false)
 
-    // Truncated signature missing params, returnType, asyncMode, isAsync
     const truncatedSig = cloneSurface(valid)
     ;(truncatedSig.typescript["./adapters"]!.probeCliHelpSync!.signatures as unknown[]) = [{ minArgs: 1, maxArgs: 1 }]
     expect(validateApiSurface(truncatedSig)).not.toEqual([])
     expect(compareApiSurfaces(truncatedSig, valid).ok).toBe(false)
 
-    // Invalid isAsync string ("no")
     const badIsAsync = cloneSurface(valid)
     ;(badIsAsync.typescript["./adapters"]!.probeCliHelpSync!.signatures![0] as unknown as Record<string, unknown>).isAsync = "no"
     expect(validateApiSurface(badIsAsync)).not.toEqual([])
     expect(compareApiSurfaces(badIsAsync, valid).ok).toBe(false)
 
-    // Inconsistent isAsync vs asyncMode
     const inconsistentAsync = cloneSurface(valid)
     inconsistentAsync.typescript["./adapters"]!.probeCliHelpSync!.signatures![0]!.isAsync = true
     expect(validateApiSurface(inconsistentAsync)).not.toEqual([])
 
-    // Inconsistent minArgs/maxArgs vs params
     const badArity = cloneSurface(valid)
     badArity.typescript["./adapters"]!.probeCliHelpSync!.signatures![0]!.minArgs = 0
     expect(validateApiSurface(badArity)).not.toEqual([])
 
-    // Verify --update refuses overwriting a baseline with an incomplete nested signature unless --allow-breaking
     const dir = createMinimalFixtureRepo()
     expect(runCheckApiCompat({ repoRoot: dir, update: true }).ok).toBe(true)
     const raw = JSON.parse(readFileSync(join(dir, "api-surface.json"), "utf8")) as ApiSurface
@@ -468,6 +496,7 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
 
     const pyFlipped = cloneSurface(base)
     pyFlipped.python.exogent!.probe_quota!.kind = "function"
+    pyFlipped.python.exogent!.probe_quota!.execMode = "sync"
     pyFlipped.python.exogent!.probe_quota!.isAsync = false
     const flipDiff = compareApiSurfaces(base, pyFlipped)
     expect(flipDiff.ok).toBe(false)
@@ -489,7 +518,7 @@ describe("compareApiSurfaces pure monotonic compatibility rules", () => {
   })
 })
 
-describe("real TS + Python fixture extraction and Round 1 + Round 2 regression suite", () => {
+describe("real TS + Python fixture extraction and Round 1–3 regression suite", () => {
   it("extracts real TS and Python fixtures and enforces CLI --update safety", () => {
     const dir = createMinimalFixtureRepo()
     const initial = runCheckApiCompat({ repoRoot: dir, update: true })
@@ -510,12 +539,12 @@ describe("real TS + Python fixture extraction and Round 1 + Round 2 regression s
     })
     expect(initial.surface.python.exogent?.probe_quota).toMatchObject({
       kind: "async_function",
+      execMode: "async",
       isAsync: true,
       minPosArgs: 1,
       maxPosArgs: 3,
     })
 
-    // Purely additive change on both TS and Python
     writeFiles(dir, {
       "package.json": JSON.stringify({
         name: "fixture-pkg",
@@ -600,7 +629,6 @@ async def probe_quota(
     expect(additiveUpdate.ok).toBe(true)
     expect(additiveUpdate.updated).toBe(true)
 
-    // Breaking change: remove probeQuota from codexAdapter AND flip probe_quota to sync in Python
     writeFiles(dir, {
       "src/adapters/index.ts": `
 export type QuotaStatus = "ok" | "unavailable" | "needs_auth"
@@ -683,6 +711,324 @@ def probe_quota(
     expect(readFileSync(join(dir, "api-surface.json"), "utf8")).not.toBe(baselineBefore)
   })
 
+  it("P1-1 (R3): catches replacing concrete implementations with ambient `export declare` declarations", () => {
+    const dir = makeTempRepo()
+    writeFiles(dir, {
+      "package.json": JSON.stringify({
+        name: "ambient-pkg",
+        type: "module",
+        exports: { "./adapters": { types: "./dist/adapters/index.d.ts", import: "./dist/adapters/index.js" } },
+      }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/adapters/index.ts": `
+export function createAdapterRegistry(): Map<string, string> {
+  return new Map()
+}
+export const defaultName = "codex"
+`,
+    })
+
+    const init = runCheckApiCompat({ repoRoot: dir, update: true })
+    expect(init.ok).toBe(true)
+    expect(init.surface.typescript["./adapters"]?.createAdapterRegistry?.hasValue).toBe(true)
+    expect(init.surface.typescript["./adapters"]?.defaultName?.hasValue).toBe(true)
+
+    writeFiles(dir, {
+      "src/adapters/index.ts": `
+export declare function createAdapterRegistry(): Map<string, string>
+export declare const defaultName: string
+`,
+    })
+    const check = runCheckApiCompat({ repoRoot: dir })
+    expect(check.ok).toBe(false)
+    expect(check.breaking.some(msg => msg.includes("createAdapterRegistry") && msg.includes("runtime value"))).toBe(true)
+    expect(check.breaking.some(msg => msg.includes("defaultName") && msg.includes("runtime value"))).toBe(true)
+  })
+
+  it("P1-2 (R3) & P2-1 (R3): rejects nested browser-only conditions, null-blocked node conditions, missing './' prefix, and noEmit/emitDeclarationOnly", () => {
+    // Nested browser-only import condition fails Node ESM resolution
+    const dirBrowserOnly = makeTempRepo()
+    writeFiles(dirBrowserOnly, {
+      "package.json": JSON.stringify({
+        name: "browser-only-pkg",
+        type: "module",
+        exports: {
+          "./adapters/cursor": {
+            types: "./dist/adapters/cursor.d.ts",
+            browser: { import: "./dist/adapters/cursor.js" },
+          },
+        },
+      }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/adapters/cursor.ts": "export const cursorAdapter = { kind: 'cursor' }\n",
+    })
+    expect(() => extractTsApiSurface(dirBrowserOnly)).toThrow(/Node ESM runtime target/i)
+
+    // Explicit `"node": null` before `"import"` blocks Node ESM resolution
+    const dirNodeNull = makeTempRepo()
+    writeFiles(dirNodeNull, {
+      "package.json": JSON.stringify({
+        name: "node-null-pkg",
+        type: "module",
+        exports: {
+          "./adapters/cursor": {
+            types: "./dist/adapters/cursor.d.ts",
+            node: null,
+            import: "./dist/adapters/cursor.js",
+          },
+        },
+      }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/adapters/cursor.ts": "export const cursorAdapter = { kind: 'cursor' }\n",
+    })
+    expect(() => extractTsApiSurface(dirNodeNull)).toThrow(/Node ESM runtime target/i)
+
+    // Missing leading "./" in package target syntax
+    const dirNoDotSlash = makeTempRepo()
+    writeFiles(dirNoDotSlash, {
+      "package.json": JSON.stringify({
+        name: "no-dot-slash-pkg",
+        type: "module",
+        exports: {
+          "./adapters/cursor": {
+            types: "./dist/adapters/cursor.d.ts",
+            import: "dist/adapters/cursor.js",
+          },
+        },
+      }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/adapters/cursor.ts": "export const cursorAdapter = { kind: 'cursor' }\n",
+    })
+    expect(() => extractTsApiSurface(dirNoDotSlash)).toThrow(/starting with "\.\/"/i)
+
+    // Nested active Node ESM condition preserves full ancestry (`node.import`)
+    const dirNestedNode = makeTempRepo()
+    writeFiles(dirNestedNode, {
+      "package.json": JSON.stringify({
+        name: "nested-node-pkg",
+        type: "module",
+        exports: {
+          "./adapters/cursor": {
+            types: "./dist/adapters/cursor.d.ts",
+            node: { import: "./dist/adapters/cursor.js" },
+          },
+        },
+      }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/adapters/cursor.ts": "export const cursorAdapter = { kind: 'cursor' }\n",
+    })
+    const nestedSurface = extractApiSurface(dirNestedNode)
+    expect(nestedSurface.typescriptConditions["./adapters/cursor"]).toEqual(["node.import", "types"])
+
+    // P2-1 (R3): `noEmit: true` in tsconfig.build.json emits zero files -> fails closed
+    const dirNoEmit = makeTempRepo()
+    writeFiles(dirNoEmit, {
+      "package.json": JSON.stringify({
+        name: "no-emit-pkg",
+        type: "module",
+        exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+      }),
+      "tsconfig.build.json": JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          rootDir: "src",
+          outDir: "dist",
+          declaration: true,
+          noEmit: true,
+          types: [],
+        },
+        include: ["src"],
+      }),
+      "src/index.ts": "export const x = 1\n",
+    })
+    expect(() => extractTsApiSurface(dirNoEmit)).toThrow(/does not match any/i)
+
+    // P2-1 (R3): `emitDeclarationOnly: true` emits no runtime JS -> fails closed
+    const dirDeclOnly = makeTempRepo()
+    writeFiles(dirDeclOnly, {
+      "package.json": JSON.stringify({
+        name: "decl-only-pkg",
+        type: "module",
+        exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+      }),
+      "tsconfig.build.json": JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          rootDir: "src",
+          outDir: "dist",
+          declaration: true,
+          emitDeclarationOnly: true,
+          types: [],
+        },
+        include: ["src"],
+      }),
+      "src/index.ts": "export const x = 1\n",
+    })
+    expect(() => extractTsApiSurface(dirDeclOnly)).toThrow(/does not match any runtime JavaScript file/i)
+  })
+
+  it("P1-3 (R3) & P1-4 (R3): catches required -> optional output regressions and writable -> readonly mutability regressions", () => {
+    const dir = makeTempRepo()
+    writeFiles(dir, {
+      "package.json": JSON.stringify({
+        name: "opt-ro-pkg",
+        type: "module",
+        exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+      }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/index.ts": `
+export interface ListModelsResult {
+  supported: boolean
+  models: readonly string[]
+  readonly adapter: string
+}
+
+export interface ProbeCliHelpOptions {
+  timeoutMs?: number | undefined
+}
+`,
+    })
+
+    const init = runCheckApiCompat({ repoRoot: dir, update: true })
+    expect(init.ok).toBe(true)
+    expect(init.surface.typescript["."]?.ListModelsResult?.properties?.models).toMatchObject({
+      optional: false,
+      readonly: false,
+    })
+    expect(init.surface.typescript["."]?.ListModelsResult?.properties?.adapter).toMatchObject({
+      optional: false,
+      readonly: true,
+    })
+    expect(init.surface.typescript["."]?.ProbeCliHelpOptions?.properties?.timeoutMs).toMatchObject({
+      optional: true,
+      readonly: false,
+    })
+
+    // Additive: relaxing `readonly adapter: string` -> `adapter: string` (readonly: true -> false) passes!
+    writeFiles(dir, {
+      "src/index.ts": `
+export interface ListModelsResult {
+  supported: boolean
+  models: readonly string[]
+  adapter: string
+}
+
+export interface ProbeCliHelpOptions {
+  timeoutMs?: number | undefined
+}
+`,
+    })
+    expect(runCheckApiCompat({ repoRoot: dir }).ok).toBe(true)
+
+    // Breaking: `models` required -> optional (TS2532 for readers) AND `timeoutMs` writable -> readonly (TS2540 for writers)
+    writeFiles(dir, {
+      "src/index.ts": `
+export interface ListModelsResult {
+  supported: boolean
+  models?: readonly string[]
+  readonly adapter: string
+}
+
+export interface ProbeCliHelpOptions {
+  readonly timeoutMs?: number | undefined
+}
+`,
+    })
+    const broken = runCheckApiCompat({ repoRoot: dir })
+    expect(broken.ok).toBe(false)
+    expect(broken.breaking.some(msg => msg.includes("ListModelsResult.models") && msg.includes("required to optional"))).toBe(true)
+    expect(broken.breaking.some(msg => msg.includes("ProbeCliHelpOptions.timeoutMs") && msg.includes("writable to readonly"))).toBe(true)
+  })
+
+  it("P1-5 (R3) & P1-6 (R3): catches Python dunder protocol removal (__aiter__/__aenter__/__aexit__), async-generator flips, and async @property regressions", () => {
+    const dir = makeTempRepo()
+    writeFiles(dir, {
+      "package.json": JSON.stringify({ name: "py-proto-pkg", type: "module" }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/placeholder.ts": "export const ok = true\n",
+      "python/src/exogent/__init__.py": `
+from .session import Session, probe_quota, sync_helper
+
+__all__ = ["Session", "probe_quota", "sync_helper"]
+`,
+      "python/src/exogent/session.py": `
+class Session:
+    def __init__(self, config):
+        self.config = config
+
+    @property
+    def route(self):
+        return {"transport": "acp"}
+
+    async def __aiter__(self):
+        yield {"type": "turn_started"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+async def probe_quota(adapter_or_kind, profile=None, options=None):
+    return {"status": "ok"}
+
+def sync_helper(x):
+    return x
+`,
+    })
+
+    const init = runCheckApiCompat({ repoRoot: dir, update: true })
+    expect(init.ok).toBe(true)
+    expect(init.surface.python.exogent?.Session?.methods?.__aiter__?.execMode).toBe("async_generator")
+    expect(init.surface.python.exogent?.Session?.methods?.__aenter__?.execMode).toBe("async")
+    expect(init.surface.python.exogent?.Session?.methods?.__aexit__?.execMode).toBe("async")
+    expect(init.surface.python.exogent?.Session?.properties?.route).toEqual({ execMode: "sync" })
+    expect(init.surface.python.exogent?.probe_quota?.execMode).toBe("async")
+    expect(init.surface.python.exogent?.sync_helper?.execMode).toBe("sync")
+
+    // Mutate:
+    // 1) Rename Session.__aiter__ -> _events_iter (removes async iteration protocol)
+    // 2) Flip Session.route @property from def -> async def
+    // 3) Flip probe_quota from coroutine -> async generator (yield)
+    // 4) Flip sync_helper from sync -> generator (yield)
+    writeFiles(dir, {
+      "python/src/exogent/session.py": `
+class Session:
+    def __init__(self, config):
+        self.config = config
+
+    @property
+    async def route(self):
+        return {"transport": "acp"}
+
+    async def _events_iter(self):
+        yield {"type": "turn_started"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+async def probe_quota(adapter_or_kind, profile=None, options=None):
+    yield {"status": "ok"}
+
+def sync_helper(x):
+    yield x
+`,
+    })
+    const broken = runCheckApiCompat({ repoRoot: dir })
+    expect(broken.ok).toBe(false)
+    expect(broken.breaking.some(msg => msg.includes("Session.__aiter__") && msg.includes("removed"))).toBe(true)
+    expect(broken.breaking.some(msg => msg.includes("Session.route") && msg.includes("execution mode"))).toBe(true)
+    expect(broken.breaking.some(msg => msg.includes("probe_quota") && msg.includes("async_generator"))).toBe(true)
+    expect(broken.breaking.some(msg => msg.includes("sync_helper") && msg.includes("generator"))).toBe(true)
+  })
+
   it("P1-1 (R1) & P1-2 (R2) & P2-7 (R2): catches direct and namespace type-only re-exports and handles self-referential namespaces without stack overflow", () => {
     const dir = makeTempRepo()
     writeFiles(dir, {
@@ -707,7 +1053,6 @@ export * as self from "./index.js"
     expect((init.surface.typescript["."]?.ns?.members as Record<string, { hasValue: boolean }>)?.x?.hasValue).toBe(true)
     expect(init.surface.typescript["."]?.self?.cycle).toBe(true)
 
-    // Narrow both direct export and nested namespace re-export to type-only
     writeFiles(dir, {
       "src/probe.ts": `export type * from "./types.js"\n`,
       "src/index.ts": `
@@ -750,7 +1095,6 @@ export function gen<T>(x: T): T {
       { name: "T", constraint: null, default: null },
     ])
 
-    // Additive: extending inline literal union property + renaming generic param T -> U
     writeFiles(dir, {
       "src/index.ts": `
 export interface ProbeCliHelpOptions {
@@ -765,7 +1109,6 @@ export function gen<U>(x: U): U {
     })
     expect(runCheckApiCompat({ repoRoot: dir }).ok).toBe(true)
 
-    // Breaking: narrow timeoutMs?: number | undefined -> 1000 | undefined AND narrow <T> -> <T extends string>
     writeFiles(dir, {
       "src/index.ts": `
 export interface ProbeCliHelpOptions {
@@ -801,7 +1144,6 @@ export type Fn = () => void
 
     expect(runCheckApiCompat({ repoRoot: dir, update: true }).ok).toBe(true)
 
-    // Adding an optional property passes
     writeFiles(dir, {
       "src/index.ts": `
 export type Empty = { hint?: string }
@@ -810,7 +1152,6 @@ export type Fn = { (): void; hint?: string }
     })
     expect(runCheckApiCompat({ repoRoot: dir }).ok).toBe(true)
 
-    // Adding a required property MUST FAIL for both Empty and Fn
     writeFiles(dir, {
       "src/index.ts": `
 export type Empty = { required: string }
@@ -865,11 +1206,6 @@ export function tupleBounds(...args: [string, number?]): string {
     expect(init.ok).toBe(true)
     expect(init.surface.typescript["."]?.tupleBounds?.signatures?.[0]).toMatchObject({ minArgs: 1, maxArgs: 2 })
 
-    // Compatible evolutions:
-    // - add overload
-    // - narrow PromiseLike<number> -> Promise<number> return (richer return type!)
-    // - widen "a" | "b" -> string param (primitive supertype!)
-    // - widen trailing tuple element number -> number | boolean
     writeFiles(dir, {
       "src/index.ts": `
 export function format(x: string): string
@@ -904,11 +1240,6 @@ export function tupleBounds(...args: [string, number?]): string {
     expect(compat.ok).toBe(true)
     expect(compat.breaking).toEqual([])
 
-    // Breaking regressions:
-    // - remove string overload
-    // - weaken Promise<number> -> PromiseLike<number> return (drops .catch/.finally!)
-    // - change trailing tuple element [...string[], number] -> [...string[], boolean]
-    // - tighten [string, number?] -> [string, number]
     writeFiles(dir, {
       "src/index.ts": `
 export function format(x: number): number {
@@ -945,7 +1276,6 @@ export function tupleBounds(...args: [string, number]): string {
   })
 
   it("P1-6 (R2): validates actual emitted compiler output extensions and runtime export conditions", () => {
-    // Missing runtime target (types-only subpath)
     const dirTypesOnly = makeTempRepo()
     writeFiles(dirTypesOnly, {
       "package.json": JSON.stringify({
@@ -958,9 +1288,8 @@ export function tupleBounds(...args: [string, number]): string {
       "tsconfig.build.json": minimalTsConfig(),
       "src/adapters/index.ts": "export const x = 1\n",
     })
-    expect(() => extractTsApiSurface(dirTypesOnly)).toThrow(/missing a runtime export condition/i)
+    expect(() => extractTsApiSurface(dirTypesOnly)).toThrow(/Node ESM runtime target/i)
 
-    // Non-existent .mjs output against .ts source
     const dirBadMjs = makeTempRepo()
     writeFiles(dirBadMjs, {
       "package.json": JSON.stringify({
@@ -975,7 +1304,6 @@ export function tupleBounds(...args: [string, number]): string {
     })
     expect(() => extractTsApiSurface(dirBadMjs)).toThrow(/does not match any runtime JavaScript file emitted/i)
 
-    // Non-existent .cjs default output against .ts source
     const dirBadCjs = makeTempRepo()
     writeFiles(dirBadCjs, {
       "package.json": JSON.stringify({
@@ -990,7 +1318,6 @@ export function tupleBounds(...args: [string, number]): string {
     })
     expect(() => extractTsApiSurface(dirBadCjs)).toThrow(/does not match any runtime JavaScript file emitted/i)
 
-    // Divergent targets and excluded files still fail closed
     const dirMismatch = makeTempRepo()
     writeFiles(dirMismatch, {
       "package.json": JSON.stringify({
@@ -1004,7 +1331,6 @@ export function tupleBounds(...args: [string, number]): string {
     })
     expect(() => extractTsApiSurface(dirMismatch)).toThrow(/inconsistent targets/i)
 
-    // Removing one condition when multiple runtime conditions existed is caught as breaking
     const dirCondRemoved = makeTempRepo()
     writeFiles(dirCondRemoved, {
       "package.json": JSON.stringify({
@@ -1066,10 +1392,8 @@ def posonly_with_kw(x, /, **kw):
 
     const init = runCheckApiCompat({ repoRoot: dir, update: true })
     expect(init.ok).toBe(true)
-    // C3 MRO selects _A.__init__(self, x) -> 1 arg, NOT _B.__init__(self) -> 0 args!
     expect(init.surface.python.exogent?.C?.constructor).toMatchObject({ minPosArgs: 1, maxPosArgs: 1 })
 
-    // P2-4 additive: f(*, x) -> f(x) MUST PASS!
     writeFiles(dir, {
       "python/src/exogent/mod.py": `
 class _A:
@@ -1094,8 +1418,6 @@ def posonly_with_kw(x, /, **kw):
     expect(relaxedKw.ok).toBe(true)
     expect(relaxedKw.breaking).toEqual([])
 
-    // P1-7 breaking: changing _A.__init__(self, x) -> (self, x, y) breaks C(1)
-    // P2-4 breaking: relaxing posonly_with_kw(x, /, **kw) -> (x, **kw) breaks f(1, x=2)!
     writeFiles(dir, {
       "python/src/exogent/mod.py": `
 class _A:
@@ -1122,7 +1444,6 @@ def posonly_with_kw(x, **kw):
     expect(broken.breaking.some(msg => msg.includes("C.__init__"))).toBe(true)
     expect(broken.breaking.some(msg => msg.includes("posonly_with_kw") && msg.includes("**kwargs"))).toBe(true)
 
-    // P2-5: nested `if True: __all__.remove(...)` MUST fail closed!
     writeFiles(dir, {
       "python/src/exogent/__init__.py": `
 from .mod import C
@@ -1166,7 +1487,6 @@ export type Event =
     expect(widened.breaking).toEqual([])
     expect(widened.additive.some(msg => msg.includes("Event") && msg.includes("number"))).toBe(true)
 
-    // Update baseline with `| number`, then removing `number` MUST FAIL!
     expect(runCheckApiCompat({ repoRoot: dir, update: true }).ok).toBe(true)
     writeFiles(dir, {
       "src/index.ts": `
@@ -1207,7 +1527,6 @@ export const tricky = {
     expect(Object.hasOwn(props, "__proto__")).toBe(true)
     expect(Object.hasOwn(props, "")).toBe(true)
 
-    // Remove both computed methods — MUST FAIL for both!
     writeFiles(dir, {
       "src/index.ts": `
 export const tricky = {}
@@ -1448,20 +1767,20 @@ class Cfg:
 
     const tsRoot = init.surface.typescript["."]!
     expect(tsRoot.CallableWithProps?.signatures?.[0]).toMatchObject({ asyncMode: "async", minArgs: 1, maxArgs: 1 })
-    expect(tsRoot.CallableWithProps?.properties?.version).toMatchObject({ optional: false, type: "string" })
+    expect(tsRoot.CallableWithProps?.properties?.version).toMatchObject({ optional: false, readonly: false, type: "string" })
     expect(tsRoot.CallableWithProps?.properties?.reset?.signatures?.[0]).toMatchObject({ asyncMode: "sync", minArgs: 0, maxArgs: 0 })
     expect(tsRoot.HostAdapter?.properties?.probeQuota?.signatures?.[0]).toMatchObject({ asyncMode: "async", minArgs: 1, maxArgs: 1 })
     expect(tsRoot.Driver?.staticMethods?.fromJson?.signatures?.[0]).toMatchObject({ asyncMode: "sync", minArgs: 1, maxArgs: 1 })
     expect(tsRoot.Driver?.staticMethods?.ping?.signatures?.[0]).toMatchObject({ asyncMode: "async", minArgs: 0, maxArgs: 0 })
 
     const pyRoot = init.surface.python.exogent!
-    expect(pyRoot.probe_alias).toMatchObject({ kind: "async_function", isAsync: true, minPosArgs: 1, maxPosArgs: 3 })
-    expect(pyRoot.bound_probe).toMatchObject({ kind: "async_function", isAsync: true, minPosArgs: 0, maxPosArgs: 2 })
+    expect(pyRoot.probe_alias).toMatchObject({ kind: "async_function", execMode: "async", isAsync: true, minPosArgs: 1, maxPosArgs: 3 })
+    expect(pyRoot.bound_probe).toMatchObject({ kind: "async_function", execMode: "async", isAsync: true, minPosArgs: 0, maxPosArgs: 2 })
     expect(pyRoot.Cfg?.fields).toEqual({
       name: { optional: false },
       tags: { optional: true },
     })
-    expect(pyRoot.Cfg?.properties).toEqual(["label"])
+    expect(pyRoot.Cfg?.properties).toEqual({ label: { execMode: "sync" } })
 
     writeFiles(dir, {
       "src/index.ts": `

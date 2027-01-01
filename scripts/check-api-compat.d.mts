@@ -31,6 +31,7 @@ export interface TsConstructSignature {
 
 export interface TsPropertyDescriptor {
   optional: boolean
+  readonly: boolean
   type: string
   signatures?: TsCallSignature[]
 }
@@ -54,6 +55,8 @@ export interface TsSymbolRecord {
   type?: string
 }
 
+export type PyExecMode = "sync" | "async" | "generator" | "async_generator"
+
 export interface PyParamDescriptor {
   name: string
   kind: "posonly" | "pos_or_kw" | "kwonly"
@@ -61,6 +64,7 @@ export interface PyParamDescriptor {
 }
 
 export interface PyFunctionSignature {
+  execMode: PyExecMode
   isAsync: boolean
   params: PyParamDescriptor[]
   minPosArgs: number
@@ -75,8 +79,13 @@ export interface PyFieldDescriptor {
   optional: boolean
 }
 
+export interface PyPropertyDescriptor {
+  execMode: PyExecMode
+}
+
 export interface PySymbolRecord {
   kind: "function" | "async_function" | "class" | "variable"
+  execMode?: PyExecMode
   isAsync?: boolean
   params?: PyParamDescriptor[]
   minPosArgs?: number
@@ -90,7 +99,7 @@ export interface PySymbolRecord {
   constructor?: PyFunctionSignature | Function
   methods?: Record<string, PyFunctionSignature>
   fields?: Record<string, PyFieldDescriptor>
-  properties?: string[]
+  properties?: Record<string, PyPropertyDescriptor>
   members?: string[]
   unionMembers?: string[]
 }

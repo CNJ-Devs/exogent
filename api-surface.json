@@ -96,6 +96,7 @@
             "code",
             "retryable"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -119,6 +120,7 @@
         "methods": {
           "as_dict": {
             "acceptedArgs": [],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -156,6 +158,7 @@
             "candidate",
             "config"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -176,16 +179,64 @@
           "requiredKwOnlyArgs": []
         },
         "kind": "class",
-        "methods": {},
-        "properties": [
-          "binding",
-          "capabilities",
-          "descriptor",
-          "handle",
-          "identity",
-          "process",
-          "route"
-        ]
+        "methods": {
+          "__aenter__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aexit__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": true,
+            "isAsync": true,
+            "maxPosArgs": null,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aiter__": {
+            "acceptedArgs": [],
+            "execMode": "async_generator",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          }
+        },
+        "properties": {
+          "binding": {
+            "execMode": "sync"
+          },
+          "capabilities": {
+            "execMode": "sync"
+          },
+          "descriptor": {
+            "execMode": "sync"
+          },
+          "handle": {
+            "execMode": "sync"
+          },
+          "identity": {
+            "execMode": "sync"
+          },
+          "process": {
+            "execMode": "sync"
+          },
+          "route": {
+            "execMode": "sync"
+          }
+        }
       },
       "SessionDescriptor": {
         "fields": {
@@ -301,6 +352,7 @@
           "acceptedArgs": [
             "capability"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -316,7 +368,19 @@
           "requiredKwOnlyArgs": []
         },
         "kind": "class",
-        "methods": {}
+        "methods": {
+          "as_dict": {
+            "acceptedArgs": [],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          }
+        }
       },
       "UsageMetrics": {
         "fields": {
@@ -348,6 +412,7 @@
           "capabilities",
           "request"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -372,6 +437,7 @@
         "acceptedArgs": [
           "pid"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -391,6 +457,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -408,6 +475,7 @@
       },
       "clear_cli_help_cache": {
         "acceptedArgs": [],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -422,6 +490,7 @@
           "observed",
           "saved"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -449,6 +518,7 @@
           "managed",
           "positionals"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -483,6 +553,7 @@
         "acceptedArgs": [
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -500,6 +571,7 @@
       },
       "create_adapter_registry": {
         "acceptedArgs": [],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -513,6 +585,7 @@
         "acceptedArgs": [
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -532,6 +605,7 @@
         "acceptedArgs": [
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -553,6 +627,7 @@
           "isolation",
           "profile"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -583,6 +658,7 @@
           "adapter_or_kind",
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -608,6 +684,7 @@
           "adapter_or_kind",
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -633,6 +710,7 @@
           "args",
           "flags"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -657,6 +735,7 @@
         "acceptedArgs": [
           "record"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -677,6 +756,7 @@
           "name",
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -701,6 +781,7 @@
         "acceptedArgs": [
           "kind"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -721,6 +802,7 @@
           "pid",
           "started_at"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -747,6 +829,7 @@
           "options",
           "profile"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -777,6 +860,7 @@
           "entry",
           "options"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -801,6 +885,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -820,6 +905,7 @@
         "acceptedArgs": [
           "stdout"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -839,6 +925,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -859,6 +946,7 @@
           "adapter_or_kind",
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -885,6 +973,7 @@
           "config",
           "env_overrides"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -919,6 +1008,7 @@
           "help_args",
           "timeout_ms"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -964,6 +1054,7 @@
           "pid",
           "started_at"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -990,6 +1081,7 @@
           "options",
           "profile"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -1019,6 +1111,7 @@
         "acceptedArgs": [
           "record"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1038,6 +1131,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1059,6 +1153,7 @@
           "cwd",
           "env"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1090,6 +1185,7 @@
           "per_call",
           "profile"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1120,6 +1216,7 @@
           "spec",
           "transport"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -1145,6 +1242,7 @@
           "child",
           "grace_ms"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -1169,6 +1267,7 @@
         "acceptedArgs": [
           "text"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1188,6 +1287,7 @@
         "acceptedArgs": [
           "text"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1207,6 +1307,7 @@
         "acceptedArgs": [
           "output"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1229,6 +1330,7 @@
           "signal",
           "timeout_ms"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -1266,6 +1368,7 @@
           "acceptedArgs": [
             "session"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -1287,6 +1390,7 @@
               "frame",
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1310,6 +1414,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1324,8 +1429,34 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "dispatch": {
+            "acceptedArgs": [
+              "frame",
+              "turn"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "turn"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "frame"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "initialize": {
             "acceptedArgs": [],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1340,6 +1471,7 @@
               "params",
               "turn"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1364,10 +1496,36 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "notify": {
+            "acceptedArgs": [
+              "method",
+              "params"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "method"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "params"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "open": {
             "acceptedArgs": [
               "ephemeral"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1382,10 +1540,55 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "receive": {
+            "acceptedArgs": [
+              "frame"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "frame"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
+          "request": {
+            "acceptedArgs": [
+              "method",
+              "params"
+            ],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "method"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "params"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "request_error": {
             "acceptedArgs": [
               "reason"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1400,10 +1603,59 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "shutdown": {
+            "acceptedArgs": [],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "start_request": {
+            "acceptedArgs": [
+              "callback",
+              "method",
+              "params",
+              "timeout_ms"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 4,
+            "minPosArgs": 4,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "method"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "params"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "callback"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "timeout_ms"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "submit": {
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1453,6 +1705,7 @@
             "acceptedArgs": [
               "context"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1473,6 +1726,7 @@
               "profile",
               "session_id"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1502,6 +1756,7 @@
               "options",
               "profile"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1525,6 +1780,7 @@
             "acceptedArgs": [
               "record"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1544,6 +1800,7 @@
               "options",
               "profile"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1567,6 +1824,7 @@
             "acceptedArgs": [
               "config"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1586,6 +1844,7 @@
               "options",
               "profile"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1610,6 +1869,7 @@
               "record",
               "sink"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1634,6 +1894,7 @@
               "env",
               "profile"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1654,12 +1915,15 @@
             "requiredKwOnlyArgs": []
           }
         },
-        "properties": [
-          "capabilities"
-        ]
+        "properties": {
+          "capabilities": {
+            "execMode": "sync"
+          }
+        }
       },
       "create_adapter_registry": {
         "acceptedArgs": [],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1673,6 +1937,7 @@
         "acceptedArgs": [
           "kind"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1694,6 +1959,7 @@
           "options",
           "profile"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -1723,6 +1989,7 @@
         "acceptedArgs": [
           "lines"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1742,6 +2009,7 @@
         "acceptedArgs": [
           "lines"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1761,6 +2029,7 @@
         "acceptedArgs": [
           "lines"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1781,6 +2050,7 @@
           "adapter_or_kind",
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -1807,6 +2077,7 @@
           "options",
           "profile"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -1839,6 +2110,7 @@
           "acceptedArgs": [
             "session"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -1860,6 +2132,7 @@
               "args",
               "files"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1883,6 +2156,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1899,6 +2173,7 @@
           },
           "initialize": {
             "acceptedArgs": [],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1911,6 +2186,7 @@
             "acceptedArgs": [
               "frame"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1927,6 +2203,7 @@
           },
           "shutdown": {
             "acceptedArgs": [],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -1940,6 +2217,7 @@
               "text",
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1963,6 +2241,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -1986,6 +2265,7 @@
           "acceptedArgs": [
             "session"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -2007,6 +2287,7 @@
               "frame",
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -2030,6 +2311,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -2049,6 +2331,7 @@
               "frame",
               "turn"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -2070,6 +2353,7 @@
           },
           "initialize": {
             "acceptedArgs": [],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -2084,6 +2368,7 @@
               "params",
               "turn"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -2108,10 +2393,36 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "notify": {
+            "acceptedArgs": [
+              "method",
+              "params"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "method"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "params"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "open": {
             "acceptedArgs": [
               "ephemeral"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -2126,11 +2437,123 @@
             ],
             "requiredKwOnlyArgs": []
           },
+          "receive": {
+            "acceptedArgs": [
+              "frame"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "frame"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
+          "request": {
+            "acceptedArgs": [
+              "method",
+              "params"
+            ],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "method"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "params"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
+          "request_error": {
+            "acceptedArgs": [
+              "reason"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "reason"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
+          "shutdown": {
+            "acceptedArgs": [],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "start_request": {
+            "acceptedArgs": [
+              "callback",
+              "method",
+              "params",
+              "timeout_ms"
+            ],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 4,
+            "minPosArgs": 4,
+            "params": [
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "method"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "params"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "callback"
+              },
+              {
+                "hasDefault": false,
+                "kind": "pos_or_kw",
+                "name": "timeout_ms"
+              }
+            ],
+            "requiredKwOnlyArgs": []
+          },
           "steer": {
             "acceptedArgs": [
               "text",
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -2154,6 +2577,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -2592,6 +3016,7 @@
       "CliEnvelopeReader": {
         "constructor": {
           "acceptedArgs": [],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -2606,6 +3031,7 @@
             "acceptedArgs": [
               "line"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -2621,9 +3047,11 @@
             "requiredKwOnlyArgs": []
           }
         },
-        "properties": [
-          "pending"
-        ]
+        "properties": {
+          "pending": {
+            "execMode": "sync"
+          }
+        }
       },
       "ExogentError": {
         "constructor": {
@@ -2631,6 +3059,7 @@
             "code",
             "retryable"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -2654,6 +3083,7 @@
         "methods": {
           "as_dict": {
             "acceptedArgs": [],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -2669,6 +3099,7 @@
           "acceptedArgs": [
             "capability"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -2684,13 +3115,26 @@
           "requiredKwOnlyArgs": []
         },
         "kind": "class",
-        "methods": {}
+        "methods": {
+          "as_dict": {
+            "acceptedArgs": [],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          }
+        }
       },
       "UnsupportedCapabilityError": {
         "constructor": {
           "acceptedArgs": [
             "capability"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -2706,13 +3150,26 @@
           "requiredKwOnlyArgs": []
         },
         "kind": "class",
-        "methods": {}
+        "methods": {
+          "as_dict": {
+            "acceptedArgs": [],
+            "execMode": "sync",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          }
+        }
       },
       "assert_capabilities": {
         "acceptedArgs": [
           "capabilities",
           "request"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2737,6 +3194,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2759,6 +3217,7 @@
           "managed",
           "positionals"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2793,6 +3252,7 @@
         "acceptedArgs": [
           "text"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2813,6 +3273,7 @@
           "args",
           "flags"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2838,6 +3299,7 @@
           "code",
           "retryable"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2860,6 +3322,7 @@
       },
       "first_non_null": {
         "acceptedArgs": [],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": true,
         "isAsync": false,
@@ -2871,6 +3334,7 @@
       },
       "first_string": {
         "acceptedArgs": [],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": true,
         "isAsync": false,
@@ -2885,6 +3349,7 @@
           "name",
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2909,6 +3374,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2928,6 +3394,7 @@
         "acceptedArgs": [
           "stdout"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2947,6 +3414,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2968,6 +3436,7 @@
           "per_call",
           "profile"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -2997,6 +3466,7 @@
         "acceptedArgs": [
           "args"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3014,6 +3484,7 @@
       },
       "untrusted_workspace": {
         "acceptedArgs": [],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3027,6 +3498,7 @@
         "acceptedArgs": [
           "output"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3049,6 +3521,7 @@
           "cwd",
           "kind"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3075,6 +3548,7 @@
           "isolation",
           "profile"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3105,6 +3579,7 @@
           "create",
           "root"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3132,6 +3607,7 @@
           "kind",
           "profile"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3168,6 +3644,7 @@
           "config",
           "env_overrides"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3199,6 +3676,7 @@
           "kind",
           "path"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3229,6 +3707,7 @@
           "config",
           "kind"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3255,6 +3734,7 @@
         "acceptedArgs": [
           "pid"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3275,6 +3755,7 @@
           "observed",
           "saved"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3300,6 +3781,7 @@
           "pid",
           "started_at"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3324,6 +3806,7 @@
         "acceptedArgs": [
           "value"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3344,6 +3827,7 @@
           "pid",
           "started_at"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3369,6 +3853,7 @@
           "spec",
           "transport"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -3394,6 +3879,7 @@
           "child",
           "grace_ms"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -3418,6 +3904,7 @@
         "acceptedArgs": [
           "child"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -3440,6 +3927,7 @@
           "signal",
           "timeout_ms"
         ],
+        "execMode": "async",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": true,
@@ -3478,6 +3966,7 @@
           "command",
           "env"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3508,6 +3997,7 @@
           "entry",
           "options"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3534,6 +4024,7 @@
         "acceptedArgs": [
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3553,6 +4044,7 @@
         "acceptedArgs": [
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3572,6 +4064,7 @@
         "acceptedArgs": [
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3592,6 +4085,7 @@
           "adapter_or_kind",
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3617,6 +4111,7 @@
           "adapter_or_kind",
           "config"
         ],
+        "execMode": "sync",
         "hasKwargs": false,
         "hasVarArgs": false,
         "isAsync": false,
@@ -3674,6 +4169,7 @@
             "candidates",
             "config"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -3700,10 +4196,44 @@
         },
         "kind": "class",
         "methods": {
+          "__aenter__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aexit__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": true,
+            "isAsync": true,
+            "maxPosArgs": null,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aiter__": {
+            "acceptedArgs": [],
+            "execMode": "async_generator",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
           "background": {
             "acceptedArgs": [
               "coroutine"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -3720,6 +4250,7 @@
           },
           "cancel": {
             "acceptedArgs": [],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -3730,6 +4261,7 @@
           },
           "close": {
             "acceptedArgs": [],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -3742,6 +4274,7 @@
             "acceptedArgs": [
               "reason"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -3760,6 +4293,7 @@
             "acceptedArgs": [
               "sid"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -3778,6 +4312,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -3796,6 +4331,7 @@
             "acceptedArgs": [
               "frame"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -3811,16 +4347,32 @@
             "requiredKwOnlyArgs": []
           }
         },
-        "properties": [
-          "binding",
-          "capabilities",
-          "descriptor",
-          "handle",
-          "identity",
-          "process",
-          "route",
-          "steer"
-        ]
+        "properties": {
+          "binding": {
+            "execMode": "sync"
+          },
+          "capabilities": {
+            "execMode": "sync"
+          },
+          "descriptor": {
+            "execMode": "sync"
+          },
+          "handle": {
+            "execMode": "sync"
+          },
+          "identity": {
+            "execMode": "sync"
+          },
+          "process": {
+            "execMode": "sync"
+          },
+          "route": {
+            "execMode": "sync"
+          },
+          "steer": {
+            "execMode": "sync"
+          }
+        }
       },
       "OneshotSession": {
         "constructor": {
@@ -3829,6 +4381,7 @@
             "candidate",
             "config"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -3855,8 +4408,42 @@
         },
         "kind": "class",
         "methods": {
+          "__aenter__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aexit__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": true,
+            "isAsync": true,
+            "maxPosArgs": null,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aiter__": {
+            "acceptedArgs": [],
+            "execMode": "async_generator",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
           "close": {
             "acceptedArgs": [],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -3869,6 +4456,7 @@
             "acceptedArgs": [
               "turn"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -3884,15 +4472,29 @@
             "requiredKwOnlyArgs": []
           }
         },
-        "properties": [
-          "binding",
-          "capabilities",
-          "descriptor",
-          "handle",
-          "identity",
-          "process",
-          "route"
-        ]
+        "properties": {
+          "binding": {
+            "execMode": "sync"
+          },
+          "capabilities": {
+            "execMode": "sync"
+          },
+          "descriptor": {
+            "execMode": "sync"
+          },
+          "handle": {
+            "execMode": "sync"
+          },
+          "identity": {
+            "execMode": "sync"
+          },
+          "process": {
+            "execMode": "sync"
+          },
+          "route": {
+            "execMode": "sync"
+          }
+        }
       },
       "Session": {
         "constructor": {
@@ -3900,6 +4502,7 @@
             "candidate",
             "config"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -3920,16 +4523,64 @@
           "requiredKwOnlyArgs": []
         },
         "kind": "class",
-        "methods": {},
-        "properties": [
-          "binding",
-          "capabilities",
-          "descriptor",
-          "handle",
-          "identity",
-          "process",
-          "route"
-        ]
+        "methods": {
+          "__aenter__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aexit__": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": true,
+            "isAsync": true,
+            "maxPosArgs": null,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
+          "__aiter__": {
+            "acceptedArgs": [],
+            "execMode": "async_generator",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          }
+        },
+        "properties": {
+          "binding": {
+            "execMode": "sync"
+          },
+          "capabilities": {
+            "execMode": "sync"
+          },
+          "descriptor": {
+            "execMode": "sync"
+          },
+          "handle": {
+            "execMode": "sync"
+          },
+          "identity": {
+            "execMode": "sync"
+          },
+          "process": {
+            "execMode": "sync"
+          },
+          "route": {
+            "execMode": "sync"
+          }
+        }
       },
       "Turn": {
         "constructor": {
@@ -3937,6 +4588,7 @@
             "session",
             "submission"
           ],
+          "execMode": "sync",
           "hasKwargs": false,
           "hasVarArgs": false,
           "isAsync": false,
@@ -3960,6 +4612,7 @@
         "methods": {
           "complete": {
             "acceptedArgs": [],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -3973,6 +4626,7 @@
               "code",
               "ms"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -3996,6 +4650,7 @@
             "acceptedArgs": [
               "text"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -4014,6 +4669,7 @@
             "acceptedArgs": [
               "event"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -4032,6 +4688,7 @@
             "acceptedArgs": [
               "reason"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -4052,6 +4709,7 @@
               "message",
               "name"
             ],
+            "execMode": "async",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": true,
@@ -4080,6 +4738,7 @@
             "acceptedArgs": [
               "message"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -4096,6 +4755,7 @@
           },
           "revoke": {
             "acceptedArgs": [],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -4110,6 +4770,7 @@
               "name",
               "phase"
             ],
+            "execMode": "sync",
             "hasKwargs": false,
             "hasVarArgs": false,
             "isAsync": false,
@@ -4147,66 +4808,82 @@
         "properties": {
           "antigravityCommand": {
             "optional": true,
+            "readonly": false,
             "type": "\"chat\" | \"print\""
           },
           "command": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "commandArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "effort": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "env": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "ephemeral": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "extraArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "healthcheckArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "model": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "outputFormat": {
             "optional": true,
+            "readonly": false,
             "type": "\"json\" | \"stream-json\""
           },
           "resumeArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "runArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "sandbox": {
             "optional": true,
+            "readonly": false,
             "type": "SandboxMode"
           },
           "signInArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "singletonFlags": {
             "optional": true,
+            "readonly": false,
             "type": "readonly SingletonFlag[]"
           },
           "supportedEfforts": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           }
         }
@@ -4217,18 +4894,22 @@
         "properties": {
           "cliHelp": {
             "optional": true,
+            "readonly": false,
             "type": "string | undefined"
           },
           "cwd": {
             "optional": true,
+            "readonly": false,
             "type": "string | undefined"
           },
           "probeEnv": {
             "optional": true,
+            "readonly": false,
             "type": "ProcessEnv | undefined"
           },
           "skipCliProbe": {
             "optional": true,
+            "readonly": false,
             "type": "boolean | undefined"
           }
         }
@@ -4239,6 +4920,7 @@
         "properties": {
           "addUsage": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4259,6 +4941,7 @@
           },
           "delta": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4279,6 +4962,7 @@
           },
           "fail": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4299,6 +4983,7 @@
           },
           "message": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4324,6 +5009,7 @@
           },
           "progress": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4344,6 +5030,7 @@
           },
           "resultPart": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4364,6 +5051,7 @@
           },
           "tool": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4400,10 +5088,12 @@
         "properties": {
           "args": {
             "optional": false,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "stdin": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -4414,42 +5104,52 @@
         "properties": {
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "effort": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
             "optional": true,
+            "readonly": false,
             "type": "IsolatedAppConfig"
           },
           "model": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "options": {
             "optional": false,
+            "readonly": false,
             "type": "SessionOptions"
           },
           "profile": {
             "optional": false,
+            "readonly": false,
             "type": "AdapterProfile"
           },
           "sandbox": {
             "optional": true,
+            "readonly": false,
             "type": "SandboxMode"
           },
           "sessionId": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "spawnTransport": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4475,6 +5175,7 @@
           },
           "timeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           }
         }
@@ -4485,22 +5186,27 @@
         "properties": {
           "default": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "efforts": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "id": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "label": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "provider": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -4511,14 +5217,17 @@
         "properties": {
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
             "optional": true,
+            "readonly": false,
             "type": "IsolatedAppConfig"
           },
           "onProbe": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4539,6 +5248,7 @@
           },
           "spawnTransport": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4570,22 +5280,27 @@
         "properties": {
           "available": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "message": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "quotaSummary": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "status": {
             "optional": false,
+            "readonly": false,
             "type": "\"ready\" | \"needs_auth\" | \"unavailable\""
           },
           "version": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -4596,26 +5311,32 @@
         "properties": {
           "exitCode": {
             "optional": false,
+            "readonly": false,
             "type": "number | null"
           },
           "payload": {
             "optional": true,
+            "readonly": false,
             "type": "Record<string, unknown>"
           },
           "phase": {
             "optional": false,
+            "readonly": false,
             "type": "\"version\" | \"auth\" | \"models\""
           },
           "stderr": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "stdout": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "stopped": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           }
         }
@@ -4626,58 +5347,72 @@
         "properties": {
           "cliHelp": {
             "optional": true,
+            "readonly": false,
             "type": "string | undefined"
           },
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "effort": {
             "optional": false,
+            "readonly": false,
             "type": "string | undefined"
           },
           "ephemeral": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "isolated": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "mcpServers": {
             "optional": false,
+            "readonly": false,
             "type": "readonly AttachMcpServerSpec[]"
           },
           "model": {
             "optional": false,
+            "readonly": false,
             "type": "string | undefined"
           },
           "probeEnv": {
             "optional": true,
+            "readonly": false,
             "type": "ProcessEnv | undefined"
           },
           "profile": {
             "optional": false,
+            "readonly": false,
             "type": "AdapterProfile"
           },
           "sandbox": {
             "optional": false,
+            "readonly": false,
             "type": "SandboxMode"
           },
           "sessionId": {
             "optional": false,
+            "readonly": false,
             "type": "string | undefined"
           },
           "skipCliProbe": {
             "optional": true,
+            "readonly": false,
             "type": "boolean | undefined"
           },
           "turn": {
             "optional": false,
+            "readonly": false,
             "type": "TurnInput"
           },
           "writeJson": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4709,14 +5444,17 @@
         "properties": {
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
             "optional": true,
+            "readonly": false,
             "type": "IsolatedAppConfig"
           },
           "spawnTransport": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4748,14 +5486,17 @@
         "properties": {
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
             "optional": true,
+            "readonly": false,
             "type": "IsolatedAppConfig"
           },
           "spawnTransport": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4781,6 +5522,7 @@
           },
           "timeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           }
         }
@@ -4791,14 +5533,17 @@
         "properties": {
           "models": {
             "optional": false,
+            "readonly": false,
             "type": "readonly DiscoveredModel[]"
           },
           "reason": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "supported": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           }
         }
@@ -4809,10 +5554,12 @@
         "properties": {
           "acceptsPlainText": {
             "optional": true,
+            "readonly": true,
             "type": "boolean"
           },
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4833,10 +5580,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4867,6 +5616,7 @@
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -4892,10 +5642,12 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "isReconnectNotice": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4916,10 +5668,12 @@
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -4945,6 +5699,7 @@
           },
           "preflight": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -4965,6 +5720,7 @@
           },
           "probeQuota": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -4990,6 +5746,7 @@
           },
           "readEvent": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5015,6 +5772,7 @@
           },
           "resolveCommand": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5040,6 +5798,7 @@
           },
           "supportsMcp": {
             "optional": true,
+            "readonly": true,
             "type": "boolean"
           }
         }
@@ -5050,10 +5809,12 @@
         "properties": {
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "profile": {
             "optional": true,
+            "readonly": false,
             "type": "AdapterProfile"
           }
         }
@@ -5071,10 +5832,12 @@
             "properties": {
               "error": {
                 "optional": false,
+                "readonly": false,
                 "type": "ExogentError"
               },
               "ok": {
                 "optional": false,
+                "readonly": false,
                 "type": "false"
               }
             }
@@ -5083,6 +5846,7 @@
             "properties": {
               "ok": {
                 "optional": false,
+                "readonly": false,
                 "type": "true"
               }
             }
@@ -5095,22 +5859,27 @@
         "properties": {
           "cacheNonZero": {
             "optional": true,
+            "readonly": false,
             "type": "boolean | undefined"
           },
           "commandArgs": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[] | undefined"
           },
           "cwd": {
             "optional": true,
+            "readonly": false,
             "type": "string | undefined"
           },
           "env": {
             "optional": true,
+            "readonly": false,
             "type": "ProcessEnv | undefined"
           },
           "timeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number | undefined"
           }
         }
@@ -5121,10 +5890,12 @@
         "properties": {
           "commandPath": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "text": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -5135,14 +5906,17 @@
         "properties": {
           "balance": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "hasCredits": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "unlimited": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           }
         }
@@ -5163,34 +5937,42 @@
         "properties": {
           "cliHelp": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "days": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
             "optional": true,
+            "readonly": false,
             "type": "IsolatedAppConfig"
           },
           "probeEnv": {
             "optional": true,
+            "readonly": false,
             "type": "ProcessEnv"
           },
           "signal": {
             "optional": true,
+            "readonly": false,
             "type": "AbortSignal"
           },
           "skipCliProbe": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "spawnTransport": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5216,6 +5998,7 @@
           },
           "timeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           }
         }
@@ -5226,46 +6009,57 @@
         "properties": {
           "adapter": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "checkedAt": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "credits": {
             "optional": true,
+            "readonly": false,
             "type": "QuotaCredits"
           },
           "error": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "exhausted": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "kind": {
             "optional": false,
+            "readonly": false,
             "type": "QuotaProbeKind"
           },
           "note": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "plan": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "status": {
             "optional": false,
+            "readonly": false,
             "type": "QuotaProbeStatus"
           },
           "usageStats": {
             "optional": true,
+            "readonly": false,
             "type": "QuotaUsageStats"
           },
           "windows": {
             "optional": false,
+            "readonly": false,
             "type": "readonly QuotaWindow[]"
           }
         }
@@ -5287,26 +6081,32 @@
         "properties": {
           "costUsd": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "id": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "provider": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "steps": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "tokens": {
             "optional": true,
+            "readonly": false,
             "type": "QuotaUsageTokens"
           },
           "variant": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -5317,42 +6117,52 @@
         "properties": {
           "activeDays": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "costUsd": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "from": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "models": {
             "optional": true,
+            "readonly": false,
             "type": "readonly QuotaUsageModel[]"
           },
           "periodDays": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "prompts": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "sessions": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "steps": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "to": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "tokens": {
             "optional": true,
+            "readonly": false,
             "type": "QuotaUsageTokens"
           }
         }
@@ -5363,26 +6173,32 @@
         "properties": {
           "cacheRead": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "cacheWrite": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "input": {
             "optional": false,
+            "readonly": false,
             "type": "number"
           },
           "output": {
             "optional": false,
+            "readonly": false,
             "type": "number"
           },
           "reasoning": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "total": {
             "optional": false,
+            "readonly": false,
             "type": "number"
           }
         }
@@ -5393,30 +6209,37 @@
         "properties": {
           "group": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "id": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "label": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "remainingPercent": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "resetsAt": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "usedPercent": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "window": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -5436,6 +6259,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5456,10 +6280,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5485,14 +6311,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5518,6 +6347,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5543,6 +6373,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5574,6 +6405,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5594,10 +6426,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5623,14 +6457,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5656,6 +6493,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5681,6 +6519,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5706,6 +6545,7 @@
           },
           "supportsMcp": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           }
         }
@@ -5730,6 +6570,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5750,10 +6591,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5779,10 +6622,12 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "isReconnectNotice": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5803,10 +6648,12 @@
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5832,6 +6679,7 @@
           },
           "preflight": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5852,6 +6700,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -5877,6 +6726,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -5902,6 +6752,7 @@
           },
           "supportsMcp": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           }
         }
@@ -5986,6 +6837,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6006,10 +6858,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6040,6 +6894,7 @@
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6065,14 +6920,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6098,6 +6956,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6123,6 +6982,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6148,6 +7008,7 @@
           },
           "resolveCommand": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6179,10 +7040,12 @@
         "properties": {
           "acceptsPlainText": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           },
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6203,10 +7066,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6237,6 +7102,7 @@
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6262,14 +7128,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6295,6 +7164,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6320,6 +7190,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6446,6 +7317,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6466,10 +7338,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6495,14 +7369,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6528,6 +7405,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6553,6 +7431,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6801,6 +7680,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -6821,10 +7701,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6850,14 +7732,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6883,6 +7768,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -6908,6 +7794,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7011,6 +7898,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7031,10 +7919,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7060,14 +7950,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7093,6 +7986,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7118,6 +8012,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7143,6 +8038,7 @@
           },
           "supportsMcp": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           }
         }
@@ -7210,6 +8106,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7230,10 +8127,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7259,10 +8158,12 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "isReconnectNotice": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7283,10 +8184,12 @@
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7312,6 +8215,7 @@
           },
           "preflight": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7332,6 +8236,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7357,6 +8262,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7382,6 +8288,7 @@
           },
           "supportsMcp": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           }
         }
@@ -7439,6 +8346,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7459,10 +8367,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7493,6 +8403,7 @@
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7518,14 +8429,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7551,6 +8465,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7576,6 +8491,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7601,6 +8517,7 @@
           },
           "resolveCommand": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7729,10 +8646,12 @@
         "properties": {
           "acceptsPlainText": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           },
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7753,10 +8672,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7787,6 +8708,7 @@
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7812,14 +8734,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7845,6 +8770,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7870,6 +8796,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7903,6 +8830,7 @@
         "properties": {
           "buildInvocation": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -7923,10 +8851,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7952,14 +8882,17 @@
           },
           "command": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "kind": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "listModels": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -7985,6 +8918,7 @@
           },
           "probeQuota": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -8010,6 +8944,7 @@
           },
           "readEvent": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -8093,34 +9028,42 @@
         "properties": {
           "ephemeral": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "interactivePermission": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "midTurnSteer": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "nativeCancel": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "oneshot": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "outputSchema": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "session": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           },
           "supportedEfforts": {
             "optional": false,
+            "readonly": false,
             "type": "readonly string[]"
           }
         }
@@ -8143,14 +9086,17 @@
             "properties": {
               "error": {
                 "optional": false,
+                "readonly": false,
                 "type": "ExogentError"
               },
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"error\""
               }
             }
@@ -8159,14 +9105,17 @@
             "properties": {
               "delta": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"output_delta\""
               }
             }
@@ -8175,22 +9124,27 @@
             "properties": {
               "description": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "requestId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "toolName": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"permission_request\""
               }
             }
@@ -8199,14 +9153,17 @@
             "properties": {
               "message": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"progress\""
               }
             }
@@ -8215,26 +9172,32 @@
             "properties": {
               "detail": {
                 "optional": true,
+                "readonly": false,
                 "type": "string"
               },
               "phase": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"started\" | \"completed\" | \"failed\""
               },
               "toolCallId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "toolName": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"tool_event\""
               }
             }
@@ -8243,18 +9206,22 @@
             "properties": {
               "output": {
                 "optional": true,
+                "readonly": false,
                 "type": "string"
               },
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"turn_completed\""
               },
               "usage": {
                 "optional": true,
+                "readonly": false,
                 "type": "UsageMetrics"
               }
             }
@@ -8263,10 +9230,12 @@
             "properties": {
               "turnId": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"turn_started\""
               }
             }
@@ -8286,18 +9255,22 @@
             "properties": {
               "headers": {
                 "optional": true,
+                "readonly": false,
                 "type": "Record<string, string>"
               },
               "name": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"http\""
               },
               "url": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               }
             }
@@ -8306,22 +9279,27 @@
             "properties": {
               "args": {
                 "optional": true,
+                "readonly": false,
                 "type": "readonly string[]"
               },
               "command": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "env": {
                 "optional": true,
+                "readonly": false,
                 "type": "Record<string, string>"
               },
               "name": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "type": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"stdio\""
               }
             }
@@ -8343,14 +9321,17 @@
         "properties": {
           "code": {
             "optional": false,
+            "readonly": false,
             "type": "\"needs_auth\" | \"unsupported_capability\" | \"quota_exhausted\" | \"session_gone\" | \"permission_denied\" | \"model_unsupported\" | \"context_overflow\" | \"transient_network\" | \"process_failed\" | \"protocol_error\" | \"cancelled\""
           },
           "message": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "retryable": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           }
         }
@@ -8378,6 +9359,7 @@
         "properties": {
           "[Symbol.asyncIterator]": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -8392,6 +9374,7 @@
           },
           "cancel": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -8406,22 +9389,27 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "handle": {
             "optional": true,
+            "readonly": true,
             "type": "TransientHandle"
           },
           "identity": {
             "optional": true,
+            "readonly": true,
             "type": "SessionIdentity | undefined"
           },
           "process": {
             "optional": true,
+            "readonly": true,
             "type": "ProcessIdentity | undefined"
           },
           "sendTurn": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -8442,6 +9430,7 @@
           },
           "steer": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -8480,10 +9469,12 @@
         "properties": {
           "pid": {
             "optional": false,
+            "readonly": false,
             "type": "number"
           },
           "startedAt": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -8494,18 +9485,22 @@
         "properties": {
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "handle": {
             "optional": true,
+            "readonly": true,
             "type": "TransientHandle"
           },
           "identity": {
             "optional": true,
+            "readonly": true,
             "type": "SessionIdentity | undefined"
           },
           "process": {
             "optional": true,
+            "readonly": true,
             "type": "ProcessIdentity | undefined"
           }
         }
@@ -8516,14 +9511,17 @@
         "properties": {
           "agent": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "nativeSessionId": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "transport": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           }
         }
@@ -8534,14 +9532,17 @@
         "properties": {
           "attachMcpServers": {
             "optional": true,
+            "readonly": false,
             "type": "readonly AttachMcpServerSpec[]"
           },
           "executionMode": {
             "optional": false,
+            "readonly": false,
             "type": "\"oneshot\" | \"session\" | \"auto\""
           },
           "trustProfile": {
             "optional": false,
+            "readonly": false,
             "type": "\"host-workspace\" | \"external-sandbox\" | \"isolated-app\""
           }
         }
@@ -8552,26 +9553,32 @@
         "properties": {
           "adapter": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "mode": {
             "optional": false,
+            "readonly": false,
             "type": "\"oneshot\" | \"session\""
           },
           "pid": {
             "optional": false,
+            "readonly": false,
             "type": "number"
           },
           "sessionId": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "startedAt": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -8591,18 +9598,22 @@
         "properties": {
           "output": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "turnId": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "type": {
             "optional": false,
+            "readonly": false,
             "type": "\"turn_completed\""
           },
           "usage": {
             "optional": true,
+            "readonly": false,
             "type": "UsageMetrics"
           }
         }
@@ -8613,22 +9624,27 @@
         "properties": {
           "effort": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "ephemeral": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "outputSchema": {
             "optional": true,
+            "readonly": false,
             "type": "Record<string, JsonValue>"
           },
           "prompt": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "turnId": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -8639,26 +9655,32 @@
         "properties": {
           "cachedInputTokens": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "durationMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "inputTokens": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "outputTokens": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "reasoningTokens": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "ttftMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           }
         }
@@ -8695,18 +9717,22 @@
         "properties": {
           "agentEvent": {
             "optional": false,
+            "readonly": true,
             "type": "URL"
           },
           "session": {
             "optional": false,
+            "readonly": true,
             "type": "URL"
           },
           "sessionOptions": {
             "optional": false,
+            "readonly": true,
             "type": "URL"
           },
           "turn": {
             "optional": false,
+            "readonly": true,
             "type": "URL"
           }
         }
@@ -8728,30 +9754,37 @@
         "properties": {
           "effort": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "ephemeral": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "executionMode": {
             "optional": true,
+            "readonly": false,
             "type": "\"oneshot\" | \"session\" | \"auto\""
           },
           "interactivePermission": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "midTurnSteer": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "nativeCancel": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "outputSchema": {
             "optional": true,
+            "readonly": false,
             "type": "boolean | Record<string, JsonValue>"
           }
         }
@@ -8769,6 +9802,7 @@
         "methods": {
           "line": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -8791,6 +9825,7 @@
         "properties": {
           "pending": {
             "optional": false,
+            "readonly": true,
             "type": "boolean"
           }
         }
@@ -8801,14 +9836,17 @@
         "properties": {
           "envelope": {
             "optional": false,
+            "readonly": false,
             "type": "unknown"
           },
           "exitCode": {
             "optional": false,
+            "readonly": false,
             "type": "number | null"
           },
           "stderr": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -8826,10 +9864,12 @@
             "properties": {
               "error": {
                 "optional": false,
+                "readonly": false,
                 "type": "ExogentError"
               },
               "ok": {
                 "optional": false,
+                "readonly": false,
                 "type": "false"
               }
             }
@@ -8838,6 +9878,7 @@
             "properties": {
               "ok": {
                 "optional": false,
+                "readonly": false,
                 "type": "true"
               }
             }
@@ -8850,10 +9891,12 @@
         "properties": {
           "names": {
             "optional": false,
+            "readonly": false,
             "type": "readonly [string, ...string[]]"
           },
           "takesValue": {
             "optional": false,
+            "readonly": false,
             "type": "boolean"
           }
         }
@@ -8878,30 +9921,37 @@
         "properties": {
           "capability": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "cause": {
             "optional": true,
+            "readonly": false,
             "type": "unknown"
           },
           "code": {
             "optional": false,
+            "readonly": true,
             "type": "\"unsupported_capability\""
           },
           "message": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "name": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "retryable": {
             "optional": false,
+            "readonly": true,
             "type": "false"
           },
           "stack": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -9161,30 +10211,37 @@
         "properties": {
           "allowHostAuthFallback": {
             "optional": true,
+            "readonly": false,
             "type": "false"
           },
           "baseEnvKeys": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "disableGlobalMcp": {
             "optional": true,
+            "readonly": false,
             "type": "true"
           },
           "envAllowlist": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>>"
           },
           "isolatedKeychain": {
             "optional": true,
+            "readonly": false,
             "type": "true"
           },
           "profileDir": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -9195,10 +10252,12 @@
         "properties": {
           "env": {
             "optional": false,
+            "readonly": false,
             "type": "Record<string, string>"
           },
           "profileDir": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -9209,22 +10268,27 @@
         "properties": {
           "args": {
             "optional": false,
+            "readonly": false,
             "type": "string[]"
           },
           "command": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "env": {
             "optional": false,
+            "readonly": false,
             "type": "Record<string, string>"
           },
           "profileDir": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -9308,10 +10372,12 @@
             "properties": {
               "observedStartedAt": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "status": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"alive\""
               }
             }
@@ -9320,10 +10386,12 @@
             "properties": {
               "observedStartedAt": {
                 "optional": true,
+                "readonly": false,
                 "type": "never"
               },
               "status": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"exited\""
               }
             }
@@ -9332,10 +10400,12 @@
             "properties": {
               "observedStartedAt": {
                 "optional": true,
+                "readonly": false,
                 "type": "never"
               },
               "status": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"permission_denied\""
               }
             }
@@ -9344,10 +10414,12 @@
             "properties": {
               "observedStartedAt": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               },
               "status": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"reused_pid\""
               }
             }
@@ -9356,10 +10428,12 @@
             "properties": {
               "observedStartedAt": {
                 "optional": true,
+                "readonly": false,
                 "type": "string"
               },
               "status": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"unknown\""
               }
             }
@@ -9368,10 +10442,12 @@
             "properties": {
               "observedStartedAt": {
                 "optional": true,
+                "readonly": false,
                 "type": "never"
               },
               "status": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"zombie\""
               }
             }
@@ -9391,10 +10467,12 @@
             "properties": {
               "platform": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"darwin\""
               },
               "utc": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               }
             }
@@ -9403,14 +10481,17 @@
             "properties": {
               "bootId": {
                 "optional": true,
+                "readonly": false,
                 "type": "string"
               },
               "platform": {
                 "optional": false,
+                "readonly": false,
                 "type": "\"linux\""
               },
               "ticks": {
                 "optional": false,
+                "readonly": false,
                 "type": "string"
               }
             }
@@ -9423,22 +10504,27 @@
         "properties": {
           "args": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "clearEnv": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "command": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>>"
           }
         }
@@ -9475,10 +10561,12 @@
         "properties": {
           "signal": {
             "optional": true,
+            "readonly": false,
             "type": "AbortSignal"
           },
           "timeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           }
         }
@@ -9686,22 +10774,27 @@
         "properties": {
           "arch": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "distribution": {
             "optional": true,
+            "readonly": false,
             "type": "\"binary\" | \"npx\" | \"uvx\""
           },
           "libc": {
             "optional": true,
+            "readonly": false,
             "type": "\"glibc\" | \"musl\""
           },
           "platform": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "registryVersion": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -9712,26 +10805,32 @@
         "properties": {
           "acpBridge": {
             "optional": true,
+            "readonly": false,
             "type": "SessionLaunchSpec"
           },
           "clientCapabilities": {
             "optional": true,
+            "readonly": false,
             "type": "Record<string, JsonValue>"
           },
           "cwd": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "effort": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "envOverrides": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isTransportAvailable": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -9752,18 +10851,22 @@
           },
           "isolation": {
             "optional": true,
+            "readonly": false,
             "type": "IsolatedAppConfig"
           },
           "launch": {
             "optional": true,
+            "readonly": false,
             "type": "SessionLaunchSpec"
           },
           "model": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "onPermissionRequest": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "mixed",
@@ -9784,42 +10887,52 @@
           },
           "options": {
             "optional": false,
+            "readonly": false,
             "type": "SessionOptions"
           },
           "profile": {
             "optional": false,
+            "readonly": false,
             "type": "AdapterProfile"
           },
           "profileId": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "requestTimeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "requiredCapabilities": {
             "optional": true,
+            "readonly": false,
             "type": "Partial<Pick<AdapterCapabilities, \"interactivePermission\" | \"midTurnSteer\" | \"nativeCancel\" | \"outputSchema\" | \"ephemeral\">>"
           },
           "resume": {
             "optional": true,
+            "readonly": false,
             "type": "SessionBinding"
           },
           "sandbox": {
             "optional": true,
+            "readonly": false,
             "type": "SandboxMode"
           },
           "sessionId": {
             "optional": true,
+            "readonly": false,
             "type": "string"
           },
           "signal": {
             "optional": true,
+            "readonly": false,
             "type": "AbortSignal"
           },
           "spawnTransport": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -9845,10 +10958,12 @@
           },
           "timeoutMs": {
             "optional": true,
+            "readonly": false,
             "type": "number"
           },
           "transport": {
             "optional": true,
+            "readonly": false,
             "type": "SessionProtocol"
           }
         }
@@ -9868,34 +10983,42 @@
         "properties": {
           "adapter": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "description": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "method": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "params": {
             "optional": false,
+            "readonly": false,
             "type": "Readonly<Record<string, unknown>>"
           },
           "requestId": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "sessionId": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "toolName": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "turnId": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           }
         }
@@ -9927,22 +11050,27 @@
         "properties": {
           "agentId": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "scope": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "sessionId": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "source": {
             "optional": false,
+            "readonly": true,
             "type": "\"profile\" | \"launch\" | \"acpBridge\""
           },
           "transport": {
             "optional": false,
+            "readonly": true,
             "type": "SessionProtocol"
           }
         }
@@ -9953,14 +11081,17 @@
         "properties": {
           "args": {
             "optional": true,
+            "readonly": false,
             "type": "readonly string[]"
           },
           "command": {
             "optional": false,
+            "readonly": false,
             "type": "string"
           },
           "env": {
             "optional": true,
+            "readonly": false,
             "type": "Readonly<Record<string, string>>"
           }
         }
@@ -9981,22 +11112,27 @@
         "properties": {
           "ephemeral": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "interactivePermission": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "midTurnSteer": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "nativeCancel": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           },
           "outputSchema": {
             "optional": true,
+            "readonly": false,
             "type": "boolean"
           }
         }
@@ -10007,14 +11143,17 @@
         "properties": {
           "agentId": {
             "optional": false,
+            "readonly": true,
             "type": "string"
           },
           "source": {
             "optional": false,
+            "readonly": true,
             "type": "\"profile\" | \"launch\" | \"acpBridge\""
           },
           "transport": {
             "optional": false,
+            "readonly": true,
             "type": "SessionProtocol"
           }
         }
@@ -10025,6 +11164,7 @@
         "properties": {
           "[Symbol.asyncIterator]": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "sync",
@@ -10039,10 +11179,12 @@
           },
           "binding": {
             "optional": true,
+            "readonly": true,
             "type": "SessionBinding | undefined"
           },
           "cancel": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -10057,10 +11199,12 @@
           },
           "capabilities": {
             "optional": false,
+            "readonly": true,
             "type": "AdapterCapabilities"
           },
           "close": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -10075,22 +11219,27 @@
           },
           "handle": {
             "optional": true,
+            "readonly": true,
             "type": "TransientHandle"
           },
           "identity": {
             "optional": true,
+            "readonly": true,
             "type": "SessionIdentity | undefined"
           },
           "process": {
             "optional": true,
+            "readonly": true,
             "type": "ProcessIdentity | undefined"
           },
           "route": {
             "optional": true,
+            "readonly": true,
             "type": "SessionRoute"
           },
           "sendTurn": {
             "optional": false,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -10111,6 +11260,7 @@
           },
           "steer": {
             "optional": true,
+            "readonly": false,
             "signatures": [
               {
                 "asyncMode": "async",
@@ -10249,26 +11399,32 @@
         "properties": {
           "cliErrors": {
             "optional": false,
+            "readonly": false,
             "type": "{ input: JsonValue; code: \"needs_auth\" | \"unsupported_capability\" | \"quota_exhausted\" | \"session_gone\" | \"permission_denied\" | \"model_unsupported\" | \"context_overflow\" | \"transient_network\" | \"process_failed\" | \"protocol_error\" | \"cancelled\"; retryable: boolean; }[]"
           },
           "cliOutputs": {
             "optional": false,
+            "readonly": false,
             "type": "{ input: CliOutput; expected: \"needs_auth\" | \"ok\" | \"unsupported_capability\" | \"quota_exhausted\" | \"session_gone\" | \"permission_denied\" | \"model_unsupported\" | \"context_overflow\" | \"transient_network\" | \"process_failed\" | \"protocol_error\" | \"cancelled\"; }[]"
           },
           "events": {
             "optional": false,
+            "readonly": false,
             "type": "AgentEvent[]"
           },
           "session": {
             "optional": false,
+            "readonly": false,
             "type": "SessionDescriptor"
           },
           "sessionOptions": {
             "optional": false,
+            "readonly": false,
             "type": "SessionOptions"
           },
           "turn": {
             "optional": false,
+            "readonly": false,
             "type": "TurnInput"
           }
         }
