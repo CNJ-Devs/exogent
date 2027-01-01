@@ -1029,6 +1029,117 @@ def sync_helper(x):
     expect(broken.breaking.some(msg => msg.includes("sync_helper") && msg.includes("generator"))).toBe(true)
   })
 
+  it("P1-1 (R4): rejects Node 22 active blockers (node-addons: null, module-sync: null), empty array (node: []), and numeric condition keys ('0': null)", () => {
+    const cases: Array<{ name: string; entry: Record<string, unknown>; pattern: RegExp }> = [
+      {
+        name: "node-addons-null",
+        entry: { types: "./dist/cursor.d.ts", "node-addons": null, import: "./dist/cursor.js" },
+        pattern: /Node ESM runtime target/i,
+      },
+      {
+        name: "module-sync-null",
+        entry: { types: "./dist/cursor.d.ts", "module-sync": null, import: "./dist/cursor.js" },
+        pattern: /Node ESM runtime target/i,
+      },
+      {
+        name: "node-empty-array",
+        entry: { types: "./dist/cursor.d.ts", node: [], import: "./dist/cursor.js" },
+        pattern: /Node ESM runtime target/i,
+      },
+      {
+        name: "numeric-condition-key",
+        entry: { types: "./dist/cursor.d.ts", "0": null, import: "./dist/cursor.js" },
+        pattern: /numeric condition key/i,
+      },
+    ]
+
+    for (const tc of cases) {
+      const dir = makeTempRepo()
+      writeFiles(dir, {
+        "package.json": JSON.stringify({
+          name: tc.name,
+          type: "module",
+          exports: { "./cursor": tc.entry },
+        }),
+        "tsconfig.build.json": minimalTsConfig(),
+        "src/cursor.ts": "export const cursorAdapter = { kind: 'cursor' }\n",
+      })
+      expect(() => extractTsApiSurface(dir), tc.name).toThrow(tc.pattern)
+    }
+  })
+
+  it("P1-2 (R4) & P1-3 (R4): catches Python MRO method disabling (__aiter__ = None), missing receiver (__aenter__()), and uncallable @property getters (route(self, key))", () => {
+    const dir = makeTempRepo()
+    writeFiles(dir, {
+      "package.json": JSON.stringify({ name: "py-r4-pkg", type: "module" }),
+      "tsconfig.build.json": minimalTsConfig(),
+      "src/placeholder.ts": "export const ok = true\n",
+      "python/src/exogent/__init__.py": `
+from .session import OneshotSession, Session
+
+__all__ = ["OneshotSession", "Session"]
+`,
+      "python/src/exogent/session.py": `
+class Session:
+    def __init__(self, config):
+        self.config = config
+
+    @property
+    def route(self):
+        return {"transport": "acp"}
+
+    async def __aiter__(self):
+        yield {"type": "turn_started"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+class OneshotSession(Session):
+    pass
+`,
+    })
+
+    const init = runCheckApiCompat({ repoRoot: dir, update: true })
+    expect(init.ok).toBe(true)
+    expect(init.surface.python.exogent?.OneshotSession?.methods?.__aiter__?.execMode).toBe("async_generator")
+
+    // Reproduce all three R4 P1 mutations simultaneously:
+    // 1) OneshotSession disables inherited __aiter__ via `__aiter__ = None`
+    // 2) Session.__aenter__ drops receiver `self` -> `async def __aenter__()`
+    // 3) Session.route @property requires an extra arg -> `def route(self, key)`
+    writeFiles(dir, {
+      "python/src/exogent/session.py": `
+class Session:
+    def __init__(self, config):
+        self.config = config
+
+    @property
+    def route(self, key):
+        return {"transport": key}
+
+    async def __aiter__(self):
+        yield {"type": "turn_started"}
+
+    async def __aenter__():
+        return None
+
+    async def __aexit__(self, *exc):
+        return None
+
+class OneshotSession(Session):
+    __aiter__ = None
+`,
+    })
+    const broken = runCheckApiCompat({ repoRoot: dir })
+    expect(broken.ok).toBe(false)
+    expect(broken.breaking.some(msg => msg.includes("OneshotSession.__aiter__") && msg.includes("removed"))).toBe(true)
+    expect(broken.breaking.some(msg => msg.includes("Session.__aenter__") && msg.includes("receiver"))).toBe(true)
+    expect(broken.breaking.some(msg => msg.includes("Session.route") && msg.includes("attribute access"))).toBe(true)
+  })
+
   it("P1-1 (R1) & P1-2 (R2) & P2-7 (R2): catches direct and namespace type-only re-exports and handles self-referential namespaces without stack overflow", () => {
     const dir = makeTempRepo()
     writeFiles(dir, {

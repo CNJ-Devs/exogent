@@ -13,8 +13,8 @@ const VALID_PY_KINDS = new Set(["function", "async_function", "class", "variable
 const VALID_ASYNC_MODES = new Set(["sync", "async", "mixed"])
 const VALID_PY_EXEC_MODES = new Set(["sync", "async", "generator", "async_generator"])
 const VALID_PY_PARAM_KINDS = new Set(["posonly", "pos_or_kw", "kwonly"])
-const NODE_ESM_CONDITIONS = new Set(["node", "import", "default"])
-const TS_TYPES_CONDITIONS = new Set(["node", "import", "types", "default"])
+const NODE_ESM_CONDITIONS = new Set(["node", "node-addons", "import", "module-sync", "default"])
+const TS_TYPES_CONDITIONS = new Set(["node", "node-addons", "import", "module-sync", "types", "default"])
 
 const BUILTIN_NON_PLAIN_OBJECT_NAMES = new Set([
   "Array",
@@ -219,6 +219,39 @@ function validatePackageExportTargetSyntax(subpath, condPathStr, target) {
   }
 }
 
+function isArrayIndexKey(key) {
+  return /^(?:0|[1-9][0-9]*)$/.test(key) && Number(key) <= 0xfffffffe
+}
+
+function validateExportConditionTree(subpath, entry, ancestry = []) {
+  if (entry === null || typeof entry === "string") return
+  if (Array.isArray(entry)) {
+    for (const item of entry) {
+      validateExportConditionTree(subpath, item, ancestry)
+    }
+    return
+  }
+  if (isPlainObject(entry)) {
+    for (const key of Object.keys(entry)) {
+      if (isArrayIndexKey(key)) {
+        throw new Error(
+          `Export subpath "${subpath}" contains invalid numeric condition key "${key}" (ERR_INVALID_PACKAGE_CONFIG).`,
+        )
+      }
+      if (key.startsWith(".")) {
+        throw new Error(
+          `Export subpath "${subpath}" contains invalid subpath key "${key}" nested inside condition object (ERR_INVALID_PACKAGE_CONFIG).`,
+        )
+      }
+      validateExportConditionTree(subpath, entry[key], [...ancestry, key])
+    }
+    return
+  }
+  throw new Error(
+    `Export subpath "${subpath}" (${ancestry.join(".") || "root"}) has invalid export target type "${typeof entry}" (ERR_INVALID_PACKAGE_CONFIG).`,
+  )
+}
+
 /**
  * Collect all leaf string targets in an exports entry while preserving full enclosing condition ancestry.
  */
@@ -243,6 +276,7 @@ function collectExportLeafTargets(entry, out = [], ancestry = []) {
 
 /**
  * Simulate Node.js PACKAGE_TARGET_RESOLVE condition tree walking in exact key order.
+ * Empty arrays (or arrays with no valid matched target) resolve to null/blocked without falling through to later sibling keys.
  */
 function resolveExportConditionTree(entry, activeConditions, ancestry = []) {
   if (entry === null) {
@@ -252,13 +286,14 @@ function resolveExportConditionTree(entry, activeConditions, ancestry = []) {
     return { blocked: false, target: entry, path: ancestry.length > 0 ? ancestry : ["default"] }
   }
   if (Array.isArray(entry)) {
-    let sawBlocked = false
+    if (entry.length === 0) {
+      return { blocked: true, target: null, path: ancestry }
+    }
     for (const item of entry) {
       const res = resolveExportConditionTree(item, activeConditions, ancestry)
       if (res.target !== null) return res
-      if (res.blocked) sawBlocked = true
     }
-    return { blocked: sawBlocked, target: null, path: ancestry }
+    return { blocked: true, target: null, path: ancestry }
   }
   if (isPlainObject(entry)) {
     for (const key of Object.keys(entry)) {
@@ -268,7 +303,7 @@ function resolveExportConditionTree(entry, activeConditions, ancestry = []) {
     }
     return { blocked: false, target: null, path: ancestry }
   }
-  return { blocked: false, target: null, path: ancestry }
+  return { blocked: true, target: null, path: ancestry }
 }
 
 function mapExportTargetToSource(repoRoot, subpath, condPathKey, leafCondition, target, buildConfig) {
@@ -309,8 +344,15 @@ function resolveExportSubpaths(repoRoot, buildConfig) {
   } else if (isPlainObject(exportsField)) {
     const keys = Object.keys(exportsField)
     if (keys.length === 0) return []
-    const isSubpathMap = keys.every(k => k.startsWith("."))
-    exportsMap = isSubpathMap ? exportsField : { ".": exportsField }
+    const someSubpath = keys.some(k => k.startsWith("."))
+    const allSubpath = keys.every(k => k.startsWith("."))
+    if (someSubpath && !allSubpath) {
+      throw new Error(`package.json "exports" cannot mix subpath keys and condition keys (ERR_INVALID_PACKAGE_CONFIG).`)
+    }
+    if (!allSubpath && keys.some(isArrayIndexKey)) {
+      throw new Error(`package.json "exports" contains invalid numeric condition key (ERR_INVALID_PACKAGE_CONFIG).`)
+    }
+    exportsMap = allSubpath ? exportsField : { ".": exportsField }
   } else {
     return []
   }
@@ -320,8 +362,14 @@ function resolveExportSubpaths(repoRoot, buildConfig) {
   for (const subpath of subpaths) {
     const entry = exportsMap[subpath]
     if (entry === null || entry === undefined) continue
+    validateExportConditionTree(subpath, entry)
     const leaves = collectExportLeafTargets(entry)
-    if (leaves.length === 0) continue
+    if (leaves.length === 0) {
+      if (Array.isArray(entry) && entry.length === 0) {
+        throw new Error(`Export subpath "${subpath}" resolves to empty fallback array [] (ERR_PACKAGE_PATH_NOT_EXPORTED).`)
+      }
+      continue
+    }
 
     // Skip non-TS JSON exports (including wildcard .json exports like "./schemas/*.json").
     if (subpath.endsWith(".json") || leaves.every(t => t.target.endsWith(".json"))) {
@@ -1537,7 +1585,9 @@ def decorator_names(decorators):
 
 def is_property_accessor(decorators):
     for dec in decorators:
-        if isinstance(dec, ast.Name) and dec.id == "property":
+        if isinstance(dec, ast.Name) and dec.id in ("property", "cached_property"):
+            return "getter"
+        if isinstance(dec, ast.Attribute) and dec.attr == "cached_property":
             return "getter"
         if isinstance(dec, ast.Attribute) and dec.attr in ("setter", "deleter"):
             return dec.attr
@@ -1581,19 +1631,23 @@ def extract_function_sig(node, is_method=False):
     regular = list(node.args.args)
     defaults = list(node.args.defaults)
     pos_all = posonly + regular
+    has_varargs = node.args.vararg is not None
+    missing_receiver = False
 
-    if is_method and not is_static and pos_all:
-        if posonly:
-            posonly = posonly[1:]
-        else:
-            regular = regular[1:]
-        pos_all = posonly + regular
+    if is_method and not is_static:
+        if pos_all:
+            if posonly:
+                posonly = posonly[1:]
+            else:
+                regular = regular[1:]
+            pos_all = posonly + regular
+        elif not has_varargs:
+            missing_receiver = True
 
     total_pos = len(pos_all)
     num_defaults = min(len(defaults), total_pos)
     first_default_idx = total_pos - num_defaults
     min_pos = first_default_idx
-    has_varargs = node.args.vararg is not None
     max_pos = None if has_varargs else total_pos
 
     params = []
@@ -1613,7 +1667,7 @@ def extract_function_sig(node, is_method=False):
 
     accepted = sorted(set([a.arg for a in regular] + [a.arg for a in node.args.kwonlyargs]))
     exec_mode = classify_python_exec_mode(node)
-    return {
+    record = {
         "execMode": exec_mode,
         "isAsync": exec_mode == "async",
         "params": params,
@@ -1624,6 +1678,9 @@ def extract_function_sig(node, is_method=False):
         "hasVarArgs": has_varargs,
         "hasKwargs": node.args.kwarg is not None,
     }
+    if missing_receiver:
+        record["missingReceiver"] = True
+    return record
 
 
 def is_typed_dict_total_false(node):
@@ -1992,24 +2049,17 @@ def main():
     def extract_class_record(mod_name, path, cls_node):
         mro, is_td, is_dc, has_unknown_base = compute_c3_mro(mod_name, path, cls_node)
 
-        # Resolve __init__ using exact C3 MRO order (FIRST class in MRO defining __init__ wins!).
-        init_node = None
-        for _, _, _, m_node in mro:
-            for stmt in m_node.body:
-                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__":
-                    init_node = stmt
-                    break
-            if init_node is not None:
-                break
-
         own_has_init = any(
-            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__"
+            (isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__")
+            or (isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__init__" for t in stmt.targets))
             for stmt in cls_node.body
         )
         if has_unknown_base and not own_has_init and len(cls_node.bases) > 1:
             raise RuntimeError(f"{mod_name}.{cls_node.name}: cannot statically determine __init__ MRO across unknown external base class")
 
-        # Merge methods (including public __dunder__ protocols), fields, and @property descriptors along reversed C3 MRO.
+        # Merge __init__, methods (including public __dunder__ protocols), fields, and @property descriptors
+        # along reversed C3 MRO (least-derived to most-derived), applying class-namespace shadowing!
+        init_sig = None
         methods = {}
         fields = {}
         properties = {}
@@ -2018,6 +2068,12 @@ def main():
             for stmt in m_node.body:
                 if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
                     name = stmt.target.id
+                    if stmt.value is not None:
+                        if name == "__init__":
+                            init_sig = extract_function_sig(stmt.value, is_method=True) if isinstance(stmt.value, ast.Lambda) else None
+                        else:
+                            methods.pop(name, None)
+                            properties.pop(name, None)
                     if name.startswith("_"):
                         continue
                     if is_dc and is_classvar_annotation(stmt.annotation):
@@ -2029,16 +2085,63 @@ def main():
                     else:
                         optional = stmt.value is not None
                     fields[name] = {"optional": optional}
+                elif isinstance(stmt, ast.Assign):
+                    for target in stmt.targets:
+                        if not isinstance(target, ast.Name):
+                            continue
+                        name = target.id
+                        val = stmt.value
+                        if name == "__init__":
+                            if isinstance(val, ast.Lambda):
+                                init_sig = extract_function_sig(val, is_method=True)
+                            elif isinstance(val, ast.Name) and val.id in methods:
+                                init_sig = methods[val.id]
+                            else:
+                                init_sig = None
+                            continue
+                        if isinstance(val, ast.Lambda) and is_public_python_method(name):
+                            methods[name] = extract_function_sig(val, is_method=True)
+                            properties.pop(name, None)
+                        elif isinstance(val, ast.Name) and val.id in methods and is_public_python_method(name):
+                            methods[name] = methods[val.id]
+                            properties.pop(name, None)
+                        elif isinstance(val, ast.Name) and val.id in properties and not name.startswith("_"):
+                            properties[name] = properties[val.id]
+                            methods.pop(name, None)
+                        else:
+                            # Non-callable assignment (e.g. __aiter__ = None) shadows and disables inherited methods/properties.
+                            methods.pop(name, None)
+                            properties.pop(name, None)
+                elif isinstance(stmt, ast.Delete):
+                    for target in stmt.targets:
+                        if isinstance(target, ast.Name):
+                            if target.id == "__init__":
+                                init_sig = None
+                            methods.pop(target.id, None)
+                            properties.pop(target.id, None)
                 elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if stmt.name == "__init__":
+                        init_sig = extract_function_sig(stmt, is_method=True)
+                        continue
                     prop_kind = is_property_accessor(stmt.decorator_list)
                     if prop_kind == "getter":
                         if not stmt.name.startswith("_"):
-                            properties[stmt.name] = {"execMode": classify_python_exec_mode(stmt)}
+                            getter_sig = extract_function_sig(stmt, is_method=True)
+                            prop_desc = {"execMode": getter_sig["execMode"]}
+                            if (
+                                getter_sig.get("missingReceiver")
+                                or getter_sig["minPosArgs"] > 0
+                                or len(getter_sig["requiredKwOnlyArgs"]) > 0
+                            ):
+                                prop_desc["invalidGetter"] = True
+                            properties[stmt.name] = prop_desc
+                            methods.pop(stmt.name, None)
                         continue
                     if prop_kind is not None:
                         continue
                     if is_public_python_method(stmt.name):
                         methods[stmt.name] = extract_function_sig(stmt, is_method=True)
+                        properties.pop(stmt.name, None)
 
         record = {
             "kind": "class",
@@ -2048,8 +2151,8 @@ def main():
             record["isTypedDict"] = True
         if is_dc:
             record["isDataclass"] = True
-        if init_node is not None:
-            record["constructor"] = extract_function_sig(init_node, is_method=True)
+        if init_sig is not None:
+            record["constructor"] = init_sig
         if fields:
             record["fields"] = {k: fields[k] for k in sorted(fields)}
         if properties:
@@ -2500,6 +2603,9 @@ export function validateApiSurface(surface, label = "baseline") {
       errors.push(`${path}.acceptedArgs: expected string[]`)
     }
     if (typeof sig.hasKwargs !== "boolean") errors.push(`${path}.hasKwargs: expected boolean`)
+    if (Object.hasOwn(sig, "missingReceiver") && typeof sig.missingReceiver !== "boolean") {
+      errors.push(`${path}.missingReceiver: expected boolean`)
+    }
     if (!Array.isArray(sig.params)) {
       errors.push(`${path}.params: required array`)
     } else {
@@ -2588,6 +2694,8 @@ export function validateApiSurface(surface, label = "baseline") {
               const pDesc = rec.properties[pName]
               if (!isPlainObject(pDesc) || !VALID_PY_EXEC_MODES.has(pDesc.execMode)) {
                 errors.push(`${path}.properties.${pName}: expected { execMode: "sync"|"async"|"generator"|"async_generator" }`)
+              } else if (Object.hasOwn(pDesc, "invalidGetter") && typeof pDesc.invalidGetter !== "boolean") {
+                errors.push(`${path}.properties.${pName}.invalidGetter: expected boolean`)
               }
             }
           }
@@ -3236,6 +3344,9 @@ function compareTsSymbol(label, baseSym, currSym, breaking, additive) {
 }
 
 function comparePyFunctionSig(label, baseSig, currSig, breaking, additive) {
+  if (!baseSig.missingReceiver && currSig.missingReceiver) {
+    breaking.push(`${label}: bound method is missing required receiver parameter (self/cls)`)
+  }
   if (baseSig.execMode !== currSig.execMode) {
     breaking.push(
       `${label}: execution mode changed from "${baseSig.execMode}" to "${currSig.execMode}"`,
@@ -3409,10 +3520,17 @@ function comparePySymbol(label, baseSym, currSym, breaking, additive) {
     for (const prop of Object.keys(baseProps).sort(asciiCompare)) {
       if (!Object.hasOwn(currProps, prop)) {
         breaking.push(`${label}.${prop}: property removed`)
-      } else if (baseProps[prop].execMode !== currProps[prop].execMode) {
-        breaking.push(
-          `${label}.${prop}: property getter execution mode changed from "${baseProps[prop].execMode}" to "${currProps[prop].execMode}"`,
-        )
+      } else {
+        if (baseProps[prop].execMode !== currProps[prop].execMode) {
+          breaking.push(
+            `${label}.${prop}: property getter execution mode changed from "${baseProps[prop].execMode}" to "${currProps[prop].execMode}"`,
+          )
+        }
+        if (!baseProps[prop].invalidGetter && currProps[prop].invalidGetter) {
+          breaking.push(
+            `${label}.${prop}: property getter is no longer callable via attribute access (missing self or requires extra arguments)`,
+          )
+        }
       }
     }
     for (const prop of Object.keys(currProps).sort(asciiCompare)) {

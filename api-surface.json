@@ -4441,6 +4441,17 @@
             "params": [],
             "requiredKwOnlyArgs": []
           },
+          "cancel": {
+            "acceptedArgs": [],
+            "execMode": "async",
+            "hasKwargs": false,
+            "hasVarArgs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "params": [],
+            "requiredKwOnlyArgs": []
+          },
           "close": {
             "acceptedArgs": [],
             "execMode": "async",

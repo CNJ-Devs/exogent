@@ -73,6 +73,7 @@ export interface PyFunctionSignature {
   acceptedArgs: string[]
   hasVarArgs: boolean
   hasKwargs: boolean
+  missingReceiver?: boolean
 }
 
 export interface PyFieldDescriptor {
@@ -81,6 +82,7 @@ export interface PyFieldDescriptor {
 
 export interface PyPropertyDescriptor {
   execMode: PyExecMode
+  invalidGetter?: boolean
 }
 
 export interface PySymbolRecord {
