@@ -1001,80 +1001,101 @@ class HermeticQuotaSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 f"    if pathlib.Path({str(help_ok_flag)!r}).exists():\n"
                 f"        print('Usage: grok usage [OPTIONS]\\n  --json  JSON')\n"
                 f"        sys.exit(0)\n"
-                f"    gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                f"    gc_pid = None\n"
+                f"    if os.name != 'nt':\n"
+                f"        gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                f"        gc_pid = gc.pid\n"
                 f"    tmp = {str(help_pid_file)!r} + '.tmp'\n"
-                f"    with open(tmp, 'w') as f: json.dump({{'pid': os.getpid(), 'grandchildPid': gc.pid}}, f)\n"
+                f"    with open(tmp, 'w') as f: json.dump({{'pid': os.getpid(), 'grandchildPid': gc_pid}}, f)\n"
                 f"    os.replace(tmp, {str(help_pid_file)!r})\n"
                 f"    time.sleep(60)\n"
                 f"elif args == 'usage --json': print({json.dumps(CURSOR_JSON_PAYLOAD)!r})\n"
                 f"else: sys.exit(1)\n",
                 encoding="utf-8",
             )
-            abort_sig = asyncio.Event()
-            abort_task = asyncio.create_task(probe_quota(
-                "cursor",
-                {"command": sys.executable, "commandArgs": [str(abortable_cursor)]},
-                {"timeoutMs": 5000, "signal": abort_sig},
-            ))
-            self.assertTrue(await _wait_for_file(help_pid_file))
-            abort_sig.set()
-            cancelled = await abort_task
-            self.assertEqual(cancelled["status"], "error")
-            self.assertEqual(cancelled["error"], "Quota probe cancelled.")
-            abort_pids = json.loads(help_pid_file.read_text(encoding="utf-8"))
-            self.assertTrue(await _wait_until_dead(abort_pids["pid"]))
-            if os.name != "nt":
-                self.assertTrue(await _wait_until_dead(abort_pids["grandchildPid"]))
+            recorded_gc = None
+            try:
+                abort_sig = asyncio.Event()
+                abort_task = asyncio.create_task(probe_quota(
+                    "cursor",
+                    {"command": sys.executable, "commandArgs": [str(abortable_cursor)]},
+                    {"timeoutMs": 5000, "signal": abort_sig},
+                ))
+                self.assertTrue(await _wait_for_file(help_pid_file))
+                abort_pids = json.loads(help_pid_file.read_text(encoding="utf-8"))
+                recorded_gc = abort_pids["grandchildPid"]
+                abort_sig.set()
+                cancelled = await abort_task
+                self.assertEqual(cancelled["status"], "error")
+                self.assertEqual(cancelled["error"], "Quota probe cancelled.")
+                self.assertTrue(await _wait_until_dead(abort_pids["pid"]))
+                if os.name != "nt" and abort_pids["grandchildPid"] is not None:
+                    self.assertTrue(await _wait_until_dead(abort_pids["grandchildPid"]))
+            finally:
+                if recorded_gc is not None and _pid_alive(recorded_gc):
+                    try:
+                        os.kill(recorded_gc, 9)
+                    except OSError:
+                        pass
 
             help_ok_flag.write_text("1", encoding="utf-8")
             recovered = await probe_quota("cursor", {"command": sys.executable, "commandArgs": [str(abortable_cursor)]})
             self.assertEqual(recovered["status"], "ok")
             self.assertEqual(recovered["plan"], "Pro+")
 
-            # Bounded negative backoff on hung --help in probe_quota, expiring after 30s.
+            # Bounded negative backoff on hung --help in probe_quota, expiring after 30s (fast shell fixture on POSIX).
+            import shlex
             clock = [2_000_000.0]
             hang_counter = root / "quota-hang-count"
             hang_recover = root / "quota-hang-recover"
-            hung_agy = root / "hung-agy.py"
-            hung_agy.write_text(
-                f"import pathlib, sys, time\n"
-                f"args = ' '.join(sys.argv[1:])\n"
-                f"if args == 'usage --help':\n"
-                f"    pathlib.Path({str(hang_counter)!r}).open('a').write('x')\n"
-                f"    if pathlib.Path({str(hang_recover)!r}).exists():\n"
-                f"        print('Usage: agy usage [flags]\\n  --json  JSON')\n"
-                f"        sys.exit(0)\n"
-                f"    time.sleep(60)\n"
-                f"elif args == 'usage --json': print({json.dumps(AGY_JSON_PAYLOAD)!r})\n"
-                f"else: sys.exit(1)\n",
-                encoding="utf-8",
-            )
-            with patch("exogent._probe._now_ms", side_effect=lambda: clock[0]):
-                first_to = await probe_quota(
-                    "antigravity",
-                    {"command": sys.executable, "commandArgs": [str(hung_agy)]},
-                    {"timeoutMs": 80},
+            if os.name == "posix":
+                hung_sh = root / "hung-agy.sh"
+                hung_sh.write_text(
+                    f"if [ \"$1\" = \"usage\" ] && [ \"$2\" = \"--help\" ]; then\n"
+                    f"  printf x >> {shlex.quote(str(hang_counter))}\n"
+                    f"  if [ -f {shlex.quote(str(hang_recover))} ]; then\n"
+                    f"    printf 'Usage: agy usage [flags]\\n  --json  JSON\\n'\n"
+                    f"    exit 0\n"
+                    f"  fi\n"
+                    f"  sleep 60\n"
+                    f"elif [ \"$1\" = \"usage\" ] && [ \"$2\" = \"--json\" ]; then\n"
+                    f"  printf '%s\\n' {shlex.quote(json.dumps(AGY_JSON_PAYLOAD))}\n"
+                    f"else\n"
+                    f"  exit 1\n"
+                    f"fi\n",
+                    encoding="utf-8",
                 )
+                hung_profile, hung_timeout_ms = {"command": "/bin/sh", "commandArgs": [str(hung_sh)]}, 300
+            else:
+                hung_agy = root / "hung-agy.py"
+                hung_agy.write_text(
+                    f"import pathlib, sys, time\n"
+                    f"args = ' '.join(sys.argv[1:])\n"
+                    f"if args == 'usage --help':\n"
+                    f"    pathlib.Path({str(hang_counter)!r}).open('a').write('x')\n"
+                    f"    if pathlib.Path({str(hang_recover)!r}).exists():\n"
+                    f"        print('Usage: agy usage [flags]\\n  --json  JSON')\n"
+                    f"        sys.exit(0)\n"
+                    f"    time.sleep(60)\n"
+                    f"elif args == 'usage --json': print({json.dumps(AGY_JSON_PAYLOAD)!r})\n"
+                    f"else: sys.exit(1)\n",
+                    encoding="utf-8",
+                )
+                hung_profile, hung_timeout_ms = {"command": sys.executable, "commandArgs": [str(hung_agy)]}, 500
+            with patch("exogent._probe._now_ms", side_effect=lambda: clock[0]):
+                first_to = await probe_quota("antigravity", hung_profile, {"timeoutMs": hung_timeout_ms})
                 self.assertEqual(first_to["status"], "unavailable")
                 self.assertEqual(first_to["error"], "Quota probe timed out.")
                 self.assertEqual(hang_counter.read_text(), "x")
 
                 hang_recover.write_text("1", encoding="utf-8")
                 clock[0] += 5_000.0
-                cached_to = await probe_quota(
-                    "antigravity",
-                    {"command": sys.executable, "commandArgs": [str(hung_agy)]},
-                    {"timeoutMs": 80},
-                )
+                cached_to = await probe_quota("antigravity", hung_profile, {"timeoutMs": hung_timeout_ms})
                 self.assertEqual(cached_to["status"], "unavailable")
                 self.assertEqual(cached_to["error"], "Quota probe timed out.")
                 self.assertEqual(hang_counter.read_text(), "x")
 
                 clock[0] += 26_000.0
-                recovered_agy = await probe_quota(
-                    "antigravity",
-                    {"command": sys.executable, "commandArgs": [str(hung_agy)]},
-                    {"timeoutMs": 3000},
-                )
+                recovered_agy = await probe_quota("antigravity", hung_profile, {"timeoutMs": 3000})
                 self.assertEqual(recovered_agy["status"], "ok")
                 self.assertEqual(hang_counter.read_text(), "xx")

@@ -1,4 +1,5 @@
 import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { createHash } from "node:crypto"
 import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
 import { spawnProcessGroup, stopProcessGroup, type SpawnSpec } from "../process/index.js"
@@ -43,6 +44,13 @@ export type ProbeCliHelpAsyncOutcome =
   | ProbeCliHelpOutcome
   | { status: "aborted" }
 
+interface PositiveCacheEntry {
+  commandPath: string
+  text: string
+  /** True when the cached output came from a non-zero exit that did not match usage/help patterns. */
+  nonUsageNonZero: boolean
+}
+
 type NegativeHelpOutcome =
   | { status: "timed_out" }
   | { status: "unavailable" }
@@ -53,6 +61,8 @@ interface NegativeCacheEntry {
   outcome: NegativeHelpOutcome
   recordedAt: number
   backoffMs: number
+  /** Timeout budget that produced a `timed_out` entry; larger budgets bypass shorter timeout backoff. */
+  timeoutMs?: number
 }
 
 interface RawAsyncProbeResult {
@@ -67,12 +77,14 @@ interface AsyncProbeWaiter {
   settled: boolean
   cacheNonZero: boolean
   failureBackoffMs: number
+  timeoutMs: number
   cleanup(): void
   resolve(outcome: ProbeCliHelpAsyncOutcome): void
 }
 
 interface InFlightHelpProbe {
   epoch: number
+  attempt: number
   waiters: Set<AsyncProbeWaiter>
   done: Promise<RawAsyncProbeResult>
   stop(reason: "aborted" | "timed_out"): void
@@ -81,10 +93,12 @@ interface InFlightHelpProbe {
 
 const usageOrHelpOutputPattern = /\b(?:usage:|options:|flags:|commands:|unknown (?:sub)?command|unrecognized (?:sub)?command|invalid (?:sub)?command|no such (?:sub)?command|unknown (?:option|flag)|unrecognized arguments?|unsupported (?:option|flag))\b/i
 
-const helpCache = new Map<string, ProbeCliHelpResult>()
+const helpCache = new Map<string, PositiveCacheEntry>()
 const negativeHelpCache = new Map<string, NegativeCacheEntry>()
 const inFlightHelpProbes = new Map<string, InFlightHelpProbe>()
+const latestKeyAttempt = new Map<string, number>()
 let helpCacheEpoch = 0
+let helpAttemptSeq = 0
 
 export function stripAnsi(text: string): string {
   return text.replace(ansiPattern, "")
@@ -167,18 +181,45 @@ export function resolveExecutablePath(
   return undefined
 }
 
+function canonicalCwd(cwd: string | undefined): string | undefined {
+  const raw = cwd ?? process.cwd()
+  const stat = statSync(raw, { throwIfNoEntry: false })
+  if (!stat?.isDirectory()) return undefined
+  try {
+    return realpathSync.native(raw)
+  } catch {
+    return resolve(raw)
+  }
+}
+
+function envFingerprint(env: NodeJS.ProcessEnv): string {
+  const isWin = process.platform === "win32"
+  const normalized = new Map<string, string>()
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue
+    normalized.set(isWin ? key.toUpperCase() : key, value)
+  }
+  const entries = [...normalized.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const hash = createHash("sha256")
+  for (const [key, value] of entries) {
+    hash.update(`${key.length}:${key}=${value.length}:${value}\0`)
+  }
+  return hash.digest("hex")
+}
+
 function cacheKeyFor(
   commandPath: string,
   commandArgs: readonly string[],
   helpArgs: readonly string[],
-  cwd?: string,
+  effectiveCwd: string,
+  envHash: string,
 ): string | undefined {
   const stat = statSync(commandPath, { throwIfNoEntry: false })
   if (!stat?.isFile()) return undefined
   let arg0Key = ""
   const firstArg = commandArgs[0]
   if (firstArg && !firstArg.includes("\0")) {
-    const argPath = isAbsolute(firstArg) ? firstArg : resolve(cwd ?? process.cwd(), firstArg)
+    const argPath = isAbsolute(firstArg) ? firstArg : resolve(effectiveCwd, firstArg)
     const argStat = statSync(argPath, { throwIfNoEntry: false })
     if (argStat?.isFile()) {
       let argReal: string
@@ -195,9 +236,26 @@ function cacheKeyFor(
     String(stat.mtimeMs),
     String(stat.size),
     arg0Key,
+    effectiveCwd,
+    envHash,
     JSON.stringify(commandArgs),
     JSON.stringify(helpArgs),
   ].join("\0")
+}
+
+function nextKeyAttempt(key: string): number {
+  const attempt = ++helpAttemptSeq
+  if (latestKeyAttempt.has(key)) latestKeyAttempt.delete(key)
+  else if (latestKeyAttempt.size >= maxCacheEntries * 4) {
+    const oldest = latestKeyAttempt.keys().next().value
+    if (oldest !== undefined) latestKeyAttempt.delete(oldest)
+  }
+  latestKeyAttempt.set(key, attempt)
+  return attempt
+}
+
+function isLatestAttempt(key: string, epoch: number, attempt: number): boolean {
+  return epoch === helpCacheEpoch && latestKeyAttempt.get(key) === attempt
 }
 
 function resolveFailureBackoffMs(value: number | undefined): number {
@@ -205,10 +263,25 @@ function resolveFailureBackoffMs(value: number | undefined): number {
   return Number.isFinite(value) && value >= 0 ? value : defaultFailureBackoffMs
 }
 
+function cloneNegativeOutcome(outcome: NegativeHelpOutcome): NegativeHelpOutcome {
+  return outcome.status === "failed"
+    ? { status: "failed", text: outcome.text }
+    : { status: outcome.status }
+}
+
+function getPositiveCache(key: string, cacheNonZero: boolean): ProbeCliHelpResult | undefined {
+  const entry = helpCache.get(key)
+  if (!entry) return undefined
+  // Never satisfy a strict (`cacheNonZero: false`) probe with a cached non-usage non-zero output.
+  if (entry.nonUsageNonZero && !cacheNonZero) return undefined
+  return { commandPath: entry.commandPath, text: entry.text }
+}
+
 function getNegativeCache(
   key: string,
   cacheNonZero: boolean,
   requestedBackoffMs: number,
+  requestedTimeoutMs: number,
 ): NegativeHelpOutcome | undefined {
   if (requestedBackoffMs <= 0) return undefined
   const entry = negativeHelpCache.get(key)
@@ -224,27 +297,54 @@ function getNegativeCache(
   }
   // Strict non-zero runtime failures (`status: "failed"`) apply only when `cacheNonZero === false`.
   if (entry.outcome.status === "failed" && cacheNonZero) return undefined
-  return entry.outcome
+  // A shorter timeout backoff must not suppress a caller requesting a strictly larger timeout budget.
+  if (
+    entry.outcome.status === "timed_out"
+    && entry.timeoutMs !== undefined
+    && requestedTimeoutMs > entry.timeoutMs
+  ) {
+    return undefined
+  }
+  return cloneNegativeOutcome(entry.outcome)
 }
 
-function setNegativeCache(key: string, outcome: NegativeHelpOutcome, backoffMs: number): void {
+function setNegativeCache(
+  key: string,
+  outcome: NegativeHelpOutcome,
+  backoffMs: number,
+  timeoutMs?: number,
+): void {
   if (backoffMs <= 0) return
   if (negativeHelpCache.has(key)) negativeHelpCache.delete(key)
   else if (negativeHelpCache.size >= maxCacheEntries) {
     const oldest = negativeHelpCache.keys().next().value
     if (oldest !== undefined) negativeHelpCache.delete(oldest)
   }
-  negativeHelpCache.set(key, { outcome, recordedAt: Date.now(), backoffMs })
+  negativeHelpCache.set(key, {
+    outcome: cloneNegativeOutcome(outcome),
+    recordedAt: Date.now(),
+    backoffMs,
+    ...(outcome.status === "timed_out" && timeoutMs !== undefined && { timeoutMs }),
+  })
 }
 
-function setPositiveCache(key: string, entry: ProbeCliHelpResult): void {
-  negativeHelpCache.delete(key)
+function setPositiveCache(key: string, entry: PositiveCacheEntry): void {
+  // Only genuine exit-0 or recognized usage/help output clears strict failure backoff.
+  if (!entry.nonUsageNonZero) negativeHelpCache.delete(key)
   if (helpCache.has(key)) helpCache.delete(key)
   else if (helpCache.size >= maxCacheEntries) {
     const oldest = helpCache.keys().next().value
     if (oldest !== undefined) helpCache.delete(oldest)
   }
-  helpCache.set(key, entry)
+  helpCache.set(key, {
+    commandPath: entry.commandPath,
+    text: entry.text,
+    nonUsageNonZero: entry.nonUsageNonZero,
+  })
+}
+
+function isNonUsageNonZero(exitCode: number | null, text: string): boolean {
+  return exitCode !== 0 && !usageOrHelpOutputPattern.test(text)
 }
 
 function classifyHelpExit(
@@ -270,15 +370,20 @@ export function probeCliHelpOutcomeSync(
   helpArgs: readonly string[],
   options: ProbeCliHelpOptions = {},
 ): ProbeCliHelpOutcome {
+  const effectiveCwd = canonicalCwd(options.cwd)
+  if (!effectiveCwd) return { status: "unavailable" }
   const env = options.env ?? process.env
-  const commandPath = resolveExecutablePath(command, env, options.cwd)
+  const commandPath = resolveExecutablePath(command, env, effectiveCwd)
   if (!commandPath) return { status: "unavailable" }
   const commandArgs = options.commandArgs ?? []
-  const key = cacheKeyFor(commandPath, commandArgs, helpArgs, options.cwd)
+  const cacheNonZero = options.cacheNonZero !== false
+  const key = cacheKeyFor(commandPath, commandArgs, helpArgs, effectiveCwd, envFingerprint(env))
   if (!key) return { status: "unavailable" }
-  const cached = helpCache.get(key)
+  const cached = getPositiveCache(key, cacheNonZero)
   if (cached) return { status: "ok", ...cached }
 
+  const epoch = helpCacheEpoch
+  const attempt = nextKeyAttempt(key)
   const timeout = options.timeoutMs !== undefined && options.timeoutMs > 0
     ? options.timeoutMs
     : defaultHelpTimeoutMs
@@ -298,12 +403,17 @@ export function probeCliHelpOutcomeSync(
   }
   const combined = [result.stdout ?? "", result.stderr ?? ""].filter(Boolean).join("\n")
   const text = stripAnsi(combined)
-  const outcome = classifyHelpExit(commandPath, result.status, result.signal, text, options.cacheNonZero !== false)
+  const outcome = classifyHelpExit(commandPath, result.status, result.signal, text, cacheNonZero)
   if (outcome.status !== "ok") return outcome
 
-  const entry: ProbeCliHelpResult = { commandPath: outcome.commandPath, text: outcome.text }
-  setPositiveCache(key, entry)
-  return { status: "ok", ...entry }
+  if (isLatestAttempt(key, epoch, attempt)) {
+    setPositiveCache(key, {
+      commandPath: outcome.commandPath,
+      text: outcome.text,
+      nonUsageNonZero: isNonUsageNonZero(result.status, text),
+    })
+  }
+  return { status: "ok", commandPath: outcome.commandPath, text: outcome.text }
 }
 
 /** Run a bounded, cached CLI help probe. Returns undefined when the binary is absent or fails to spawn. */
@@ -438,37 +548,34 @@ export async function probeCliHelpOutcomeAsync(
 ): Promise<ProbeCliHelpAsyncOutcome> {
   if (options.signal?.aborted) return { status: "aborted" }
 
+  const effectiveCwd = canonicalCwd(options.cwd)
+  if (!effectiveCwd) return { status: "unavailable" }
   const env = options.env ?? process.env
-  const commandPath = resolveExecutablePath(command, env, options.cwd)
+  const commandPath = resolveExecutablePath(command, env, effectiveCwd)
   if (!commandPath) return { status: "unavailable" }
   const commandArgs = options.commandArgs ?? []
-  const key = cacheKeyFor(commandPath, commandArgs, helpArgs, options.cwd)
+  const cacheNonZero = options.cacheNonZero !== false
+  const key = cacheKeyFor(commandPath, commandArgs, helpArgs, effectiveCwd, envFingerprint(env))
   if (!key) return { status: "unavailable" }
 
-  const cached = helpCache.get(key)
+  const cached = getPositiveCache(key, cacheNonZero)
   if (cached) return { status: "ok", ...cached }
-
-  const cacheNonZero = options.cacheNonZero !== false
-  const failureBackoffMs = resolveFailureBackoffMs(options.failureBackoffMs)
-  const negCached = getNegativeCache(key, cacheNonZero, failureBackoffMs)
-  if (negCached) return negCached
-
-  const effectiveCwd = options.cwd ?? process.cwd()
-  if (options.cwd !== undefined) {
-    const cwdStat = statSync(options.cwd, { throwIfNoEntry: false })
-    if (!cwdStat?.isDirectory()) return { status: "unavailable" }
-  }
 
   const timeoutMs = options.timeoutMs !== undefined && options.timeoutMs > 0
     ? options.timeoutMs
     : defaultHelpTimeoutMs
+  const failureBackoffMs = resolveFailureBackoffMs(options.failureBackoffMs)
+  const negCached = getNegativeCache(key, cacheNonZero, failureBackoffMs, timeoutMs)
+  if (negCached) return negCached
 
   let entry = inFlightHelpProbes.get(key)
   if (!entry) {
     const epoch = helpCacheEpoch
+    const attempt = nextKeyAttempt(key)
     const running = runHelpProbeProcess(commandPath, [...commandArgs, ...helpArgs], options.env, effectiveCwd)
     const created: InFlightHelpProbe = {
       epoch,
+      attempt,
       waiters: new Set(),
       done: running.done,
       stop: running.stop,
@@ -492,39 +599,56 @@ export async function probeCliHelpOutcomeAsync(
       }
       if (raw.kind === "timed_out") {
         const maxBackoff = activeWaiters.reduce((max, waiter) => Math.max(max, waiter.failureBackoffMs), 0)
-        if (created.epoch === helpCacheEpoch) setNegativeCache(key, { status: "timed_out" }, maxBackoff)
+        const maxTimeout = activeWaiters.reduce((max, waiter) => Math.max(max, waiter.timeoutMs), 0)
+        if (isLatestAttempt(key, created.epoch, created.attempt)) {
+          setNegativeCache(key, { status: "timed_out" }, maxBackoff, maxTimeout > 0 ? maxTimeout : undefined)
+        }
         for (const waiter of activeWaiters) waiter.resolve({ status: "timed_out" })
         return
       }
       if (raw.kind === "unavailable") {
         const maxBackoff = activeWaiters.reduce((max, waiter) => Math.max(max, waiter.failureBackoffMs), 0)
-        if (created.epoch === helpCacheEpoch) setNegativeCache(key, { status: "unavailable" }, maxBackoff)
+        if (isLatestAttempt(key, created.epoch, created.attempt)) {
+          setNegativeCache(key, { status: "unavailable" }, maxBackoff)
+        }
         for (const waiter of activeWaiters) waiter.resolve({ status: "unavailable" })
         return
       }
 
-      let positiveResult: ProbeCliHelpResult | undefined
+      let positiveEntry: PositiveCacheEntry | undefined
       let negativeOutcome: NegativeHelpOutcome | undefined
       let maxNegativeBackoff = 0
-      const resolved: Array<{ waiter: AsyncProbeWaiter; outcome: ProbeCliHelpAsyncOutcome }> = []
+      const resolved: Array<{ waiter: AsyncProbeWaiter; outcome: ProbeCliHelpOutcome }> = []
 
       for (const waiter of activeWaiters) {
         const outcome = classifyHelpExit(raw.commandPath, raw.exitCode, raw.signalCode, raw.text, waiter.cacheNonZero)
         resolved.push({ waiter, outcome })
         if (outcome.status === "ok") {
-          positiveResult ??= { commandPath: outcome.commandPath, text: outcome.text }
+          positiveEntry ??= {
+            commandPath: outcome.commandPath,
+            text: outcome.text,
+            nonUsageNonZero: isNonUsageNonZero(raw.exitCode, raw.text),
+          }
         } else {
-          negativeOutcome ??= outcome
+          negativeOutcome ??= cloneNegativeOutcome(outcome)
           maxNegativeBackoff = Math.max(maxNegativeBackoff, waiter.failureBackoffMs)
         }
       }
 
-      if (created.epoch === helpCacheEpoch) {
-        if (positiveResult) setPositiveCache(key, positiveResult)
-        else if (negativeOutcome) setNegativeCache(key, negativeOutcome, maxNegativeBackoff)
+      if (isLatestAttempt(key, created.epoch, created.attempt)) {
+        if (positiveEntry) setPositiveCache(key, positiveEntry)
+        if (negativeOutcome && (!positiveEntry || positiveEntry.nonUsageNonZero)) {
+          setNegativeCache(key, negativeOutcome, maxNegativeBackoff)
+        }
       }
 
-      for (const { waiter, outcome } of resolved) waiter.resolve(outcome)
+      for (const { waiter, outcome } of resolved) {
+        waiter.resolve(
+          outcome.status === "ok"
+            ? { status: "ok", commandPath: outcome.commandPath, text: outcome.text }
+            : cloneNegativeOutcome(outcome),
+        )
+      }
     })
   }
 
@@ -540,6 +664,7 @@ export async function probeCliHelpOutcomeAsync(
       settled: false,
       cacheNonZero,
       failureBackoffMs,
+      timeoutMs,
       cleanup() {
         if (timer !== undefined) {
           clearTimeout(timer)
@@ -565,9 +690,9 @@ export async function probeCliHelpOutcomeAsync(
             reason === "timed_out"
             && raw.kind === "timed_out"
             && !activeEntry.abortedByWaiters
-            && activeEntry.epoch === helpCacheEpoch
+            && isLatestAttempt(key, activeEntry.epoch, activeEntry.attempt)
           ) {
-            setNegativeCache(key, { status: "timed_out" }, failureBackoffMs)
+            setNegativeCache(key, { status: "timed_out" }, failureBackoffMs, timeoutMs)
           }
           resolve({ status: reason })
         })
@@ -598,4 +723,5 @@ export function clearCliHelpCache(): void {
   helpCache.clear()
   negativeHelpCache.clear()
   inFlightHelpProbes.clear()
+  latestKeyAttempt.clear()
 }

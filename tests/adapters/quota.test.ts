@@ -1205,11 +1205,15 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
           process.stdout.write("Usage: grok usage [OPTIONS]\\n  --json  JSON\\n")
           process.exit(0)
         }
-        const gc = spawn(process.execPath, [
-          "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
-        ], { stdio: "ignore" })
+        let grandchildPid = null
+        if (process.platform !== "win32") {
+          const gc = spawn(process.execPath, [
+            "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
+          ], { stdio: "ignore" })
+          grandchildPid = gc.pid ?? null
+        }
         const tmp = ${JSON.stringify(helpPidFile)} + ".tmp"
-        writeFileSync(tmp, JSON.stringify({ pid: process.pid, grandchildPid: gc.pid }))
+        writeFileSync(tmp, JSON.stringify({ pid: process.pid, grandchildPid }))
         renameSync(tmp, ${JSON.stringify(helpPidFile)})
         setInterval(() => {}, 1000)
       } else if (args === "usage --json") {
@@ -1220,60 +1224,93 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     `)
 
     const controller = new AbortController()
-    const abortPromise = probeQuota(
-      "cursor",
-      { command: process.execPath, commandArgs: [abortableCursor] },
-      { timeoutMs: 5000, signal: controller.signal },
-    )
-    expect(await waitForFile(helpPidFile)).toBe(true)
-    controller.abort()
-    expect(await abortPromise).toMatchObject({
-      adapter: "cursor", status: "error", kind: "quota", error: "Quota probe cancelled.",
-    })
-    const abortPids = JSON.parse(readFileSync(helpPidFile, "utf8")) as { pid: number; grandchildPid: number }
-    expect(await waitUntilDead(abortPids.pid)).toBe(true)
-    if (process.platform !== "win32") expect(await waitUntilDead(abortPids.grandchildPid)).toBe(true)
+    let recordedGrandchild: number | null = null
+    try {
+      const abortPromise = probeQuota(
+        "cursor",
+        { command: process.execPath, commandArgs: [abortableCursor] },
+        { timeoutMs: 5000, signal: controller.signal },
+      )
+      expect(await waitForFile(helpPidFile)).toBe(true)
+      const abortPids = JSON.parse(readFileSync(helpPidFile, "utf8")) as { pid: number; grandchildPid: number | null }
+      recordedGrandchild = abortPids.grandchildPid
+      controller.abort()
+      expect(await abortPromise).toMatchObject({
+        adapter: "cursor", status: "error", kind: "quota", error: "Quota probe cancelled.",
+      })
+      expect(await waitUntilDead(abortPids.pid)).toBe(true)
+      if (process.platform !== "win32" && abortPids.grandchildPid !== null) {
+        expect(await waitUntilDead(abortPids.grandchildPid)).toBe(true)
+      }
+    } finally {
+      if (recordedGrandchild !== null && pidAlive(recordedGrandchild)) {
+        try { process.kill(recordedGrandchild, "SIGKILL") } catch {}
+      }
+    }
 
     writeFileSync(helpOkFlag, "1")
     expect(await probeQuota("cursor", { command: process.execPath, commandArgs: [abortableCursor] })).toMatchObject({
       adapter: "cursor", status: "ok", kind: "quota", plan: "Pro+",
     })
 
-    // Hung --help applies bounded negative backoff and recovers after TTL expires.
+    // Hung --help applies bounded negative backoff and recovers after TTL expires (fast shell fixture on POSIX).
     let fakeNow = 2_000_000
     vi.spyOn(Date, "now").mockImplementation(() => fakeNow)
     const hangCounter = join(dir, "quota-hang-count")
     const hangRecover = join(dir, "quota-hang-recover")
-    const hungAgy = join(dir, "hung-agy.mjs")
-    writeFileSync(hungAgy, `
-      import { appendFileSync, existsSync } from "node:fs"
-      const args = process.argv.slice(2).join(" ")
-      if (args === "usage --help") {
-        appendFileSync(${JSON.stringify(hangCounter)}, "x")
-        if (existsSync(${JSON.stringify(hangRecover)})) {
-          process.stdout.write("Usage: agy usage [flags]\\n  --json  JSON\\n")
-          process.exit(0)
+    let hungProfile: { command: string; commandArgs?: string[] }
+    let hungTimeoutMs: number
+    if (process.platform !== "win32") {
+      const hungSh = join(dir, "hung-agy.sh")
+      writeFileSync(hungSh, `if [ "$1" = "usage" ] && [ "$2" = "--help" ]; then
+  printf x >> ${JSON.stringify(hangCounter)}
+  if [ -f ${JSON.stringify(hangRecover)} ]; then
+    printf 'Usage: agy usage [flags]\\n  --json  JSON\\n'
+    exit 0
+  fi
+  sleep 60
+elif [ "$1" = "usage" ] && [ "$2" = "--json" ]; then
+  printf '%s\\n' ${JSON.stringify(JSON.stringify(AGY_JSON_PAYLOAD))}
+else
+  exit 1
+fi
+`)
+      hungProfile = { command: "/bin/sh", commandArgs: [hungSh] }
+      hungTimeoutMs = 250
+    } else {
+      const hungAgy = join(dir, "hung-agy.mjs")
+      writeFileSync(hungAgy, `
+        import { appendFileSync, existsSync } from "node:fs"
+        const args = process.argv.slice(2).join(" ")
+        if (args === "usage --help") {
+          appendFileSync(${JSON.stringify(hangCounter)}, "x")
+          if (existsSync(${JSON.stringify(hangRecover)})) {
+            process.stdout.write("Usage: agy usage [flags]\\n  --json  JSON\\n")
+            process.exit(0)
+          }
+          setInterval(() => {}, 1000)
+        } else if (args === "usage --json") {
+          process.stdout.write(${JSON.stringify(JSON.stringify(AGY_JSON_PAYLOAD))} + "\\n")
+        } else {
+          process.exit(1)
         }
-        setInterval(() => {}, 1000)
-      } else if (args === "usage --json") {
-        process.stdout.write(${JSON.stringify(JSON.stringify(AGY_JSON_PAYLOAD))} + "\\n")
-      } else {
-        process.exit(1)
-      }
-    `)
+      `)
+      hungProfile = { command: process.execPath, commandArgs: [hungAgy] }
+      hungTimeoutMs = 500
+    }
 
-    expect(await probeQuota("antigravity", { command: process.execPath, commandArgs: [hungAgy] }, { timeoutMs: 80 }))
+    expect(await probeQuota("antigravity", hungProfile, { timeoutMs: hungTimeoutMs }))
       .toMatchObject({ adapter: "antigravity", status: "unavailable", error: "Quota probe timed out." })
     expect(readFileSync(hangCounter, "utf8")).toBe("x")
 
     writeFileSync(hangRecover, "1")
     fakeNow += 5_000
-    expect(await probeQuota("antigravity", { command: process.execPath, commandArgs: [hungAgy] }, { timeoutMs: 80 }))
+    expect(await probeQuota("antigravity", hungProfile, { timeoutMs: hungTimeoutMs }))
       .toMatchObject({ adapter: "antigravity", status: "unavailable", error: "Quota probe timed out." })
     expect(readFileSync(hangCounter, "utf8")).toBe("x")
 
     fakeNow += 26_000
-    expect(await probeQuota("antigravity", { command: process.execPath, commandArgs: [hungAgy] }, { timeoutMs: 3000 }))
+    expect(await probeQuota("antigravity", hungProfile, { timeoutMs: 3000 }))
       .toMatchObject({ adapter: "antigravity", status: "ok", kind: "quota" })
     expect(readFileSync(hangCounter, "utf8")).toBe("xx")
   })

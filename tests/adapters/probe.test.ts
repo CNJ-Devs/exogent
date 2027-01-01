@@ -249,7 +249,7 @@ describe("async CLI help probe, cancellation, deduplication, and backoff (#40)",
     })).toMatchObject({ status: "ok", text: "Usage: ok\n" })
     expect(existsSync(preMarker)).toBe(true)
 
-    // Mid-flight AbortSignal reaps both leader and stubborn SIGTERM-ignoring grandchild.
+    // Mid-flight AbortSignal reaps both leader and (on POSIX) a stubborn SIGTERM-ignoring grandchild.
     const pidFile = join(root, "hang-pids.json")
     const okFlag = join(root, "succeed-now")
     const hangScript = join(root, "hang-group.mjs")
@@ -260,28 +260,42 @@ describe("async CLI help probe, cancellation, deduplication, and backoff (#40)",
         process.stdout.write("Usage: recovered after abort\\n")
         process.exit(0)
       }
-      const child = spawn(process.execPath, [
-        "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
-      ], { stdio: "ignore" })
+      let grandchildPid = null
+      if (process.platform !== "win32") {
+        const child = spawn(process.execPath, [
+          "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
+        ], { stdio: "ignore" })
+        grandchildPid = child.pid ?? null
+      }
       const tmp = ${JSON.stringify(pidFile)} + ".tmp"
-      writeFileSync(tmp, JSON.stringify({ pid: process.pid, grandchildPid: child.pid }))
+      writeFileSync(tmp, JSON.stringify({ pid: process.pid, grandchildPid }))
       renameSync(tmp, ${JSON.stringify(pidFile)})
       setInterval(() => {}, 1000)
     `)
 
     const midController = new AbortController()
-    const inFlight = probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [hangScript],
-      timeoutMs: 5000,
-      signal: midController.signal,
-    })
-    expect(await waitForFile(pidFile)).toBe(true)
-    midController.abort()
-    expect(await inFlight).toEqual({ status: "aborted" })
+    let recordedGrandchild: number | null = null
+    try {
+      const inFlight = probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
+        commandArgs: [hangScript],
+        timeoutMs: 5000,
+        signal: midController.signal,
+      })
+      expect(await waitForFile(pidFile)).toBe(true)
+      const pids = JSON.parse(readFileSync(pidFile, "utf8")) as { pid: number; grandchildPid: number | null }
+      recordedGrandchild = pids.grandchildPid
+      midController.abort()
+      expect(await inFlight).toEqual({ status: "aborted" })
 
-    const pids = JSON.parse(readFileSync(pidFile, "utf8")) as { pid: number; grandchildPid: number }
-    expect(await waitUntilDead(pids.pid)).toBe(true)
-    if (process.platform !== "win32") expect(await waitUntilDead(pids.grandchildPid)).toBe(true)
+      expect(await waitUntilDead(pids.pid)).toBe(true)
+      if (process.platform !== "win32" && pids.grandchildPid !== null) {
+        expect(await waitUntilDead(pids.grandchildPid)).toBe(true)
+      }
+    } finally {
+      if (recordedGrandchild !== null && pidAlive(recordedGrandchild)) {
+        try { process.kill(recordedGrandchild, "SIGKILL") } catch {}
+      }
+    }
 
     // Mid-flight abort must NOT negative-cache: immediate next probe runs and succeeds.
     writeFileSync(okFlag, "1")
@@ -330,95 +344,131 @@ describe("async CLI help probe, cancellation, deduplication, and backoff (#40)",
     let fakeNow = 1_000_000
     vi.spyOn(Date, "now").mockImplementation(() => fakeNow)
 
-    // 1. Timed-out CLI backs off for 30s, then re-probes and recovers after expiry.
+    // 1. Timed-out CLI backs off for 30s (using a fast shell fixture on POSIX to avoid startup races),
+    // then re-probes and recovers after expiry.
     const timeoutCounter = join(root, "timeout-count")
     const timeoutFix = join(root, "timeout-fix")
-    const timeoutScript = join(root, "timeout.mjs")
-    writeFileSync(timeoutScript, `
-      import { appendFileSync, existsSync } from "node:fs"
-      appendFileSync(${JSON.stringify(timeoutCounter)}, "x")
-      if (existsSync(${JSON.stringify(timeoutFix)})) {
-        process.stdout.write("Usage: recovered after timeout\\n")
-        process.exit(0)
-      }
-      setInterval(() => {}, 1000)
-    `)
+    let timeoutCmd: string
+    let timeoutArgs: string[]
+    let probeTimeoutMs: number
+    if (process.platform !== "win32") {
+      const sh = join(root, "timeout.sh")
+      writeFileSync(sh, `printf x >> ${JSON.stringify(timeoutCounter)}
+if [ -f ${JSON.stringify(timeoutFix)} ]; then
+  printf 'Usage: recovered after timeout\\n'
+  exit 0
+fi
+sleep 60
+`)
+      timeoutCmd = "/bin/sh"
+      timeoutArgs = [sh]
+      probeTimeoutMs = 250
+    } else {
+      const timeoutScript = join(root, "timeout.mjs")
+      writeFileSync(timeoutScript, `
+        import { appendFileSync, existsSync } from "node:fs"
+        appendFileSync(${JSON.stringify(timeoutCounter)}, "x")
+        if (existsSync(${JSON.stringify(timeoutFix)})) {
+          process.stdout.write("Usage: recovered after timeout\\n")
+          process.exit(0)
+        }
+        setInterval(() => {}, 1000)
+      `)
+      timeoutCmd = process.execPath
+      timeoutArgs = [timeoutScript]
+      probeTimeoutMs = 500
+    }
 
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [timeoutScript],
-      timeoutMs: 80,
+    expect(await probeCliHelpOutcomeAsync(timeoutCmd, ["--help"], {
+      commandArgs: timeoutArgs,
+      timeoutMs: probeTimeoutMs,
     })).toEqual({ status: "timed_out" })
     expect(readFileSync(timeoutCounter, "utf8")).toBe("x")
 
-    // Within 30s backoff: returns cached timed_out immediately without spawning.
+    // Within 30s backoff with equal or smaller timeout budget: returns cached timed_out without spawning.
     writeFileSync(timeoutFix, "1")
     fakeNow += 10_000
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [timeoutScript],
-      timeoutMs: 80,
+    expect(await probeCliHelpOutcomeAsync(timeoutCmd, ["--help"], {
+      commandArgs: timeoutArgs,
+      timeoutMs: probeTimeoutMs,
     })).toEqual({ status: "timed_out" })
     expect(readFileSync(timeoutCounter, "utf8")).toBe("x")
 
     // Past 30s backoff: re-probes and succeeds, populating positive cache.
     fakeNow += 21_000
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [timeoutScript],
+    expect(await probeCliHelpOutcomeAsync(timeoutCmd, ["--help"], {
+      commandArgs: timeoutArgs,
       timeoutMs: 3000,
     })).toMatchObject({ status: "ok", text: "Usage: recovered after timeout\n" })
     expect(readFileSync(timeoutCounter, "utf8")).toBe("xx")
 
-    // 2. Empty failure and strict non-zero runtime failure back off and clear cleanly via clearCliHelpCache().
+    // 2. Empty failure backs off, defensively clones cached outcomes, and clears cleanly via clearCliHelpCache().
     const emptyCounter = join(root, "empty-count")
-    const emptyScript = join(root, "empty.mjs")
-    writeFileSync(emptyScript, `
-      import { appendFileSync } from "node:fs"
-      appendFileSync(${JSON.stringify(emptyCounter)}, "x")
-      process.exit(1)
-    `)
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [emptyScript],
-    })).toEqual({ status: "empty_failure" })
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [emptyScript],
-    })).toEqual({ status: "empty_failure" })
+    const [emptyCmd, emptyArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "empty.sh")
+          writeFileSync(sh, `printf x >> ${JSON.stringify(emptyCounter)}\nexit 1\n`)
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "empty.mjs")
+          writeFileSync(js, `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(emptyCounter)}, "x"); process.exit(1)`)
+          return [process.execPath, [js]] as const
+        })()
+    const firstEmpty = await probeCliHelpOutcomeAsync(emptyCmd, ["--help"], {
+      commandArgs: emptyArgs,
+    })
+    expect(firstEmpty).toEqual({ status: "empty_failure" })
+    // Mutating the returned outcome must NOT corrupt the negative cache.
+    ;(firstEmpty as { status: string }).status = "aborted"
+    const secondEmpty = await probeCliHelpOutcomeAsync(emptyCmd, ["--help"], {
+      commandArgs: emptyArgs,
+    })
+    expect(secondEmpty).toEqual({ status: "empty_failure" })
     expect(readFileSync(emptyCounter, "utf8")).toBe("x")
 
     clearCliHelpCache()
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [emptyScript],
+    expect(await probeCliHelpOutcomeAsync(emptyCmd, ["--help"], {
+      commandArgs: emptyArgs,
     })).toEqual({ status: "empty_failure" })
     expect(readFileSync(emptyCounter, "utf8")).toBe("xx")
 
-    // 3. Strict non-zero failure (`cacheNonZero: false`) backs off for strict callers without poisoning default callers.
+    // 3. Strict non-zero failure (`cacheNonZero: false`) backs off and clones defensively without poisoning default callers.
     const failCounter = join(root, "fail-count")
-    const failScript = join(root, "fail.mjs")
-    writeFileSync(failScript, `
-      import { appendFileSync } from "node:fs"
-      appendFileSync(${JSON.stringify(failCounter)}, "x")
-      process.stderr.write("Error: ENOSPC: no space left on device\\n")
-      process.exit(1)
-    `)
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [failScript],
+    const [failCmd, failArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "fail.sh")
+          writeFileSync(sh, `printf x >> ${JSON.stringify(failCounter)}\nprintf 'Error: ENOSPC: no space left on device\\n' >&2\nexit 1\n`)
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "fail.mjs")
+          writeFileSync(js, `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(failCounter)}, "x"); process.stderr.write("Error: ENOSPC: no space left on device\\n"); process.exit(1)`)
+          return [process.execPath, [js]] as const
+        })()
+    const firstFail = await probeCliHelpOutcomeAsync(failCmd, ["--help"], {
+      commandArgs: failArgs,
       cacheNonZero: false,
-    })).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [failScript],
+    })
+    expect(firstFail).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
+    if (firstFail.status === "failed") firstFail.text = "corrupted"
+    expect(await probeCliHelpOutcomeAsync(failCmd, ["--help"], {
+      commandArgs: failArgs,
       cacheNonZero: false,
     })).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
     expect(readFileSync(failCounter, "utf8")).toBe("x")
 
     // Passing failureBackoffMs: 0 bypasses negative cache.
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [failScript],
+    expect(await probeCliHelpOutcomeAsync(failCmd, ["--help"], {
+      commandArgs: failArgs,
       cacheNonZero: false,
       failureBackoffMs: 0,
     })).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
     expect(readFileSync(failCounter, "utf8")).toBe("xx")
 
     // Default cacheNonZero: true does not receive a cached strict-only `failed` outcome.
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [failScript],
+    expect(await probeCliHelpOutcomeAsync(failCmd, ["--help"], {
+      commandArgs: failArgs,
     })).toMatchObject({ status: "ok", text: "Error: ENOSPC: no space left on device\n" })
     expect(readFileSync(failCounter, "utf8")).toBe("xxx")
 
@@ -439,16 +489,265 @@ describe("async CLI help probe, cancellation, deduplication, and backoff (#40)",
         .toMatchObject({ status: "ok", text: "Usage: fixed-bin\n" })
     }
 
-    // 5. Invalid cwd does not poison negative cache for a valid cwd.
-    const validScript = join(root, "valid.mjs")
-    writeFileSync(validScript, `process.stdout.write("Usage: valid\\n")`)
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [validScript],
+    // 5. Invalid cwd fails both before and after warming the positive cache.
+    const [validCmd, validArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "valid.sh")
+          writeFileSync(sh, "printf 'Usage: valid\\n'\n")
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "valid.mjs")
+          writeFileSync(js, `process.stdout.write("Usage: valid\\n")`)
+          return [process.execPath, [js]] as const
+        })()
+    expect(await probeCliHelpOutcomeAsync(validCmd, ["--help"], {
+      commandArgs: validArgs,
       cwd: join(root, "does-not-exist"),
     })).toEqual({ status: "unavailable" })
-    expect(await probeCliHelpOutcomeAsync(process.execPath, ["--help"], {
-      commandArgs: [validScript],
+    expect(await probeCliHelpOutcomeAsync(validCmd, ["--help"], {
+      commandArgs: validArgs,
       cwd: root,
     })).toMatchObject({ status: "ok", text: "Usage: valid\n" })
+    // Even after warming positive cache, a nonexistent cwd must still fail closed.
+    expect(await probeCliHelpOutcomeAsync(validCmd, ["--help"], {
+      commandArgs: validArgs,
+      cwd: join(root, "does-not-exist"),
+    })).toEqual({ status: "unavailable" })
+    expect(probeCliHelpOutcomeSync(validCmd, ["--help"], {
+      commandArgs: validArgs,
+      cwd: join(root, "does-not-exist"),
+    })).toEqual({ status: "unavailable" })
+  })
+
+  it("isolates strict vs permissive positive cache entries across concurrent and sequential calls", async () => {
+    const root = makeTempDir()
+    const counter = join(root, "policy-count")
+    const [enospcCmd, enospcArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "enospc.sh")
+          writeFileSync(sh, `printf x >> ${JSON.stringify(counter)}\nsleep 0.05\nprintf 'Error: ENOSPC: no space left on device\\n' >&2\nexit 1\n`)
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "enospc.mjs")
+          writeFileSync(js, `
+            import { appendFileSync } from "node:fs"
+            appendFileSync(${JSON.stringify(counter)}, "x")
+            setTimeout(() => {
+              process.stderr.write("Error: ENOSPC: no space left on device\\n")
+              process.exit(1)
+            }, 60)
+          `)
+          return [process.execPath, [js]] as const
+        })()
+
+    // 1. Concurrent permissive + strict on exit-1 non-usage error:
+    // permissive gets ok, strict gets failed, and subsequent strict NEVER receives poisoned ok.
+    const [concPerm, concStrict] = await Promise.all([
+      probeCliHelpOutcomeAsync(enospcCmd, ["--help"], { commandArgs: enospcArgs, cacheNonZero: true }),
+      probeCliHelpOutcomeAsync(enospcCmd, ["--help"], { commandArgs: enospcArgs, cacheNonZero: false }),
+    ])
+    expect(concPerm).toMatchObject({ status: "ok", text: "Error: ENOSPC: no space left on device\n" })
+    expect(concStrict).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
+    expect(readFileSync(counter, "utf8")).toBe("x")
+
+    // Subsequent strict with backoff disabled still gets failed (never ok!).
+    expect(await probeCliHelpOutcomeAsync(enospcCmd, ["--help"], {
+      commandArgs: enospcArgs,
+      cacheNonZero: false,
+      failureBackoffMs: 0,
+    })).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
+    expect(readFileSync(counter, "utf8")).toBe("xx")
+
+    // 2. Sequential permissive -> strict (both sync and async) never leaks non-usage non-zero ok to strict.
+    clearCliHelpCache()
+    writeFileSync(counter, "")
+    expect(await probeCliHelpOutcomeAsync(enospcCmd, ["--help"], {
+      commandArgs: enospcArgs,
+      cacheNonZero: true,
+    })).toMatchObject({ status: "ok" })
+    expect(await probeCliHelpOutcomeAsync(enospcCmd, ["--help"], {
+      commandArgs: enospcArgs,
+      cacheNonZero: false,
+    })).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
+    expect(probeCliHelpOutcomeSync(enospcCmd, ["--help"], {
+      commandArgs: enospcArgs,
+      cacheNonZero: false,
+    })).toEqual({ status: "failed", text: "Error: ENOSPC: no space left on device\n" })
+    expect(readFileSync(counter, "utf8")).toBe("xxx")
+
+    // 3. Genuine exit-0 output is shared cleanly between permissive and strict callers.
+    const okCounter = join(root, "ok-count")
+    const [okCmd, okArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "ok.sh")
+          writeFileSync(sh, `printf x >> ${JSON.stringify(okCounter)}\nprintf 'clean-zero-exit-help\\n'\n`)
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "ok.mjs")
+          writeFileSync(js, `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(okCounter)}, "x"); process.stdout.write("clean-zero-exit-help\\n")`)
+          return [process.execPath, [js]] as const
+        })()
+    expect(await probeCliHelpOutcomeAsync(okCmd, ["--help"], {
+      commandArgs: okArgs,
+      cacheNonZero: true,
+    })).toMatchObject({ status: "ok", text: "clean-zero-exit-help\n" })
+    expect(await probeCliHelpOutcomeAsync(okCmd, ["--help"], {
+      commandArgs: okArgs,
+      cacheNonZero: false,
+    })).toMatchObject({ status: "ok", text: "clean-zero-exit-help\n" })
+    expect(readFileSync(okCounter, "utf8")).toBe("x")
+  })
+
+  it("isolates concurrent and cached probes across distinct working directories and environments", async () => {
+    const root = makeTempDir()
+    const dirA = join(root, "dir-a")
+    const dirB = join(root, "dir-b")
+    mkdirSync(dirA)
+    mkdirSync(dirB)
+
+    const [ctxCmd, ctxArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "ctx.sh")
+          writeFileSync(sh, "sleep 0.05\nprintf 'cwd=%s|tag=%s' \"$(pwd -P)\" \"${EXOGENT_TAG:-}\"\n")
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "ctx.mjs")
+          writeFileSync(js, `setTimeout(() => { process.stdout.write("cwd=" + process.cwd() + "|tag=" + (process.env.EXOGENT_TAG ?? "")) }, 80)`)
+          return [process.execPath, [js]] as const
+        })()
+
+    const [resA, resB] = await Promise.all([
+      probeCliHelpOutcomeAsync(ctxCmd, ["--help"], { commandArgs: ctxArgs, cwd: dirA }),
+      probeCliHelpOutcomeAsync(ctxCmd, ["--help"], { commandArgs: ctxArgs, cwd: dirB }),
+    ])
+    expect(resA).toMatchObject({ status: "ok", text: `cwd=${dirA}|tag=` })
+    expect(resB).toMatchObject({ status: "ok", text: `cwd=${dirB}|tag=` })
+
+    const envA = { ...process.env, EXOGENT_TAG: "alpha" }
+    const envB = { ...process.env, EXOGENT_TAG: "beta" }
+    const [envResA, envResB] = await Promise.all([
+      probeCliHelpOutcomeAsync(ctxCmd, ["--help"], { commandArgs: ctxArgs, cwd: dirA, env: envA }),
+      probeCliHelpOutcomeAsync(ctxCmd, ["--help"], { commandArgs: ctxArgs, cwd: dirA, env: envB }),
+    ])
+    expect(envResA).toMatchObject({ status: "ok", text: `cwd=${dirA}|tag=alpha` })
+    expect(envResB).toMatchObject({ status: "ok", text: `cwd=${dirA}|tag=beta` })
+  })
+
+  it("bypasses shorter timeout backoff for larger budgets, guards stale completions, and respects in-flight cache clear", async () => {
+    const root = makeTempDir()
+
+    // 1. Sequential short-timeout -> long-timeout bypasses short timeout backoff.
+    let slowCmd: string
+    let slowArgs: string[]
+    let shortBudgetMs: number
+    if (process.platform !== "win32") {
+      const sh = join(root, "slow-350.sh")
+      writeFileSync(sh, "sleep 0.35\nprintf 'Usage: finished-350ms\\n'\n")
+      slowCmd = "/bin/sh"
+      slowArgs = [sh]
+      shortBudgetMs = 120
+    } else {
+      const js = join(root, "slow-350.mjs")
+      writeFileSync(js, `setTimeout(() => process.stdout.write("Usage: finished-350ms\\n"), 450)`)
+      slowCmd = process.execPath
+      slowArgs = [js]
+      shortBudgetMs = 150
+    }
+    expect(await probeCliHelpOutcomeAsync(slowCmd, ["--help"], {
+      commandArgs: slowArgs,
+      timeoutMs: shortBudgetMs,
+    })).toEqual({ status: "timed_out" })
+    // Equal budget hits negative cache immediately.
+    expect(await probeCliHelpOutcomeAsync(slowCmd, ["--help"], {
+      commandArgs: slowArgs,
+      timeoutMs: shortBudgetMs,
+    })).toEqual({ status: "timed_out" })
+    // Strictly larger budget bypasses shorter timeout backoff and succeeds.
+    expect(await probeCliHelpOutcomeAsync(slowCmd, ["--help"], {
+      commandArgs: slowArgs,
+      timeoutMs: 3000,
+    })).toMatchObject({ status: "ok", text: "Usage: finished-350ms\n" })
+
+    // 2. Stale terminating probe must NOT overwrite cache after a newer longer-budget probe starts.
+    if (process.platform !== "win32") {
+      const raceStarted = join(root, "race-started")
+      const raceFast = join(root, "race-fast")
+      const attempt2Started = join(root, "attempt2-started")
+      const allowFinish = join(root, "allow-finish")
+      const raceSh = join(root, "race.sh")
+      writeFileSync(raceSh, `if [ -f ${JSON.stringify(raceFast)} ]; then
+  printf 1 > ${JSON.stringify(attempt2Started)}
+  while [ ! -f ${JSON.stringify(allowFinish)} ]; do sleep 0.02; done
+  printf 'Usage: attempt-2-ok\\n'
+else
+  trap '' TERM
+  printf 1 > ${JSON.stringify(raceStarted)}
+  sleep 60
+fi
+`)
+
+      const raceStartedAt = Date.now()
+      const attempt1 = probeCliHelpOutcomeAsync("/bin/sh", ["--help"], {
+        commandArgs: [raceSh],
+        timeoutMs: 300,
+      })
+      expect(await waitForFile(raceStarted)).toBe(true)
+      // Wait until attempt1's 300ms timer fires and attempt1 enters its 200ms SIGTERM->SIGKILL reap window.
+      const waitIntoReapMs = Math.max(20, 340 - (Date.now() - raceStartedAt))
+      await new Promise(resolve => setTimeout(resolve, waitIntoReapMs))
+      writeFileSync(raceFast, "1")
+      const attempt2 = probeCliHelpOutcomeAsync("/bin/sh", ["--help"], {
+        commandArgs: [raceSh],
+        timeoutMs: 5000,
+      })
+      expect(await waitForFile(attempt2Started)).toBe(true)
+      // attempt1 finishes reaping while attempt2 is deterministically parked on allowFinish.
+      expect(await attempt1).toEqual({ status: "timed_out" })
+      // A third caller arriving right after attempt1 reaps must join attempt2 and succeed, NOT get stale timed_out!
+      const attempt3 = probeCliHelpOutcomeAsync("/bin/sh", ["--help"], {
+        commandArgs: [raceSh],
+        timeoutMs: 3000,
+      })
+      writeFileSync(allowFinish, "1")
+      expect(await attempt2).toMatchObject({ status: "ok", text: "Usage: attempt-2-ok\n" })
+      expect(await attempt3).toMatchObject({ status: "ok", text: "Usage: attempt-2-ok\n" })
+    }
+
+    // 3. clearCliHelpCache() during an active probe prevents the stale probe from populating the new epoch.
+    const clearCounter = join(root, "clear-count")
+    const clearStarted = join(root, "clear-started")
+    const [clearCmd, clearArgs] = process.platform !== "win32"
+      ? (() => {
+          const sh = join(root, "clear-race.sh")
+          writeFileSync(sh, `printf x >> ${JSON.stringify(clearCounter)}\nprintf 1 > ${JSON.stringify(clearStarted)}\nsleep 0.12\nprintf 'Usage: epoch-check\\n'\n`)
+          return ["/bin/sh", [sh]] as const
+        })()
+      : (() => {
+          const js = join(root, "clear-race.mjs")
+          writeFileSync(js, `
+            import { appendFileSync, writeFileSync } from "node:fs"
+            appendFileSync(${JSON.stringify(clearCounter)}, "x")
+            writeFileSync(${JSON.stringify(clearStarted)}, "1")
+            setTimeout(() => process.stdout.write("Usage: epoch-check\\n"), 120)
+          `)
+          return [process.execPath, [js]] as const
+        })()
+    const beforeClear = probeCliHelpOutcomeAsync(clearCmd, ["--help"], {
+      commandArgs: clearArgs,
+      timeoutMs: 3000,
+    })
+    expect(await waitForFile(clearStarted)).toBe(true)
+    clearCliHelpCache()
+    expect(await beforeClear).toMatchObject({ status: "ok", text: "Usage: epoch-check\n" })
+    // Cache was cleared mid-flight, so the next call must re-probe fresh.
+    expect(await probeCliHelpOutcomeAsync(clearCmd, ["--help"], {
+      commandArgs: clearArgs,
+      timeoutMs: 3000,
+    })).toMatchObject({ status: "ok", text: "Usage: epoch-check\n" })
+    expect(readFileSync(clearCounter, "utf8")).toBe("xx")
   })
 })

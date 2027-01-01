@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 import os
 import re
@@ -30,14 +31,72 @@ _USAGE_OR_HELP_OUTPUT = re.compile(
     re.I,
 )
 
-_help_cache: dict[tuple, dict[str, str]] = {}
-_negative_help_cache: dict[tuple, tuple[dict[str, str], float, float]] = {}
+
+@dataclass(frozen=True)
+class _PositiveCacheEntry:
+    command_path: str
+    text: str
+    non_usage_non_zero: bool
+
+
+@dataclass(frozen=True)
+class _NegativeCacheEntry:
+    outcome: dict[str, str]
+    recorded_ms: float
+    backoff_ms: float
+    timeout_ms: int | None = None
+
+
+_help_cache: dict[tuple, _PositiveCacheEntry] = {}
+_negative_help_cache: dict[tuple, _NegativeCacheEntry] = {}
 _in_flight_help_probes: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, _InFlightHelpProbe]] = WeakKeyDictionary()
+_latest_key_attempt: dict[tuple, int] = {}
 _help_cache_epoch = 0
+_help_attempt_seq = 0
 
 
 def _now_ms() -> float:
     return time.monotonic() * 1000.0
+
+
+def _canonical_cwd(cwd: str | None) -> str | None:
+    raw = os.getcwd() if cwd is None else cwd
+    try:
+        if not os.path.isdir(raw):
+            return None
+        return os.path.realpath(raw)
+    except OSError:
+        return None
+
+
+def _env_fingerprint(env: Mapping[str, str]) -> str:
+    is_win = os.name == "nt"
+    normalized: dict[str, str] = {}
+    for key, value in env.items():
+        if value is None:
+            continue
+        normalized[key.upper() if is_win else key] = str(value)
+    hasher = hashlib.sha256()
+    for key in sorted(normalized):
+        value = normalized[key]
+        hasher.update(f"{len(key)}:{key}={len(value)}:{value}\0".encode("utf-8", errors="surrogateescape"))
+    return hasher.hexdigest()
+
+
+def _next_key_attempt(key: tuple) -> int:
+    global _help_attempt_seq
+    _help_attempt_seq += 1
+    attempt = _help_attempt_seq
+    if key in _latest_key_attempt:
+        _latest_key_attempt.pop(key, None)
+    elif len(_latest_key_attempt) >= _MAX_CACHE_ENTRIES * 4:
+        _latest_key_attempt.pop(next(iter(_latest_key_attempt)))
+    _latest_key_attempt[key] = attempt
+    return attempt
+
+
+def _is_latest_attempt(key: tuple, epoch: int, attempt: int) -> bool:
+    return epoch == _help_cache_epoch and _latest_key_attempt.get(key) == attempt
 
 
 def _resolve_failure_backoff_ms(value: int | float | None) -> float:
@@ -49,41 +108,70 @@ def _resolve_failure_backoff_ms(value: int | float | None) -> float:
     return fval if math.isfinite(fval) and fval >= 0 else float(_DEFAULT_FAILURE_BACKOFF_MS)
 
 
+def _get_positive_cache(key: tuple, cache_non_zero: bool) -> dict[str, str] | None:
+    entry = _help_cache.get(key)
+    if entry is None:
+        return None
+    # Never satisfy a strict (`cache_non_zero=False`) probe with a cached non-usage non-zero output.
+    if entry.non_usage_non_zero and not cache_non_zero:
+        return None
+    return {"commandPath": entry.command_path, "text": entry.text}
+
+
 def _get_negative_cache(
     key: tuple,
     cache_non_zero: bool,
     requested_backoff_ms: float,
+    requested_timeout_ms: int,
 ) -> dict[str, str] | None:
     if requested_backoff_ms <= 0:
         return None
     cached = _negative_help_cache.get(key)
     if cached is None:
         return None
-    outcome, recorded_ms, backoff_ms = cached
     now = _now_ms()
-    effective_backoff_ms = min(backoff_ms, requested_backoff_ms)
-    if now < recorded_ms or now - recorded_ms >= effective_backoff_ms:
-        if now < recorded_ms or now - recorded_ms >= backoff_ms:
+    effective_backoff_ms = min(cached.backoff_ms, requested_backoff_ms)
+    if now < cached.recorded_ms or now - cached.recorded_ms >= effective_backoff_ms:
+        if now < cached.recorded_ms or now - cached.recorded_ms >= cached.backoff_ms:
             _negative_help_cache.pop(key, None)
         return None
     # Strict non-zero runtime failures (`status == "failed"`) apply only when `cache_non_zero=False`.
-    if outcome["status"] == "failed" and cache_non_zero:
+    if cached.outcome["status"] == "failed" and cache_non_zero:
         return None
-    return dict(outcome)
+    # A shorter timeout backoff must not suppress a caller requesting a strictly larger timeout budget.
+    if (
+        cached.outcome["status"] == "timed_out"
+        and cached.timeout_ms is not None
+        and requested_timeout_ms > cached.timeout_ms
+    ):
+        return None
+    return dict(cached.outcome)
 
 
-def _set_negative_cache(key: tuple, outcome: dict[str, str], backoff_ms: float) -> None:
+def _set_negative_cache(
+    key: tuple,
+    outcome: dict[str, str],
+    backoff_ms: float,
+    timeout_ms: int | None = None,
+) -> None:
     if backoff_ms <= 0:
         return
     if key in _negative_help_cache:
         _negative_help_cache.pop(key, None)
     elif len(_negative_help_cache) >= _MAX_CACHE_ENTRIES:
         _negative_help_cache.pop(next(iter(_negative_help_cache)))
-    _negative_help_cache[key] = (dict(outcome), _now_ms(), backoff_ms)
+    _negative_help_cache[key] = _NegativeCacheEntry(
+        outcome=dict(outcome),
+        recorded_ms=_now_ms(),
+        backoff_ms=backoff_ms,
+        timeout_ms=timeout_ms if outcome["status"] == "timed_out" else None,
+    )
 
 
-def _set_positive_cache(key: tuple, entry: dict[str, str]) -> None:
-    _negative_help_cache.pop(key, None)
+def _set_positive_cache(key: tuple, entry: _PositiveCacheEntry) -> None:
+    # Only genuine exit-0 or recognized usage/help output clears strict failure backoff.
+    if not entry.non_usage_non_zero:
+        _negative_help_cache.pop(key, None)
     if key in _help_cache:
         _help_cache.pop(key, None)
     elif len(_help_cache) >= _MAX_CACHE_ENTRIES:
@@ -91,13 +179,19 @@ def _set_positive_cache(key: tuple, entry: dict[str, str]) -> None:
     _help_cache[key] = entry
 
 
+def _is_non_usage_non_zero(returncode: int | None, text: str) -> bool:
+    return returncode != 0 and _USAGE_OR_HELP_OUTPUT.search(text) is None
+
+
 def _classify_help_exit(
     command_path: str,
     returncode: int | None,
     text: str,
     cache_non_zero: bool,
+    *,
+    treat_signal_as_unavailable: bool,
 ) -> dict[str, str]:
-    if os.name != "nt" and returncode is not None and returncode < 0:
+    if treat_signal_as_unavailable and os.name != "nt" and returncode is not None and returncode < 0:
         return {"status": "unavailable"}
     # Treat an empty non-zero exit (e.g. unknown probe) as unprobed instead of caching a failure.
     if returncode != 0 and not text.strip():
@@ -112,6 +206,7 @@ def _classify_help_exit(
 class _AsyncProbeWaiter:
     cache_non_zero: bool
     failure_backoff_ms: float
+    timeout_ms: int
     future: asyncio.Future
     settled: bool = False
     timer_handle: asyncio.TimerHandle | None = None
@@ -129,6 +224,7 @@ class _AsyncProbeWaiter:
 @dataclass(eq=False)
 class _InFlightHelpProbe:
     epoch: int
+    attempt: int
     key: tuple
     task: asyncio.Task
     stop_event: asyncio.Event
@@ -231,7 +327,8 @@ def _cache_key(
     command_path: str,
     command_args: Sequence[str],
     help_args: Sequence[str],
-    cwd: str | None = None,
+    effective_cwd: str,
+    env_hash: str,
 ) -> tuple | None:
     try:
         st = os.stat(command_path)
@@ -241,7 +338,7 @@ def _cache_key(
     if command_args:
         first_arg = command_args[0]
         if isinstance(first_arg, str) and first_arg and "\0" not in first_arg:
-            arg_path = first_arg if os.path.isabs(first_arg) else os.path.abspath(os.path.join(cwd or os.getcwd(), first_arg))
+            arg_path = first_arg if os.path.isabs(first_arg) else os.path.abspath(os.path.join(effective_cwd, first_arg))
             try:
                 arg_st = os.stat(arg_path)
                 if os.path.isfile(arg_path):
@@ -249,7 +346,16 @@ def _cache_key(
                     arg0_key = f"{arg_real}:{arg_st.st_mtime_ns}:{arg_st.st_size}"
             except OSError:
                 pass
-    return (command_path, st.st_mtime_ns, st.st_size, arg0_key, tuple(command_args), tuple(help_args))
+    return (
+        command_path,
+        st.st_mtime_ns,
+        st.st_size,
+        arg0_key,
+        effective_cwd,
+        env_hash,
+        tuple(command_args),
+        tuple(help_args),
+    )
 
 
 def probe_cli_help_outcome_sync(
@@ -263,16 +369,21 @@ def probe_cli_help_outcome_sync(
     cache_non_zero: bool = True,
 ) -> dict[str, str]:
     """Run a bounded, cached CLI help probe and distinguish timeouts/unavailability from empty failures."""
+    effective_cwd = _canonical_cwd(cwd)
+    if effective_cwd is None:
+        return {"status": "unavailable"}
     effective_env = dict(os.environ) if env is None else dict(env)
-    command_path = resolve_executable_path(command, effective_env, cwd)
+    command_path = resolve_executable_path(command, effective_env, effective_cwd)
     if not command_path:
         return {"status": "unavailable"}
-    key = _cache_key(command_path, command_args, help_args, cwd)
+    key = _cache_key(command_path, command_args, help_args, effective_cwd, _env_fingerprint(effective_env))
     if key is None:
         return {"status": "unavailable"}
-    cached = _help_cache.get(key)
+    cached = _get_positive_cache(key, cache_non_zero)
     if cached is not None:
         return {"status": "ok", **cached}
+    epoch = _help_cache_epoch
+    attempt = _next_key_attempt(key)
     effective_timeout_ms = timeout_ms if timeout_ms > 0 else _DEFAULT_HELP_TIMEOUT_MS
     try:
         proc = subprocess.run(
@@ -293,12 +404,25 @@ def probe_cli_help_outcome_sync(
     stderr = (proc.stderr or b"")[:_HELP_MAX_BYTES].decode("utf-8", errors="replace")
     combined = "\n".join(part for part in (stdout, stderr) if part)
     text = strip_ansi(combined)
-    outcome = _classify_help_exit(command_path, proc.returncode, text, cache_non_zero)
+    outcome = _classify_help_exit(
+        command_path,
+        proc.returncode,
+        text,
+        cache_non_zero,
+        treat_signal_as_unavailable=False,
+    )
     if outcome["status"] != "ok":
         return outcome
-    entry = {"commandPath": outcome["commandPath"], "text": outcome["text"]}
-    _set_positive_cache(key, entry)
-    return {"status": "ok", **entry}
+    if _is_latest_attempt(key, epoch, attempt):
+        _set_positive_cache(
+            key,
+            _PositiveCacheEntry(
+                command_path=outcome["commandPath"],
+                text=outcome["text"],
+                non_usage_non_zero=_is_non_usage_non_zero(proc.returncode, text),
+            ),
+        )
+    return {"status": "ok", "commandPath": outcome["commandPath"], "text": outcome["text"]}
 
 
 def probe_cli_help_sync(
@@ -324,35 +448,33 @@ def probe_cli_help_sync(
     return {"commandPath": outcome["commandPath"], "text": outcome["text"]}
 
 
-async def _read_bounded(stream: asyncio.StreamReader, limit: int) -> bytes:
+async def _read_bounded(stream: asyncio.StreamReader, limit: int, discard_flag: list[bool]) -> bytes:
     chunks: list[bytes] = []
     collected = 0
     while True:
         chunk = await stream.read(65536)
         if not chunk:
             break
-        if collected < limit:
+        if not discard_flag[0] and collected < limit:
             take = chunk[: limit - collected]
             chunks.append(take)
             collected += len(take)
     return b"".join(chunks)
 
 
-async def _wait_child_io(child: asyncio.subprocess.Process) -> tuple[int, bytes, bytes]:
-    tasks = [
-        asyncio.create_task(wait_for_exit(child)),
-        asyncio.create_task(_read_bounded(child.stdout, _HELP_MAX_BYTES)),
-        asyncio.create_task(_read_bounded(child.stderr, _HELP_MAX_BYTES)),
-    ]
-    try:
-        code, raw_stdout, raw_stderr = await asyncio.gather(*tasks)
-        return code, raw_stdout, raw_stderr
-    except BaseException:
-        for t in tasks:
-            if not t.done():
-                t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
+def _close_child_transports(child: asyncio.subprocess.Process) -> None:
+    transport = getattr(child, "_transport", None)
+    if transport is None:
+        return
+    for fd in (0, 1, 2):
+        try:
+            pipe = transport.get_pipe_transport(fd)
+        except Exception:
+            pipe = None
+        if pipe is not None and not pipe.is_closing():
+            pipe.close()
+    if not transport.is_closing():
+        transport.close()
 
 
 async def _run_help_probe_process(
@@ -377,26 +499,59 @@ async def _run_help_probe_process(
     except asyncio.CancelledError:
         return {"commandPath": command_path, "kind": stop_reason[0] or "aborted", "returncode": None, "text": ""}
 
-    io_task: asyncio.Task | None = None
-    stop_wait_task: asyncio.Task | None = None
+    discard_flag = [False]
+    stdout_task: asyncio.Task[bytes] | None = None
+    stderr_task: asyncio.Task[bytes] | None = None
+    exit_task: asyncio.Task[int] | None = None
+    complete_task: asyncio.Task[tuple[int, bytes, bytes]] | None = None
+    stop_wait_task: asyncio.Task[bool] | None = None
+
+    async def _drain_and_stop() -> None:
+        discard_flag[0] = True
+        for t in (exit_task, complete_task, stop_wait_task):
+            if t is not None and not t.done():
+                t.cancel()
+        # Keep stdout/stderr readers draining and discarding while the process group terminates
+        # so a SIGTERM-ignoring writer cannot accumulate unbounded bytes in StreamReader buffers.
+        try:
+            await stop_process_group(child, grace_ms=_HELP_STOP_GRACE_MS)
+        finally:
+            readers = [t for t in (stdout_task, stderr_task) if t is not None]
+            if readers:
+                _, pending = await asyncio.wait(readers, timeout=0.25)
+                for t in pending:
+                    t.cancel()
+                await asyncio.gather(*readers, return_exceptions=True)
+            others = [t for t in (exit_task, complete_task, stop_wait_task) if t is not None]
+            if others:
+                await asyncio.gather(*others, return_exceptions=True)
+            _close_child_transports(child)
+
     try:
         child.stdin.close()
+        stdout_task = asyncio.create_task(_read_bounded(child.stdout, _HELP_MAX_BYTES, discard_flag))
+        stderr_task = asyncio.create_task(_read_bounded(child.stderr, _HELP_MAX_BYTES, discard_flag))
         if stop_event.is_set():
-            await stop_process_group(child, grace_ms=_HELP_STOP_GRACE_MS)
+            await _drain_and_stop()
             return {"commandPath": command_path, "kind": stop_reason[0] or "aborted", "returncode": None, "text": ""}
 
-        io_task = asyncio.create_task(_wait_child_io(child))
+        exit_task = asyncio.create_task(wait_for_exit(child))
+
+        async def _await_all() -> tuple[int, bytes, bytes]:
+            await asyncio.wait((exit_task, stdout_task, stderr_task), return_when=asyncio.ALL_COMPLETED)
+            return exit_task.result(), stdout_task.result(), stderr_task.result()
+
+        complete_task = asyncio.create_task(_await_all())
         stop_wait_task = asyncio.create_task(stop_event.wait())
-        done, _ = await asyncio.wait((io_task, stop_wait_task), return_when=asyncio.FIRST_COMPLETED)
-        if stop_wait_task in done and not io_task.done():
-            io_task.cancel()
-            await asyncio.gather(io_task, return_exceptions=True)
-            await stop_process_group(child, grace_ms=_HELP_STOP_GRACE_MS)
+        done, _ = await asyncio.wait((complete_task, stop_wait_task), return_when=asyncio.FIRST_COMPLETED)
+        if stop_wait_task in done and not complete_task.done():
+            await _drain_and_stop()
             return {"commandPath": command_path, "kind": stop_reason[0] or "aborted", "returncode": None, "text": ""}
         if not stop_wait_task.done():
             stop_wait_task.cancel()
             await asyncio.gather(stop_wait_task, return_exceptions=True)
-        returncode, raw_stdout, raw_stderr = await io_task
+        returncode, raw_stdout, raw_stderr = await complete_task
+        _close_child_transports(child)
         stdout = raw_stdout.decode("utf-8", errors="replace")
         stderr = raw_stderr.decode("utf-8", errors="replace")
         combined = "\n".join(part for part in (stdout, stderr) if part)
@@ -407,13 +562,7 @@ async def _run_help_probe_process(
             "text": strip_ansi(combined),
         }
     except BaseException:
-        for t in (io_task, stop_wait_task):
-            if t is not None and not t.done():
-                t.cancel()
-        pending = [t for t in (io_task, stop_wait_task) if t is not None]
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        await stop_process_group(child, grace_ms=_HELP_STOP_GRACE_MS)
+        await _drain_and_stop()
         raise
 
 
@@ -436,7 +585,7 @@ def _finish_in_flight_probe(
                     waiter.future.set_result({"status": "aborted"})
         else:
             max_backoff = max((w.failure_backoff_ms for w in active_waiters), default=0.0)
-            if entry.epoch == _help_cache_epoch:
+            if _is_latest_attempt(entry.key, entry.epoch, entry.attempt):
                 _set_negative_cache(entry.key, {"status": "unavailable"}, max_backoff)
             for waiter in active_waiters:
                 if not waiter.future.done():
@@ -452,45 +601,61 @@ def _finish_in_flight_probe(
         return
     if kind == "timed_out":
         max_backoff = max((w.failure_backoff_ms for w in active_waiters), default=0.0)
-        if entry.epoch == _help_cache_epoch:
-            _set_negative_cache(entry.key, {"status": "timed_out"}, max_backoff)
+        max_timeout = max((w.timeout_ms for w in active_waiters), default=0)
+        if _is_latest_attempt(entry.key, entry.epoch, entry.attempt):
+            _set_negative_cache(
+                entry.key,
+                {"status": "timed_out"},
+                max_backoff,
+                timeout_ms=max_timeout if max_timeout > 0 else None,
+            )
         for waiter in active_waiters:
             if not waiter.future.done():
                 waiter.future.set_result({"status": "timed_out"})
         return
     if kind == "unavailable":
         max_backoff = max((w.failure_backoff_ms for w in active_waiters), default=0.0)
-        if entry.epoch == _help_cache_epoch:
+        if _is_latest_attempt(entry.key, entry.epoch, entry.attempt):
             _set_negative_cache(entry.key, {"status": "unavailable"}, max_backoff)
         for waiter in active_waiters:
             if not waiter.future.done():
                 waiter.future.set_result({"status": "unavailable"})
         return
 
-    positive_result: dict[str, str] | None = None
+    positive_entry: _PositiveCacheEntry | None = None
     negative_outcome: dict[str, str] | None = None
     max_neg_backoff = 0.0
     resolved: list[tuple[_AsyncProbeWaiter, dict[str, str]]] = []
     for waiter in active_waiters:
-        outcome = _classify_help_exit(raw["commandPath"], raw["returncode"], raw["text"], waiter.cache_non_zero)
+        outcome = _classify_help_exit(
+            raw["commandPath"],
+            raw["returncode"],
+            raw["text"],
+            waiter.cache_non_zero,
+            treat_signal_as_unavailable=True,
+        )
         resolved.append((waiter, outcome))
         if outcome["status"] == "ok":
-            if positive_result is None:
-                positive_result = {"commandPath": outcome["commandPath"], "text": outcome["text"]}
+            if positive_entry is None:
+                positive_entry = _PositiveCacheEntry(
+                    command_path=outcome["commandPath"],
+                    text=outcome["text"],
+                    non_usage_non_zero=_is_non_usage_non_zero(raw["returncode"], raw["text"]),
+                )
         else:
             if negative_outcome is None:
-                negative_outcome = outcome
+                negative_outcome = dict(outcome)
             max_neg_backoff = max(max_neg_backoff, waiter.failure_backoff_ms)
 
-    if entry.epoch == _help_cache_epoch:
-        if positive_result is not None:
-            _set_positive_cache(entry.key, positive_result)
-        elif negative_outcome is not None:
+    if _is_latest_attempt(entry.key, entry.epoch, entry.attempt):
+        if positive_entry is not None:
+            _set_positive_cache(entry.key, positive_entry)
+        if negative_outcome is not None and (positive_entry is None or positive_entry.non_usage_non_zero):
             _set_negative_cache(entry.key, negative_outcome, max_neg_backoff)
 
     for waiter, outcome in resolved:
         if not waiter.future.done():
-            waiter.future.set_result(outcome)
+            waiter.future.set_result(dict(outcome))
 
 
 async def probe_cli_help_outcome_async(
@@ -509,34 +674,34 @@ async def probe_cli_help_outcome_async(
     if signal is not None and signal.is_set():
         return {"status": "aborted"}
 
+    effective_cwd = _canonical_cwd(cwd)
+    if effective_cwd is None:
+        return {"status": "unavailable"}
     effective_env = dict(os.environ) if env is None else dict(env)
-    command_path = resolve_executable_path(command, effective_env, cwd)
+    command_path = resolve_executable_path(command, effective_env, effective_cwd)
     if not command_path:
         return {"status": "unavailable"}
-    key = _cache_key(command_path, command_args, help_args, cwd)
+    key = _cache_key(command_path, command_args, help_args, effective_cwd, _env_fingerprint(effective_env))
     if key is None:
         return {"status": "unavailable"}
 
-    cached = _help_cache.get(key)
+    cached = _get_positive_cache(key, cache_non_zero)
     if cached is not None:
         return {"status": "ok", **cached}
 
+    effective_timeout_ms = timeout_ms if timeout_ms > 0 else _DEFAULT_HELP_TIMEOUT_MS
     resolved_backoff_ms = _resolve_failure_backoff_ms(failure_backoff_ms)
-    neg_cached = _get_negative_cache(key, cache_non_zero, resolved_backoff_ms)
+    neg_cached = _get_negative_cache(key, cache_non_zero, resolved_backoff_ms, effective_timeout_ms)
     if neg_cached is not None:
         return neg_cached
 
-    effective_cwd = cwd if cwd is not None else os.getcwd()
-    if cwd is not None and not os.path.isdir(cwd):
-        return {"status": "unavailable"}
-
-    effective_timeout_ms = timeout_ms if timeout_ms > 0 else _DEFAULT_HELP_TIMEOUT_MS
     loop = asyncio.get_running_loop()
     loop_map = _in_flight_help_probes.setdefault(loop, {})
 
     entry = loop_map.get(key)
     if entry is None:
         epoch = _help_cache_epoch
+        attempt = _next_key_attempt(key)
         stop_event = asyncio.Event()
         stop_reason: list[str | None] = [None]
         task = asyncio.create_task(
@@ -551,6 +716,7 @@ async def probe_cli_help_outcome_async(
         )
         entry = _InFlightHelpProbe(
             epoch=epoch,
+            attempt=attempt,
             key=key,
             task=task,
             stop_event=stop_event,
@@ -563,6 +729,7 @@ async def probe_cli_help_outcome_async(
     waiter = _AsyncProbeWaiter(
         cache_non_zero=cache_non_zero,
         failure_backoff_ms=resolved_backoff_ms,
+        timeout_ms=effective_timeout_ms,
         future=future,
     )
 
@@ -584,12 +751,17 @@ async def probe_cli_help_outcome_async(
                 if (
                     reason == "timed_out"
                     and not entry.aborted_by_waiters
-                    and entry.epoch == _help_cache_epoch
+                    and _is_latest_attempt(key, entry.epoch, entry.attempt)
                     and not entry.task.cancelled()
                     and entry.task.exception() is None
                     and entry.task.result()["kind"] == "timed_out"
                 ):
-                    _set_negative_cache(key, {"status": "timed_out"}, resolved_backoff_ms)
+                    _set_negative_cache(
+                        key,
+                        {"status": "timed_out"},
+                        resolved_backoff_ms,
+                        timeout_ms=effective_timeout_ms,
+                    )
                 if not future.done():
                     future.set_result({"status": reason})
 
@@ -672,3 +844,4 @@ def clear_cli_help_cache() -> None:
     _help_cache.clear()
     _negative_help_cache.clear()
     _in_flight_help_probes.clear()
+    _latest_key_attempt.clear()
