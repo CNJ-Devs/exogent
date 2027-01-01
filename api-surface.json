@@ -999,6 +999,192 @@
         ],
         "requiredKwOnlyArgs": []
       },
+      "probe_cli_help_async": {
+        "acceptedArgs": [
+          "command",
+          "command_args",
+          "cwd",
+          "env",
+          "failure_backoff_ms",
+          "help_args",
+          "signal",
+          "timeout_ms"
+        ],
+        "execMode": "async",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "command"
+          },
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "help_args"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "command_args"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "env"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "cwd"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "timeout_ms"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "signal"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "failure_backoff_ms"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
+      "probe_cli_help_outcome_async": {
+        "acceptedArgs": [
+          "cache_non_zero",
+          "command",
+          "command_args",
+          "cwd",
+          "env",
+          "failure_backoff_ms",
+          "help_args",
+          "signal",
+          "timeout_ms"
+        ],
+        "execMode": "async",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "command"
+          },
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "help_args"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "command_args"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "env"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "cwd"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "timeout_ms"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "cache_non_zero"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "signal"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "failure_backoff_ms"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
+      "probe_cli_help_outcome_sync": {
+        "acceptedArgs": [
+          "cache_non_zero",
+          "command",
+          "command_args",
+          "cwd",
+          "env",
+          "help_args",
+          "timeout_ms"
+        ],
+        "execMode": "sync",
+        "hasKwargs": false,
+        "hasVarArgs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "params": [
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "command"
+          },
+          {
+            "hasDefault": false,
+            "kind": "pos_or_kw",
+            "name": "help_args"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "command_args"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "env"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "cwd"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "timeout_ms"
+          },
+          {
+            "hasDefault": true,
+            "kind": "kwonly",
+            "name": "cache_non_zero"
+          }
+        ],
+        "requiredKwOnlyArgs": []
+      },
       "probe_cli_help_sync": {
         "acceptedArgs": [
           "command",
@@ -5864,6 +6050,131 @@
           }
         }
       },
+      "ProbeCliHelpAsyncOptions": {
+        "hasValue": false,
+        "kind": "interface",
+        "properties": {
+          "cacheNonZero": {
+            "optional": true,
+            "readonly": false,
+            "type": "boolean | undefined"
+          },
+          "commandArgs": {
+            "optional": true,
+            "readonly": false,
+            "type": "readonly string[] | undefined"
+          },
+          "cwd": {
+            "optional": true,
+            "readonly": false,
+            "type": "string | undefined"
+          },
+          "env": {
+            "optional": true,
+            "readonly": false,
+            "type": "ProcessEnv | undefined"
+          },
+          "failureBackoffMs": {
+            "optional": true,
+            "readonly": false,
+            "type": "number | undefined"
+          },
+          "signal": {
+            "optional": true,
+            "readonly": false,
+            "type": "AbortSignal | undefined"
+          },
+          "timeoutMs": {
+            "optional": true,
+            "readonly": false,
+            "type": "number | undefined"
+          }
+        }
+      },
+      "ProbeCliHelpAsyncOutcome": {
+        "discriminant": "status",
+        "hasValue": false,
+        "kind": "type",
+        "members": [
+          "\"aborted\"",
+          "\"empty_failure\"",
+          "\"failed\"",
+          "\"ok\"",
+          "\"timed_out\"",
+          "\"unavailable\""
+        ],
+        "variants": {
+          "\"aborted\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"aborted\""
+              }
+            }
+          },
+          "\"empty_failure\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"empty_failure\""
+              }
+            }
+          },
+          "\"failed\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"failed\""
+              },
+              "text": {
+                "optional": false,
+                "readonly": false,
+                "type": "string"
+              }
+            }
+          },
+          "\"ok\"": {
+            "properties": {
+              "commandPath": {
+                "optional": false,
+                "readonly": false,
+                "type": "string"
+              },
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"ok\""
+              },
+              "text": {
+                "optional": false,
+                "readonly": false,
+                "type": "string"
+              }
+            }
+          },
+          "\"timed_out\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"timed_out\""
+              }
+            }
+          },
+          "\"unavailable\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"unavailable\""
+              }
+            }
+          }
+        }
+      },
       "ProbeCliHelpOptions": {
         "hasValue": false,
         "kind": "interface",
@@ -5892,6 +6203,80 @@
             "optional": true,
             "readonly": false,
             "type": "number | undefined"
+          }
+        }
+      },
+      "ProbeCliHelpOutcome": {
+        "discriminant": "status",
+        "hasValue": false,
+        "kind": "type",
+        "members": [
+          "\"empty_failure\"",
+          "\"failed\"",
+          "\"ok\"",
+          "\"timed_out\"",
+          "\"unavailable\""
+        ],
+        "variants": {
+          "\"empty_failure\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"empty_failure\""
+              }
+            }
+          },
+          "\"failed\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"failed\""
+              },
+              "text": {
+                "optional": false,
+                "readonly": false,
+                "type": "string"
+              }
+            }
+          },
+          "\"ok\"": {
+            "properties": {
+              "commandPath": {
+                "optional": false,
+                "readonly": false,
+                "type": "string"
+              },
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"ok\""
+              },
+              "text": {
+                "optional": false,
+                "readonly": false,
+                "type": "string"
+              }
+            }
+          },
+          "\"timed_out\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"timed_out\""
+              }
+            }
+          },
+          "\"unavailable\"": {
+            "properties": {
+              "status": {
+                "optional": false,
+                "readonly": false,
+                "type": "\"unavailable\""
+              }
+            }
           }
         }
       },
@@ -7530,6 +7915,96 @@
               }
             ],
             "returnType": "PreflightResult"
+          }
+        ]
+      },
+      "probeCliHelpAsync": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "async",
+            "isAsync": true,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "string"
+              },
+              {
+                "optional": false,
+                "rest": false,
+                "type": "readonly string[]"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "ProbeCliHelpAsyncOptions"
+              }
+            ],
+            "returnType": "Promise<ProbeCliHelpResult | undefined>"
+          }
+        ]
+      },
+      "probeCliHelpOutcomeAsync": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "async",
+            "isAsync": true,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "string"
+              },
+              {
+                "optional": false,
+                "rest": false,
+                "type": "readonly string[]"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "ProbeCliHelpAsyncOptions"
+              }
+            ],
+            "returnType": "Promise<ProbeCliHelpAsyncOutcome>"
+          }
+        ]
+      },
+      "probeCliHelpOutcomeSync": {
+        "hasValue": true,
+        "kind": "function",
+        "signatures": [
+          {
+            "asyncMode": "sync",
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "params": [
+              {
+                "optional": false,
+                "rest": false,
+                "type": "string"
+              },
+              {
+                "optional": false,
+                "rest": false,
+                "type": "readonly string[]"
+              },
+              {
+                "optional": true,
+                "rest": false,
+                "type": "ProbeCliHelpOptions"
+              }
+            ],
+            "returnType": "ProbeCliHelpOutcome"
           }
         ]
       },

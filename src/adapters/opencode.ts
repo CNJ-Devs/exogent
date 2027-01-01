@@ -7,7 +7,7 @@ import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
 import {
   classifyQuotaDiagnostic, epochToIso, finiteNonNegative, isQuotaAborted, isUnknownSubcommandText,
-  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable,
+  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelpAsync, quotaError, quotaUnavailable,
   quotaUnsupported, runQuotaCli, validateQuotaOptions,
 } from "./quota.js"
 import type {
@@ -206,7 +206,10 @@ export const opencodeAdapter: OneshotCliAdapter = {
     const launch = prepareQuotaLaunch("opencode", opencodeAdapter.command, profile, options)
     if (!launch) return quotaUnavailable("opencode", "usage_stats", "CLI unavailable.", checkedAt)
 
-    const helpOutcome = probeQuotaHelp(launch, ["stats", "--help"], options)
+    const helpOutcome = await probeQuotaHelpAsync(launch, ["stats", "--help"], options)
+    if (helpOutcome.status === "aborted") {
+      return quotaError("opencode", "usage_stats", "Quota probe cancelled.", checkedAt)
+    }
     if (helpOutcome.status === "timed_out") {
       return quotaUnavailable("opencode", "usage_stats", "Quota probe timed out.", checkedAt)
     }

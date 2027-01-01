@@ -2,7 +2,8 @@
 
 from .adapters import (
     clear_cli_help_cache, create_adapter_registry, extract_usage, get_builtin_adapter, list_models,
-    preflight, probe_cli_help_sync, probe_quota, read_usage, resolve_executable_path, strip_ansi,
+    preflight, probe_cli_help_async, probe_cli_help_outcome_async, probe_cli_help_outcome_sync,
+    probe_cli_help_sync, probe_quota, read_usage, resolve_executable_path, strip_ansi,
     strip_zero_width,
 )
 from .contracts import (
@@ -39,7 +40,8 @@ __all__ = [
     "create_isolated_sign_in_spec", "create_oneshot_session", "create_session", "deduplicate_flags",
     "extract_usage", "flag_value", "get_builtin_adapter", "inspect_process_liveness", "list_models",
     "parse_acp_registry_entry", "parse_cli_envelope", "parse_cli_envelopes",
-    "parse_process_start_fingerprint", "preflight", "prepare_isolated_profile", "probe_cli_help_sync",
+    "parse_process_start_fingerprint", "preflight", "prepare_isolated_profile", "probe_cli_help_async",
+    "probe_cli_help_outcome_async", "probe_cli_help_outcome_sync", "probe_cli_help_sync",
     "probe_process_alive", "probe_quota", "read_usage", "recognize_cli_error", "resolve_executable_path",
     "resolve_flag", "spawn_process_group", "stop_process_group", "strip_ansi", "strip_zero_width",
     "verify_cli_output", "watch_state_file",

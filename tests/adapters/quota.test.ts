@@ -64,6 +64,7 @@ async function waitForFile(path: string, timeoutMs = 2000): Promise<boolean> {
 
 afterEach(() => {
   clearCliHelpCache()
+  vi.restoreAllMocks()
   vi.unstubAllEnvs()
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true })
 })
@@ -1080,7 +1081,8 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
       })
     }
 
-    // Transient non-zero help error (e.g. ENOSPC) is NOT cached as unsupported; recovery succeeds on retry.
+    // Transient non-zero help error (e.g. ENOSPC) is NOT cached as unsupported; it backs off transiently
+    // and recovers cleanly after cache reset / backoff expiry.
     const flakyFlag = join(dir, "flaky-recovered")
     const flakyCursor = join(dir, "flaky-cursor.mjs")
     writeFileSync(flakyCursor, `
@@ -1101,6 +1103,9 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     `)
     const transientFail = await probeQuota("cursor", { command: process.execPath, commandArgs: [flakyCursor] })
     expect(transientFail).toMatchObject({ adapter: "cursor", status: "error", kind: "quota", windows: [] })
+    const backedOff = await probeQuota("cursor", { command: process.execPath, commandArgs: [flakyCursor] })
+    expect(backedOff).toMatchObject({ adapter: "cursor", status: "error", kind: "quota", windows: [] })
+    clearCliHelpCache()
     const recovered = await probeQuota("cursor", { command: process.execPath, commandArgs: [flakyCursor] })
     expect(recovered).toMatchObject({ adapter: "cursor", status: "ok", kind: "quota", plan: "Pro+" })
 
@@ -1132,5 +1137,144 @@ describe("hermetic subprocess probeQuota flows (#37)", () => {
     await expect(probeQuota("codex", {}, { timeoutMs: -1 })).rejects.toThrow(RangeError)
     await expect(probeQuota("opencode", {}, { days: -5 })).rejects.toThrow(RangeError)
     await expect(probeQuota("unknown-provider")).rejects.toThrow(RangeError)
+  })
+
+  it("runs probeQuota help probes asynchronously without blocking the event loop, supports mid-flight abort, and backs off on hung CLIs (#40)", async () => {
+    const dir = makeTempDir()
+
+    const slowCursor = join(dir, "slow-cursor.mjs")
+    writeFileSync(slowCursor, `
+      const args = process.argv.slice(2).join(" ")
+      if (args === "usage --help") {
+        setTimeout(() => process.stdout.write("Usage: grok usage [OPTIONS]\\n  --json  JSON\\n"), 150)
+      } else if (args === "usage --json") {
+        process.stdout.write(${JSON.stringify(JSON.stringify(CURSOR_JSON_PAYLOAD))} + "\\n")
+      } else {
+        process.exit(1)
+      }
+    `)
+    const slowAgy = join(dir, "slow-agy.mjs")
+    writeFileSync(slowAgy, `
+      const args = process.argv.slice(2).join(" ")
+      if (args === "usage --help") {
+        setTimeout(() => process.stdout.write("Usage: agy usage [flags]\\n  --json  JSON\\n"), 150)
+      } else if (args === "usage --json") {
+        process.stdout.write(${JSON.stringify(JSON.stringify(AGY_JSON_PAYLOAD))} + "\\n")
+      } else {
+        process.exit(1)
+      }
+    `)
+    const slowOc = join(dir, "slow-opencode.mjs")
+    writeFileSync(slowOc, `
+      const args = process.argv.slice(2).join(" ")
+      if (args === "stats --help") {
+        setTimeout(() => process.stdout.write("USAGE\\n  opencode stats [flags]\\n  --days integer\\n  --json\\n"), 150)
+      } else if (args === "stats --days 7 --json") {
+        process.stdout.write(${JSON.stringify(JSON.stringify(OPENCODE_STATS_PAYLOAD))} + "\\n")
+      } else {
+        process.exit(1)
+      }
+    `)
+
+    let ticks = 0
+    const ticker = setInterval(() => { ticks++ }, 10)
+    try {
+      const [cursorRes, agyRes, ocRes] = await Promise.all([
+        probeQuota("cursor", { command: process.execPath, commandArgs: [slowCursor] }),
+        probeQuota("antigravity", { command: process.execPath, commandArgs: [slowAgy] }),
+        probeQuota("opencode", { command: process.execPath, commandArgs: [slowOc] }),
+      ])
+      expect(cursorRes).toMatchObject({ adapter: "cursor", status: "ok", plan: "Pro+" })
+      expect(agyRes).toMatchObject({ adapter: "antigravity", status: "ok" })
+      expect(ocRes).toMatchObject({ adapter: "opencode", status: "ok", kind: "usage_stats" })
+      expect(ticks).toBeGreaterThanOrEqual(5)
+    } finally {
+      clearInterval(ticker)
+    }
+
+    // Mid-flight AbortSignal during --help phase cancels cleanly, reaps process group, and does not negative-cache.
+    const helpPidFile = join(dir, "help-abort-pids.json")
+    const helpOkFlag = join(dir, "help-abort-ok")
+    const abortableCursor = join(dir, "abortable-cursor.mjs")
+    writeFileSync(abortableCursor, `
+      import { spawn } from "node:child_process"
+      import { existsSync, renameSync, writeFileSync } from "node:fs"
+      const args = process.argv.slice(2).join(" ")
+      if (args === "usage --help") {
+        if (existsSync(${JSON.stringify(helpOkFlag)})) {
+          process.stdout.write("Usage: grok usage [OPTIONS]\\n  --json  JSON\\n")
+          process.exit(0)
+        }
+        const gc = spawn(process.execPath, [
+          "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
+        ], { stdio: "ignore" })
+        const tmp = ${JSON.stringify(helpPidFile)} + ".tmp"
+        writeFileSync(tmp, JSON.stringify({ pid: process.pid, grandchildPid: gc.pid }))
+        renameSync(tmp, ${JSON.stringify(helpPidFile)})
+        setInterval(() => {}, 1000)
+      } else if (args === "usage --json") {
+        process.stdout.write(${JSON.stringify(JSON.stringify(CURSOR_JSON_PAYLOAD))} + "\\n")
+      } else {
+        process.exit(1)
+      }
+    `)
+
+    const controller = new AbortController()
+    const abortPromise = probeQuota(
+      "cursor",
+      { command: process.execPath, commandArgs: [abortableCursor] },
+      { timeoutMs: 5000, signal: controller.signal },
+    )
+    expect(await waitForFile(helpPidFile)).toBe(true)
+    controller.abort()
+    expect(await abortPromise).toMatchObject({
+      adapter: "cursor", status: "error", kind: "quota", error: "Quota probe cancelled.",
+    })
+    const abortPids = JSON.parse(readFileSync(helpPidFile, "utf8")) as { pid: number; grandchildPid: number }
+    expect(await waitUntilDead(abortPids.pid)).toBe(true)
+    if (process.platform !== "win32") expect(await waitUntilDead(abortPids.grandchildPid)).toBe(true)
+
+    writeFileSync(helpOkFlag, "1")
+    expect(await probeQuota("cursor", { command: process.execPath, commandArgs: [abortableCursor] })).toMatchObject({
+      adapter: "cursor", status: "ok", kind: "quota", plan: "Pro+",
+    })
+
+    // Hung --help applies bounded negative backoff and recovers after TTL expires.
+    let fakeNow = 2_000_000
+    vi.spyOn(Date, "now").mockImplementation(() => fakeNow)
+    const hangCounter = join(dir, "quota-hang-count")
+    const hangRecover = join(dir, "quota-hang-recover")
+    const hungAgy = join(dir, "hung-agy.mjs")
+    writeFileSync(hungAgy, `
+      import { appendFileSync, existsSync } from "node:fs"
+      const args = process.argv.slice(2).join(" ")
+      if (args === "usage --help") {
+        appendFileSync(${JSON.stringify(hangCounter)}, "x")
+        if (existsSync(${JSON.stringify(hangRecover)})) {
+          process.stdout.write("Usage: agy usage [flags]\\n  --json  JSON\\n")
+          process.exit(0)
+        }
+        setInterval(() => {}, 1000)
+      } else if (args === "usage --json") {
+        process.stdout.write(${JSON.stringify(JSON.stringify(AGY_JSON_PAYLOAD))} + "\\n")
+      } else {
+        process.exit(1)
+      }
+    `)
+
+    expect(await probeQuota("antigravity", { command: process.execPath, commandArgs: [hungAgy] }, { timeoutMs: 80 }))
+      .toMatchObject({ adapter: "antigravity", status: "unavailable", error: "Quota probe timed out." })
+    expect(readFileSync(hangCounter, "utf8")).toBe("x")
+
+    writeFileSync(hangRecover, "1")
+    fakeNow += 5_000
+    expect(await probeQuota("antigravity", { command: process.execPath, commandArgs: [hungAgy] }, { timeoutMs: 80 }))
+      .toMatchObject({ adapter: "antigravity", status: "unavailable", error: "Quota probe timed out." })
+    expect(readFileSync(hangCounter, "utf8")).toBe("x")
+
+    fakeNow += 26_000
+    expect(await probeQuota("antigravity", { command: process.execPath, commandArgs: [hungAgy] }, { timeoutMs: 3000 }))
+      .toMatchObject({ adapter: "antigravity", status: "ok", kind: "quota" })
+    expect(readFileSync(hangCounter, "utf8")).toBe("xx")
   })
 })

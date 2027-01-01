@@ -13,7 +13,8 @@ from ._invocation import (
 )
 from ._output import TurnOutput, extract_usage, read_event, read_usage
 from ._probe import (
-    clear_cli_help_cache, merge_probe_env, probe_cli_help_sync, resolve_executable_path,
+    clear_cli_help_cache, merge_probe_env, probe_cli_help_async, probe_cli_help_outcome_async,
+    probe_cli_help_outcome_sync, probe_cli_help_sync, resolve_executable_path,
     strip_ansi, strip_zero_width,
 )
 from ._quota import quota_unsupported, validate_quota_options
