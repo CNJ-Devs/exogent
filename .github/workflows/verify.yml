@@ -21,5 +21,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run check:contracts
+      - run: npm run check:api-compat
       - run: npm test
       - run: npm run smoke

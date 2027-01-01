@@ -1,0 +1,5997 @@
+{
+  "python": {
+    "exogent": {
+      "AdapterCapabilities": {
+        "fields": {
+          "ephemeral": {
+            "optional": false
+          },
+          "interactivePermission": {
+            "optional": false
+          },
+          "midTurnSteer": {
+            "optional": false
+          },
+          "nativeCancel": {
+            "optional": false
+          },
+          "oneshot": {
+            "optional": false
+          },
+          "outputSchema": {
+            "optional": false
+          },
+          "session": {
+            "optional": false
+          },
+          "supportedEfforts": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "AgentEvent": {
+        "kind": "variable"
+      },
+      "ERROR_CODES": {
+        "kind": "variable"
+      },
+      "EXECUTION_MODES": {
+        "kind": "variable"
+      },
+      "ErrorCode": {
+        "kind": "variable",
+        "members": [
+          "\"cancelled\"",
+          "\"context_overflow\"",
+          "\"model_unsupported\"",
+          "\"needs_auth\"",
+          "\"permission_denied\"",
+          "\"process_failed\"",
+          "\"protocol_error\"",
+          "\"quota_exhausted\"",
+          "\"session_gone\"",
+          "\"transient_network\"",
+          "\"unsupported_capability\""
+        ]
+      },
+      "ErrorPayload": {
+        "fields": {
+          "code": {
+            "optional": false
+          },
+          "message": {
+            "optional": false
+          },
+          "retryable": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "ExecutionMode": {
+        "kind": "variable",
+        "members": [
+          "\"auto\"",
+          "\"oneshot\"",
+          "\"session\""
+        ]
+      },
+      "ExogentError": {
+        "kind": "class",
+        "methods": {
+          "as_dict": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      },
+      "PermissionDecision": {
+        "kind": "variable",
+        "members": [
+          "\"allow_once\"",
+          "\"allow_session\"",
+          "\"deny\""
+        ]
+      },
+      "ProcessIdentity": {
+        "fields": {
+          "pid": {
+            "optional": false
+          },
+          "startedAt": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "Session": {
+        "fields": {
+          "binding": {
+            "optional": false
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "descriptor": {
+            "optional": false
+          },
+          "handle": {
+            "optional": false
+          },
+          "identity": {
+            "optional": false
+          },
+          "process": {
+            "optional": false
+          },
+          "route": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "SessionDescriptor": {
+        "fields": {
+          "capabilities": {
+            "optional": false
+          },
+          "handle": {
+            "optional": true
+          },
+          "identity": {
+            "optional": true
+          },
+          "process": {
+            "optional": true
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "SessionIdentity": {
+        "fields": {
+          "agent": {
+            "optional": false
+          },
+          "nativeSessionId": {
+            "optional": false
+          },
+          "transport": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "SessionOptions": {
+        "fields": {
+          "attachMcpServers": {
+            "optional": true
+          },
+          "executionMode": {
+            "optional": false
+          },
+          "trustProfile": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TRUST_PROFILES": {
+        "kind": "variable"
+      },
+      "TransientHandle": {
+        "fields": {
+          "adapter": {
+            "optional": false
+          },
+          "cwd": {
+            "optional": false
+          },
+          "mode": {
+            "optional": false
+          },
+          "pid": {
+            "optional": false
+          },
+          "sessionId": {
+            "optional": false
+          },
+          "startedAt": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TrustProfile": {
+        "kind": "variable",
+        "members": [
+          "\"external-sandbox\"",
+          "\"host-workspace\"",
+          "\"isolated-app\""
+        ]
+      },
+      "TurnInput": {
+        "fields": {
+          "effort": {
+            "optional": true
+          },
+          "ephemeral": {
+            "optional": true
+          },
+          "outputSchema": {
+            "optional": true
+          },
+          "prompt": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "UnsupportedCapabilityError": {
+        "kind": "class",
+        "methods": {}
+      },
+      "UsageMetrics": {
+        "fields": {
+          "cachedInputTokens": {
+            "optional": true
+          },
+          "durationMs": {
+            "optional": true
+          },
+          "inputTokens": {
+            "optional": true
+          },
+          "outputTokens": {
+            "optional": true
+          },
+          "reasoningTokens": {
+            "optional": true
+          },
+          "ttftMs": {
+            "optional": true
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "assert_capabilities": {
+        "acceptedArgs": [
+          "capabilities",
+          "request"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "capture_process_start_time": {
+        "acceptedArgs": [
+          "pid"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "classify_cli_error": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "clear_cli_help_cache": {
+        "acceptedArgs": [],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 0,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "compare_process_start_fingerprints": {
+        "acceptedArgs": [
+          "observed",
+          "saved"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "compose_flags": {
+        "acceptedArgs": [
+          "extra",
+          "flags",
+          "managed",
+          "positionals"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 4,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "create_acp_session": {
+        "acceptedArgs": [
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "create_adapter_registry": {
+        "acceptedArgs": [],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 0,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "create_claude_stream_session": {
+        "acceptedArgs": [
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "create_codex_app_server_session": {
+        "acceptedArgs": [
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "create_isolated_sign_in_spec": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "isolation",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "create_oneshot_session": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "create_session": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "deduplicate_flags": {
+        "acceptedArgs": [
+          "args",
+          "flags"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "extract_usage": {
+        "acceptedArgs": [
+          "record"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "flag_value": {
+        "acceptedArgs": [
+          "name",
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "get_builtin_adapter": {
+        "acceptedArgs": [
+          "kind"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "inspect_process_liveness": {
+        "acceptedArgs": [
+          "pid",
+          "started_at"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "list_models": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "options",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_acp_registry_entry": {
+        "acceptedArgs": [
+          "entry",
+          "options"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_cli_envelope": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_cli_envelopes": {
+        "acceptedArgs": [
+          "stdout"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_process_start_fingerprint": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "preflight": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "prepare_isolated_profile": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config",
+          "env_overrides"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "probe_cli_help_sync": {
+        "acceptedArgs": [
+          "command",
+          "command_args",
+          "cwd",
+          "env",
+          "help_args",
+          "timeout_ms"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "probe_process_alive": {
+        "acceptedArgs": [
+          "pid",
+          "started_at"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "probe_quota": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "options",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "read_usage": {
+        "acceptedArgs": [
+          "record"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "recognize_cli_error": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "resolve_executable_path": {
+        "acceptedArgs": [
+          "command",
+          "cwd",
+          "env"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "resolve_flag": {
+        "acceptedArgs": [
+          "default",
+          "per_call",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "spawn_process_group": {
+        "acceptedArgs": [
+          "spec",
+          "transport"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "stop_process_group": {
+        "acceptedArgs": [
+          "child",
+          "grace_ms"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "strip_ansi": {
+        "acceptedArgs": [
+          "text"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "strip_zero_width": {
+        "acceptedArgs": [
+          "text"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "verify_cli_output": {
+        "acceptedArgs": [
+          "output"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "watch_state_file": {
+        "acceptedArgs": [
+          "matches",
+          "path",
+          "signal",
+          "timeout_ms"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 4,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.acp": {
+      "Acp": {
+        "kind": "class",
+        "methods": {
+          "approval": {
+            "acceptedArgs": [
+              "frame",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "cancel": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "initialize": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "notification": {
+            "acceptedArgs": [
+              "method",
+              "params",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 3,
+            "minPosArgs": 3,
+            "requiredKwOnlyArgs": []
+          },
+          "open": {
+            "acceptedArgs": [
+              "ephemeral"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "request_error": {
+            "acceptedArgs": [
+              "reason"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "submit": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      }
+    },
+    "exogent.adapters": {
+      "Adapter": {
+        "fields": {
+          "accepts_plain_text": {
+            "optional": true
+          },
+          "auth_args": {
+            "optional": true
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "command": {
+            "optional": false
+          },
+          "efforts": {
+            "optional": true
+          },
+          "kind": {
+            "optional": false
+          },
+          "output_schema": {
+            "optional": true
+          },
+          "supports_mcp": {
+            "optional": true
+          }
+        },
+        "kind": "class",
+        "methods": {
+          "build_invocation": {
+            "acceptedArgs": [
+              "context"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "capabilities_for": {
+            "acceptedArgs": [
+              "context",
+              "profile",
+              "session_id"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 3,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "check_health": {
+            "acceptedArgs": [
+              "options",
+              "profile"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "is_reconnect_notice": {
+            "acceptedArgs": [
+              "record"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "list_models": {
+            "acceptedArgs": [
+              "options",
+              "profile"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "preflight": {
+            "acceptedArgs": [
+              "config"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "probe_quota": {
+            "acceptedArgs": [
+              "options",
+              "profile"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "read_event": {
+            "acceptedArgs": [
+              "record",
+              "sink"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "resolve_command": {
+            "acceptedArgs": [
+              "env",
+              "profile"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      },
+      "create_adapter_registry": {
+        "acceptedArgs": [],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 0,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "get_builtin_adapter": {
+        "acceptedArgs": [
+          "kind"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "list_models": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "options",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_antigravity_models": {
+        "acceptedArgs": [
+          "lines"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_cursor_models": {
+        "acceptedArgs": [
+          "lines"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_opencode_models": {
+        "acceptedArgs": [
+          "lines"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "preflight": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "probe_quota": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "options",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.claude_stream": {
+      "ClaudeStream": {
+        "kind": "class",
+        "methods": {
+          "arguments": {
+            "acceptedArgs": [
+              "args",
+              "files"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "cancel": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "initialize": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "receive": {
+            "acceptedArgs": [
+              "frame"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "shutdown": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "steer": {
+            "acceptedArgs": [
+              "text",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "submit": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      }
+    },
+    "exogent.codex_app_server": {
+      "CodexAppServer": {
+        "kind": "class",
+        "methods": {
+          "approval": {
+            "acceptedArgs": [
+              "frame",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "cancel": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "dispatch": {
+            "acceptedArgs": [
+              "frame",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "initialize": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "notification": {
+            "acceptedArgs": [
+              "method",
+              "params",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 3,
+            "minPosArgs": 3,
+            "requiredKwOnlyArgs": []
+          },
+          "open": {
+            "acceptedArgs": [
+              "ephemeral"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "steer": {
+            "acceptedArgs": [
+              "text",
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "submit": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      }
+    },
+    "exogent.contracts": {
+      "AdapterCapabilities": {
+        "fields": {
+          "ephemeral": {
+            "optional": false
+          },
+          "interactivePermission": {
+            "optional": false
+          },
+          "midTurnSteer": {
+            "optional": false
+          },
+          "nativeCancel": {
+            "optional": false
+          },
+          "oneshot": {
+            "optional": false
+          },
+          "outputSchema": {
+            "optional": false
+          },
+          "session": {
+            "optional": false
+          },
+          "supportedEfforts": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "AgentEvent": {
+        "kind": "variable"
+      },
+      "CLIENT_INFO": {
+        "kind": "variable"
+      },
+      "ERROR_CODES": {
+        "kind": "variable"
+      },
+      "EXECUTION_MODES": {
+        "kind": "variable"
+      },
+      "ErrorCode": {
+        "kind": "variable",
+        "members": [
+          "\"cancelled\"",
+          "\"context_overflow\"",
+          "\"model_unsupported\"",
+          "\"needs_auth\"",
+          "\"permission_denied\"",
+          "\"process_failed\"",
+          "\"protocol_error\"",
+          "\"quota_exhausted\"",
+          "\"session_gone\"",
+          "\"transient_network\"",
+          "\"unsupported_capability\""
+        ]
+      },
+      "ErrorPayload": {
+        "fields": {
+          "code": {
+            "optional": false
+          },
+          "message": {
+            "optional": false
+          },
+          "retryable": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "ExecutionMode": {
+        "kind": "variable",
+        "members": [
+          "\"auto\"",
+          "\"oneshot\"",
+          "\"session\""
+        ]
+      },
+      "HttpServer": {
+        "fields": {
+          "headers": {
+            "optional": true
+          },
+          "name": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          },
+          "url": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "OutputDelta": {
+        "fields": {
+          "delta": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "PermissionDecision": {
+        "kind": "variable",
+        "members": [
+          "\"allow_once\"",
+          "\"allow_session\"",
+          "\"deny\""
+        ]
+      },
+      "PermissionRequest": {
+        "fields": {
+          "description": {
+            "optional": false
+          },
+          "requestId": {
+            "optional": false
+          },
+          "toolName": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "ProcessIdentity": {
+        "fields": {
+          "pid": {
+            "optional": false
+          },
+          "startedAt": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "Progress": {
+        "fields": {
+          "message": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "SessionDescriptor": {
+        "fields": {
+          "capabilities": {
+            "optional": false
+          },
+          "handle": {
+            "optional": true
+          },
+          "identity": {
+            "optional": true
+          },
+          "process": {
+            "optional": true
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "SessionIdentity": {
+        "fields": {
+          "agent": {
+            "optional": false
+          },
+          "nativeSessionId": {
+            "optional": false
+          },
+          "transport": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "SessionOptions": {
+        "fields": {
+          "attachMcpServers": {
+            "optional": true
+          },
+          "executionMode": {
+            "optional": false
+          },
+          "trustProfile": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "StdioServer": {
+        "fields": {
+          "args": {
+            "optional": true
+          },
+          "command": {
+            "optional": false
+          },
+          "env": {
+            "optional": true
+          },
+          "name": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TRUST_PROFILES": {
+        "kind": "variable"
+      },
+      "ToolEvent": {
+        "fields": {
+          "detail": {
+            "optional": true
+          },
+          "phase": {
+            "optional": false
+          },
+          "toolCallId": {
+            "optional": false
+          },
+          "toolName": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TransientHandle": {
+        "fields": {
+          "adapter": {
+            "optional": false
+          },
+          "cwd": {
+            "optional": false
+          },
+          "mode": {
+            "optional": false
+          },
+          "pid": {
+            "optional": false
+          },
+          "sessionId": {
+            "optional": false
+          },
+          "startedAt": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TrustProfile": {
+        "kind": "variable",
+        "members": [
+          "\"external-sandbox\"",
+          "\"host-workspace\"",
+          "\"isolated-app\""
+        ]
+      },
+      "TurnCompleted": {
+        "fields": {
+          "output": {
+            "optional": true
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          },
+          "usage": {
+            "optional": true
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TurnError": {
+        "fields": {
+          "error": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TurnInput": {
+        "fields": {
+          "effort": {
+            "optional": true
+          },
+          "ephemeral": {
+            "optional": true
+          },
+          "outputSchema": {
+            "optional": true
+          },
+          "prompt": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "TurnStarted": {
+        "fields": {
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "UsageMetrics": {
+        "fields": {
+          "cachedInputTokens": {
+            "optional": true
+          },
+          "durationMs": {
+            "optional": true
+          },
+          "inputTokens": {
+            "optional": true
+          },
+          "outputTokens": {
+            "optional": true
+          },
+          "reasoningTokens": {
+            "optional": true
+          },
+          "ttftMs": {
+            "optional": true
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      }
+    },
+    "exogent.core": {
+      "CliEnvelopeReader": {
+        "fields": {
+          "pending": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {
+          "line": {
+            "acceptedArgs": [
+              "line"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      },
+      "ExogentError": {
+        "kind": "class",
+        "methods": {
+          "as_dict": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      },
+      "HandshakeCapabilityError": {
+        "kind": "class",
+        "methods": {}
+      },
+      "UnsupportedCapabilityError": {
+        "kind": "class",
+        "methods": {}
+      },
+      "assert_capabilities": {
+        "acceptedArgs": [
+          "capabilities",
+          "request"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "classify_cli_error": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "compose_flags": {
+        "acceptedArgs": [
+          "extra",
+          "flags",
+          "managed",
+          "positionals"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 4,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "decode_json": {
+        "acceptedArgs": [
+          "text"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "deduplicate_flags": {
+        "acceptedArgs": [
+          "args",
+          "flags"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "failure": {
+        "acceptedArgs": [
+          "code",
+          "retryable"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "first_non_null": {
+        "acceptedArgs": [],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": null,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "first_string": {
+        "acceptedArgs": [],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": null,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "flag_value": {
+        "acceptedArgs": [
+          "name",
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_cli_envelope": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_cli_envelopes": {
+        "acceptedArgs": [
+          "stdout"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "recognize_cli_error": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "resolve_flag": {
+        "acceptedArgs": [
+          "default",
+          "per_call",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "split_args": {
+        "acceptedArgs": [
+          "args"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "untrusted_workspace": {
+        "acceptedArgs": [],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 0,
+        "minPosArgs": 0,
+        "requiredKwOnlyArgs": []
+      },
+      "verify_cli_output": {
+        "acceptedArgs": [
+          "output"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.isolation": {
+      "check_workspace_tools": {
+        "acceptedArgs": [
+          "cwd",
+          "kind"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "create_isolated_sign_in_spec": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "isolation",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "directory_path": {
+        "acceptedArgs": [
+          "create",
+          "root"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "launch_environment": {
+        "acceptedArgs": [
+          "config",
+          "cwd",
+          "kind",
+          "profile"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 4,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "prepare_isolated_profile": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config",
+          "env_overrides"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "profile_directory": {
+        "acceptedArgs": [
+          "create",
+          "kind",
+          "path"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "session_environment": {
+        "acceptedArgs": [
+          "config",
+          "kind"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.process": {
+      "capture_process_start_time": {
+        "acceptedArgs": [
+          "pid"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "compare_process_start_fingerprints": {
+        "acceptedArgs": [
+          "observed",
+          "saved"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "inspect_process_liveness": {
+        "acceptedArgs": [
+          "pid",
+          "started_at"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_process_start_fingerprint": {
+        "acceptedArgs": [
+          "value"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "probe_process_alive": {
+        "acceptedArgs": [
+          "pid",
+          "started_at"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "spawn_process_group": {
+        "acceptedArgs": [
+          "spec",
+          "transport"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "stop_process_group": {
+        "acceptedArgs": [
+          "child",
+          "grace_ms"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "wait_for_exit": {
+        "acceptedArgs": [
+          "child"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "watch_state_file": {
+        "acceptedArgs": [
+          "matches",
+          "path",
+          "signal",
+          "timeout_ms"
+        ],
+        "hasKwargs": false,
+        "isAsync": true,
+        "kind": "async_function",
+        "maxPosArgs": 4,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.registry": {
+      "launch_spec": {
+        "acceptedArgs": [
+          "args",
+          "command",
+          "env"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 3,
+        "minPosArgs": 3,
+        "requiredKwOnlyArgs": []
+      },
+      "parse_acp_registry_entry": {
+        "acceptedArgs": [
+          "entry",
+          "options"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.router": {
+      "create_acp_session": {
+        "acceptedArgs": [
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "create_claude_stream_session": {
+        "acceptedArgs": [
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "create_codex_app_server_session": {
+        "acceptedArgs": [
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 1,
+        "minPosArgs": 1,
+        "requiredKwOnlyArgs": []
+      },
+      "create_oneshot_session": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      },
+      "create_session": {
+        "acceptedArgs": [
+          "adapter_or_kind",
+          "config"
+        ],
+        "hasKwargs": false,
+        "isAsync": false,
+        "kind": "function",
+        "maxPosArgs": 2,
+        "minPosArgs": 2,
+        "requiredKwOnlyArgs": []
+      }
+    },
+    "exogent.session": {
+      "Candidate": {
+        "fields": {
+          "args": {
+            "optional": false
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "command": {
+            "optional": false
+          },
+          "prepare": {
+            "optional": false
+          },
+          "protocol": {
+            "optional": false
+          },
+          "route": {
+            "optional": false
+          },
+          "scope": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "NativeSession": {
+        "fields": {
+          "binding": {
+            "optional": false
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "descriptor": {
+            "optional": false
+          },
+          "handle": {
+            "optional": false
+          },
+          "identity": {
+            "optional": false
+          },
+          "process": {
+            "optional": false
+          },
+          "route": {
+            "optional": false
+          },
+          "steer": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {
+          "background": {
+            "acceptedArgs": [
+              "coroutine"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "cancel": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "close": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "failed": {
+            "acceptedArgs": [
+              "reason"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "identify": {
+            "acceptedArgs": [
+              "sid"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "send_turn": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "write": {
+            "acceptedArgs": [
+              "frame"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      },
+      "OneshotSession": {
+        "fields": {
+          "binding": {
+            "optional": false
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "descriptor": {
+            "optional": false
+          },
+          "handle": {
+            "optional": false
+          },
+          "identity": {
+            "optional": false
+          },
+          "process": {
+            "optional": false
+          },
+          "route": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {
+          "close": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "send_turn": {
+            "acceptedArgs": [
+              "turn"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      },
+      "Session": {
+        "fields": {
+          "binding": {
+            "optional": false
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "descriptor": {
+            "optional": false
+          },
+          "handle": {
+            "optional": false
+          },
+          "identity": {
+            "optional": false
+          },
+          "process": {
+            "optional": false
+          },
+          "route": {
+            "optional": false
+          }
+        },
+        "kind": "class",
+        "methods": {}
+      },
+      "Turn": {
+        "kind": "class",
+        "methods": {
+          "complete": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "deadline": {
+            "acceptedArgs": [
+              "code",
+              "ms"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 2,
+            "minPosArgs": 2,
+            "requiredKwOnlyArgs": []
+          },
+          "delta": {
+            "acceptedArgs": [
+              "text"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "emit": {
+            "acceptedArgs": [
+              "event"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "fail": {
+            "acceptedArgs": [
+              "reason"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "permission": {
+            "acceptedArgs": [
+              "description",
+              "message",
+              "name"
+            ],
+            "hasKwargs": false,
+            "isAsync": true,
+            "maxPosArgs": 3,
+            "minPosArgs": 3,
+            "requiredKwOnlyArgs": []
+          },
+          "progress": {
+            "acceptedArgs": [
+              "message"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 1,
+            "minPosArgs": 1,
+            "requiredKwOnlyArgs": []
+          },
+          "revoke": {
+            "acceptedArgs": [],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 0,
+            "minPosArgs": 0,
+            "requiredKwOnlyArgs": []
+          },
+          "tool": {
+            "acceptedArgs": [
+              "identifier",
+              "name",
+              "phase"
+            ],
+            "hasKwargs": false,
+            "isAsync": false,
+            "maxPosArgs": 3,
+            "minPosArgs": 3,
+            "requiredKwOnlyArgs": []
+          }
+        }
+      }
+    }
+  },
+  "schemaVersion": 1,
+  "typescript": {
+    "./adapters": {
+      "AdapterProfile": {
+        "kind": "interface",
+        "properties": {
+          "antigravityCommand": {
+            "optional": true
+          },
+          "command": {
+            "optional": true
+          },
+          "commandArgs": {
+            "optional": true
+          },
+          "effort": {
+            "optional": true
+          },
+          "env": {
+            "optional": true
+          },
+          "ephemeral": {
+            "optional": true
+          },
+          "extraArgs": {
+            "optional": true
+          },
+          "healthcheckArgs": {
+            "optional": true
+          },
+          "model": {
+            "optional": true
+          },
+          "outputFormat": {
+            "optional": true
+          },
+          "resumeArgs": {
+            "optional": true
+          },
+          "runArgs": {
+            "optional": true
+          },
+          "sandbox": {
+            "optional": true
+          },
+          "signInArgs": {
+            "optional": true
+          },
+          "singletonFlags": {
+            "optional": true
+          },
+          "supportedEfforts": {
+            "optional": true
+          }
+        }
+      },
+      "CapabilitiesContext": {
+        "kind": "interface",
+        "properties": {
+          "cliHelp": {
+            "optional": true
+          },
+          "cwd": {
+            "optional": true
+          },
+          "probeEnv": {
+            "optional": true
+          },
+          "skipCliProbe": {
+            "optional": true
+          }
+        }
+      },
+      "CliEventSink": {
+        "kind": "interface",
+        "properties": {
+          "addUsage": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "delta": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "fail": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "message": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "progress": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "resultPart": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "tool": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 3,
+                "minArgs": 3,
+                "returnType": "void"
+              }
+            ]
+          }
+        }
+      },
+      "CliInvocation": {
+        "kind": "interface",
+        "properties": {
+          "args": {
+            "optional": false
+          },
+          "stdin": {
+            "optional": true
+          }
+        }
+      },
+      "CreateSessionInput": {
+        "kind": "interface",
+        "properties": {
+          "cwd": {
+            "optional": false
+          },
+          "effort": {
+            "optional": true
+          },
+          "envOverrides": {
+            "optional": true
+          },
+          "isolation": {
+            "optional": true
+          },
+          "model": {
+            "optional": true
+          },
+          "options": {
+            "optional": false
+          },
+          "profile": {
+            "optional": false
+          },
+          "sandbox": {
+            "optional": true
+          },
+          "sessionId": {
+            "optional": true
+          },
+          "spawnTransport": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "ChildProcessWithoutNullStreams"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "optional": true
+          }
+        }
+      },
+      "DiscoveredModel": {
+        "kind": "interface",
+        "properties": {
+          "default": {
+            "optional": true
+          },
+          "efforts": {
+            "optional": true
+          },
+          "id": {
+            "optional": false
+          },
+          "label": {
+            "optional": true
+          },
+          "provider": {
+            "optional": true
+          }
+        }
+      },
+      "HealthCheckOptions": {
+        "kind": "interface",
+        "properties": {
+          "envOverrides": {
+            "optional": true
+          },
+          "isolation": {
+            "optional": true
+          },
+          "onProbe": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "void"
+              }
+            ]
+          },
+          "spawnTransport": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "ChildProcessWithoutNullStreams"
+              }
+            ]
+          }
+        }
+      },
+      "HealthCheckResult": {
+        "kind": "interface",
+        "properties": {
+          "available": {
+            "optional": false
+          },
+          "message": {
+            "optional": true
+          },
+          "quotaSummary": {
+            "optional": true
+          },
+          "status": {
+            "optional": false
+          },
+          "version": {
+            "optional": true
+          }
+        }
+      },
+      "HealthProbeObservation": {
+        "kind": "interface",
+        "properties": {
+          "exitCode": {
+            "optional": false
+          },
+          "payload": {
+            "optional": true
+          },
+          "phase": {
+            "optional": false
+          },
+          "stderr": {
+            "optional": false
+          },
+          "stdout": {
+            "optional": false
+          },
+          "stopped": {
+            "optional": false
+          }
+        }
+      },
+      "InvocationContext": {
+        "kind": "interface",
+        "properties": {
+          "cliHelp": {
+            "optional": true
+          },
+          "cwd": {
+            "optional": false
+          },
+          "effort": {
+            "optional": false
+          },
+          "ephemeral": {
+            "optional": false
+          },
+          "isolated": {
+            "optional": true
+          },
+          "mcpServers": {
+            "optional": false
+          },
+          "model": {
+            "optional": false
+          },
+          "probeEnv": {
+            "optional": true
+          },
+          "profile": {
+            "optional": false
+          },
+          "sandbox": {
+            "optional": false
+          },
+          "sessionId": {
+            "optional": false
+          },
+          "skipCliProbe": {
+            "optional": true
+          },
+          "turn": {
+            "optional": false
+          },
+          "writeJson": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "string"
+              }
+            ]
+          }
+        }
+      },
+      "LaunchOptions": {
+        "kind": "interface",
+        "properties": {
+          "envOverrides": {
+            "optional": true
+          },
+          "isolation": {
+            "optional": true
+          },
+          "spawnTransport": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "ChildProcessWithoutNullStreams"
+              }
+            ]
+          }
+        }
+      },
+      "ListModelsOptions": {
+        "kind": "interface",
+        "properties": {
+          "envOverrides": {
+            "optional": true
+          },
+          "isolation": {
+            "optional": true
+          },
+          "spawnTransport": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "ChildProcessWithoutNullStreams"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "optional": true
+          }
+        }
+      },
+      "ListModelsResult": {
+        "kind": "interface",
+        "properties": {
+          "models": {
+            "optional": false
+          },
+          "reason": {
+            "optional": true
+          },
+          "supported": {
+            "optional": false
+          }
+        }
+      },
+      "OneshotCliAdapter": {
+        "kind": "interface",
+        "properties": {
+          "acceptsPlainText": {
+            "optional": true
+          },
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "capabilitiesFor": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 3,
+                "minArgs": 1,
+                "returnType": "AdapterCapabilities"
+              }
+            ]
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "isReconnectNotice": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "preflight": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "PreflightResult"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "resolveCommand": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "string"
+              }
+            ]
+          },
+          "supportsMcp": {
+            "optional": true
+          }
+        }
+      },
+      "PreflightInput": {
+        "kind": "interface",
+        "properties": {
+          "cwd": {
+            "optional": false
+          },
+          "profile": {
+            "optional": true
+          }
+        }
+      },
+      "PreflightResult": {
+        "discriminant": "ok",
+        "kind": "type",
+        "members": [
+          "false",
+          "true"
+        ],
+        "variants": {
+          "false": {
+            "properties": {
+              "error": {
+                "optional": false
+              },
+              "ok": {
+                "optional": false
+              }
+            }
+          },
+          "true": {
+            "properties": {
+              "ok": {
+                "optional": false
+              }
+            }
+          }
+        }
+      },
+      "ProbeCliHelpOptions": {
+        "kind": "interface",
+        "properties": {
+          "cacheNonZero": {
+            "optional": true
+          },
+          "commandArgs": {
+            "optional": true
+          },
+          "cwd": {
+            "optional": true
+          },
+          "env": {
+            "optional": true
+          },
+          "timeoutMs": {
+            "optional": true
+          }
+        }
+      },
+      "ProbeCliHelpResult": {
+        "kind": "interface",
+        "properties": {
+          "commandPath": {
+            "optional": false
+          },
+          "text": {
+            "optional": false
+          }
+        }
+      },
+      "QuotaCredits": {
+        "kind": "interface",
+        "properties": {
+          "balance": {
+            "optional": true
+          },
+          "hasCredits": {
+            "optional": false
+          },
+          "unlimited": {
+            "optional": false
+          }
+        }
+      },
+      "QuotaProbeKind": {
+        "kind": "type",
+        "members": [
+          "\"plan_only\"",
+          "\"quota\"",
+          "\"unsupported\"",
+          "\"usage_stats\""
+        ]
+      },
+      "QuotaProbeOptions": {
+        "kind": "interface",
+        "properties": {
+          "cliHelp": {
+            "optional": true
+          },
+          "days": {
+            "optional": true
+          },
+          "envOverrides": {
+            "optional": true
+          },
+          "isolation": {
+            "optional": true
+          },
+          "probeEnv": {
+            "optional": true
+          },
+          "signal": {
+            "optional": true
+          },
+          "skipCliProbe": {
+            "optional": true
+          },
+          "spawnTransport": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "ChildProcessWithoutNullStreams"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "optional": true
+          }
+        }
+      },
+      "QuotaProbeResult": {
+        "kind": "interface",
+        "properties": {
+          "adapter": {
+            "optional": false
+          },
+          "checkedAt": {
+            "optional": false
+          },
+          "credits": {
+            "optional": true
+          },
+          "error": {
+            "optional": true
+          },
+          "exhausted": {
+            "optional": true
+          },
+          "kind": {
+            "optional": false
+          },
+          "note": {
+            "optional": true
+          },
+          "plan": {
+            "optional": true
+          },
+          "status": {
+            "optional": false
+          },
+          "usageStats": {
+            "optional": true
+          },
+          "windows": {
+            "optional": false
+          }
+        }
+      },
+      "QuotaProbeStatus": {
+        "kind": "type",
+        "members": [
+          "\"error\"",
+          "\"needs_auth\"",
+          "\"ok\"",
+          "\"unavailable\"",
+          "\"unsupported\""
+        ]
+      },
+      "QuotaUsageModel": {
+        "kind": "interface",
+        "properties": {
+          "costUsd": {
+            "optional": true
+          },
+          "id": {
+            "optional": false
+          },
+          "provider": {
+            "optional": true
+          },
+          "steps": {
+            "optional": true
+          },
+          "tokens": {
+            "optional": true
+          },
+          "variant": {
+            "optional": true
+          }
+        }
+      },
+      "QuotaUsageStats": {
+        "kind": "interface",
+        "properties": {
+          "activeDays": {
+            "optional": true
+          },
+          "costUsd": {
+            "optional": true
+          },
+          "from": {
+            "optional": true
+          },
+          "models": {
+            "optional": true
+          },
+          "periodDays": {
+            "optional": true
+          },
+          "prompts": {
+            "optional": true
+          },
+          "sessions": {
+            "optional": true
+          },
+          "steps": {
+            "optional": true
+          },
+          "to": {
+            "optional": true
+          },
+          "tokens": {
+            "optional": true
+          }
+        }
+      },
+      "QuotaUsageTokens": {
+        "kind": "interface",
+        "properties": {
+          "cacheRead": {
+            "optional": true
+          },
+          "cacheWrite": {
+            "optional": true
+          },
+          "input": {
+            "optional": false
+          },
+          "output": {
+            "optional": false
+          },
+          "reasoning": {
+            "optional": true
+          },
+          "total": {
+            "optional": false
+          }
+        }
+      },
+      "QuotaWindow": {
+        "kind": "interface",
+        "properties": {
+          "group": {
+            "optional": true
+          },
+          "id": {
+            "optional": false
+          },
+          "label": {
+            "optional": false
+          },
+          "remainingPercent": {
+            "optional": true
+          },
+          "resetsAt": {
+            "optional": true
+          },
+          "usedPercent": {
+            "optional": true
+          },
+          "window": {
+            "optional": true
+          }
+        }
+      },
+      "SandboxMode": {
+        "kind": "type",
+        "members": [
+          "\"danger-full-access\"",
+          "\"read-only\"",
+          "\"workspace-write\""
+        ]
+      },
+      "antigravityAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "claudeAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "supportsMcp": {
+            "optional": false
+          }
+        }
+      },
+      "clearCliHelpCache": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 0,
+            "minArgs": 0,
+            "returnType": "void"
+          }
+        ]
+      },
+      "codexAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "isReconnectNotice": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "preflight": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "PreflightResult"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "supportsMcp": {
+            "optional": false
+          }
+        }
+      },
+      "composeFlags": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 4,
+            "minArgs": 3,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "createAdapterRegistry": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 0,
+            "minArgs": 0,
+            "returnType": "Map<string, OneshotCliAdapter>"
+          }
+        ]
+      },
+      "createOneshotSession": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "ExogentSession"
+          }
+        ]
+      },
+      "cursorAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "capabilitiesFor": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 3,
+                "minArgs": 1,
+                "returnType": "AdapterCapabilities"
+              }
+            ]
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "resolveCommand": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "string"
+              }
+            ]
+          }
+        }
+      },
+      "customAdapter": {
+        "kind": "variable",
+        "properties": {
+          "acceptsPlainText": {
+            "optional": false
+          },
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "capabilitiesFor": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 3,
+                "minArgs": 1,
+                "returnType": "AdapterCapabilities"
+              }
+            ]
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "extractUsage": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "{ kind: \"step\"; raw: Record<string, unknown>; metrics: UsageMetrics; } | { kind: \"snapshot\"; raw: Record<string, unknown>; metrics: UsageMetrics; }"
+          }
+        ]
+      },
+      "flagValue": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "getBuiltinAdapter": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "OneshotCliAdapter"
+          }
+        ]
+      },
+      "listModels": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": true,
+            "maxArgs": 3,
+            "minArgs": 1,
+            "returnType": "Promise<ListModelsResult>"
+          }
+        ]
+      },
+      "opencodeAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "parseCliEnvelope": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "Record<string, unknown> | undefined"
+          }
+        ]
+      },
+      "parseCliEnvelopes": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "Record<string, unknown>[]"
+          }
+        ]
+      },
+      "preflight": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "PreflightResult"
+          }
+        ]
+      },
+      "probeCliHelpSync": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "returnType": "ProbeCliHelpResult | undefined"
+          }
+        ]
+      },
+      "probeQuota": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": true,
+            "maxArgs": 3,
+            "minArgs": 1,
+            "returnType": "Promise<QuotaProbeResult>"
+          }
+        ]
+      },
+      "readUsage": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "UsageMetrics"
+          }
+        ]
+      },
+      "resolveExecutablePath": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 1,
+            "returnType": "string | undefined"
+          }
+        ]
+      },
+      "stripAnsi": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "string"
+          }
+        ]
+      },
+      "stripZeroWidth": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "string"
+          }
+        ]
+      }
+    },
+    "./adapters/antigravity": {
+      "antigravityAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "parseAntigravityModels": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "DiscoveredModel[]"
+          }
+        ]
+      },
+      "parseAntigravityQuotaJson": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      },
+      "parseAntigravityQuotaText": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      }
+    },
+    "./adapters/claude": {
+      "claudeAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "supportsMcp": {
+            "optional": false
+          }
+        }
+      },
+      "claudeStreamArgs": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "parseClaudeAuthQuota": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      }
+    },
+    "./adapters/codex": {
+      "codexAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "isReconnectNotice": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "preflight": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "PreflightResult"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "supportsMcp": {
+            "optional": false
+          }
+        }
+      },
+      "codexMcpArgs": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "parseCodexRateLimits": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult"
+          }
+        ]
+      }
+    },
+    "./adapters/cursor": {
+      "cursorAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "capabilitiesFor": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 3,
+                "minArgs": 1,
+                "returnType": "AdapterCapabilities"
+              }
+            ]
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "resolveCommand": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "string"
+              }
+            ]
+          }
+        }
+      },
+      "parseCursorModels": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "DiscoveredModel[]"
+          }
+        ]
+      },
+      "parseCursorQuotaJson": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      },
+      "parseCursorQuotaText": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      },
+      "resolveCursorCommand": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "string"
+          }
+        ]
+      }
+    },
+    "./adapters/custom": {
+      "customAdapter": {
+        "kind": "variable",
+        "properties": {
+          "acceptsPlainText": {
+            "optional": false
+          },
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "capabilitiesFor": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 3,
+                "minArgs": 1,
+                "returnType": "AdapterCapabilities"
+              }
+            ]
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "./adapters/opencode": {
+      "opencodeAdapter": {
+        "kind": "variable",
+        "properties": {
+          "buildInvocation": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "CliInvocation"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "checkHealth": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<HealthCheckResult>"
+              }
+            ]
+          },
+          "command": {
+            "optional": false
+          },
+          "kind": {
+            "optional": false
+          },
+          "listModels": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<ListModelsResult>"
+              }
+            ]
+          },
+          "probeQuota": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 2,
+                "minArgs": 1,
+                "returnType": "Promise<QuotaProbeResult>"
+              }
+            ]
+          },
+          "readEvent": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "parseOpenCodeModels": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "DiscoveredModel[]"
+          }
+        ]
+      },
+      "parseOpenCodeUsageStats": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 1,
+            "returnType": "QuotaProbeResult | undefined"
+          }
+        ]
+      }
+    },
+    "./contracts": {
+      "AdapterCapabilities": {
+        "kind": "interface",
+        "properties": {
+          "ephemeral": {
+            "optional": false
+          },
+          "interactivePermission": {
+            "optional": false
+          },
+          "midTurnSteer": {
+            "optional": false
+          },
+          "nativeCancel": {
+            "optional": false
+          },
+          "oneshot": {
+            "optional": false
+          },
+          "outputSchema": {
+            "optional": false
+          },
+          "session": {
+            "optional": false
+          },
+          "supportedEfforts": {
+            "optional": false
+          }
+        }
+      },
+      "AgentEvent": {
+        "discriminant": "type",
+        "kind": "type",
+        "members": [
+          "\"error\"",
+          "\"output_delta\"",
+          "\"permission_request\"",
+          "\"progress\"",
+          "\"tool_event\"",
+          "\"turn_completed\"",
+          "\"turn_started\""
+        ],
+        "variants": {
+          "\"error\"": {
+            "properties": {
+              "error": {
+                "optional": false
+              },
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          },
+          "\"output_delta\"": {
+            "properties": {
+              "delta": {
+                "optional": false
+              },
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          },
+          "\"permission_request\"": {
+            "properties": {
+              "description": {
+                "optional": false
+              },
+              "requestId": {
+                "optional": false
+              },
+              "toolName": {
+                "optional": false
+              },
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          },
+          "\"progress\"": {
+            "properties": {
+              "message": {
+                "optional": false
+              },
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          },
+          "\"tool_event\"": {
+            "properties": {
+              "detail": {
+                "optional": true
+              },
+              "phase": {
+                "optional": false
+              },
+              "toolCallId": {
+                "optional": false
+              },
+              "toolName": {
+                "optional": false
+              },
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          },
+          "\"turn_completed\"": {
+            "properties": {
+              "output": {
+                "optional": true
+              },
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              },
+              "usage": {
+                "optional": true
+              }
+            }
+          },
+          "\"turn_started\"": {
+            "properties": {
+              "turnId": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          }
+        }
+      },
+      "AttachMcpServerSpec": {
+        "discriminant": "type",
+        "kind": "type",
+        "members": [
+          "\"http\"",
+          "\"stdio\""
+        ],
+        "variants": {
+          "\"http\"": {
+            "properties": {
+              "headers": {
+                "optional": true
+              },
+              "name": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              },
+              "url": {
+                "optional": false
+              }
+            }
+          },
+          "\"stdio\"": {
+            "properties": {
+              "args": {
+                "optional": true
+              },
+              "command": {
+                "optional": false
+              },
+              "env": {
+                "optional": true
+              },
+              "name": {
+                "optional": false
+              },
+              "type": {
+                "optional": false
+              }
+            }
+          }
+        }
+      },
+      "ExecutionMode": {
+        "kind": "type",
+        "members": [
+          "\"auto\"",
+          "\"oneshot\"",
+          "\"session\""
+        ]
+      },
+      "ExogentError": {
+        "kind": "interface",
+        "properties": {
+          "code": {
+            "optional": false
+          },
+          "message": {
+            "optional": false
+          },
+          "retryable": {
+            "optional": false
+          }
+        }
+      },
+      "ExogentErrorCode": {
+        "kind": "type",
+        "members": [
+          "\"cancelled\"",
+          "\"context_overflow\"",
+          "\"model_unsupported\"",
+          "\"needs_auth\"",
+          "\"permission_denied\"",
+          "\"process_failed\"",
+          "\"protocol_error\"",
+          "\"quota_exhausted\"",
+          "\"session_gone\"",
+          "\"transient_network\"",
+          "\"unsupported_capability\""
+        ]
+      },
+      "ExogentSession": {
+        "kind": "interface",
+        "properties": {
+          "[Symbol.asyncIterator]": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 0,
+                "minArgs": 0,
+                "returnType": "AsyncIterator<AgentEvent, any, any>"
+              }
+            ]
+          },
+          "cancel": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 0,
+                "minArgs": 0,
+                "returnType": "Promise<void>"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "handle": {
+            "optional": true
+          },
+          "identity": {
+            "optional": true
+          },
+          "process": {
+            "optional": true
+          },
+          "sendTurn": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "Promise<void>"
+              }
+            ]
+          },
+          "steer": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "Promise<void>"
+              }
+            ]
+          }
+        }
+      },
+      "JsonValue": {
+        "kind": "type",
+        "type": "JsonValue"
+      },
+      "ProcessIdentity": {
+        "kind": "interface",
+        "properties": {
+          "pid": {
+            "optional": false
+          },
+          "startedAt": {
+            "optional": false
+          }
+        }
+      },
+      "SessionDescriptor": {
+        "kind": "interface",
+        "properties": {
+          "capabilities": {
+            "optional": false
+          },
+          "handle": {
+            "optional": true
+          },
+          "identity": {
+            "optional": true
+          },
+          "process": {
+            "optional": true
+          }
+        }
+      },
+      "SessionIdentity": {
+        "kind": "interface",
+        "properties": {
+          "agent": {
+            "optional": false
+          },
+          "nativeSessionId": {
+            "optional": false
+          },
+          "transport": {
+            "optional": false
+          }
+        }
+      },
+      "SessionOptions": {
+        "kind": "interface",
+        "properties": {
+          "attachMcpServers": {
+            "optional": true
+          },
+          "executionMode": {
+            "optional": false
+          },
+          "trustProfile": {
+            "optional": false
+          }
+        }
+      },
+      "TransientHandle": {
+        "kind": "interface",
+        "properties": {
+          "adapter": {
+            "optional": false
+          },
+          "cwd": {
+            "optional": false
+          },
+          "mode": {
+            "optional": false
+          },
+          "pid": {
+            "optional": false
+          },
+          "sessionId": {
+            "optional": false
+          },
+          "startedAt": {
+            "optional": false
+          }
+        }
+      },
+      "TrustProfile": {
+        "kind": "type",
+        "members": [
+          "\"external-sandbox\"",
+          "\"host-workspace\"",
+          "\"isolated-app\""
+        ]
+      },
+      "TurnCompletedEvent": {
+        "kind": "interface",
+        "properties": {
+          "output": {
+            "optional": true
+          },
+          "turnId": {
+            "optional": false
+          },
+          "type": {
+            "optional": false
+          },
+          "usage": {
+            "optional": true
+          }
+        }
+      },
+      "TurnInput": {
+        "kind": "interface",
+        "properties": {
+          "effort": {
+            "optional": true
+          },
+          "ephemeral": {
+            "optional": true
+          },
+          "outputSchema": {
+            "optional": true
+          },
+          "prompt": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          }
+        }
+      },
+      "UsageMetrics": {
+        "kind": "interface",
+        "properties": {
+          "cachedInputTokens": {
+            "optional": true
+          },
+          "durationMs": {
+            "optional": true
+          },
+          "inputTokens": {
+            "optional": true
+          },
+          "outputTokens": {
+            "optional": true
+          },
+          "reasoningTokens": {
+            "optional": true
+          },
+          "ttftMs": {
+            "optional": true
+          }
+        }
+      },
+      "executionModes": {
+        "kind": "variable",
+        "members": [
+          "\"auto\"",
+          "\"oneshot\"",
+          "\"session\""
+        ]
+      },
+      "exogentErrorCodes": {
+        "kind": "variable",
+        "members": [
+          "\"cancelled\"",
+          "\"context_overflow\"",
+          "\"model_unsupported\"",
+          "\"needs_auth\"",
+          "\"permission_denied\"",
+          "\"process_failed\"",
+          "\"protocol_error\"",
+          "\"quota_exhausted\"",
+          "\"session_gone\"",
+          "\"transient_network\"",
+          "\"unsupported_capability\""
+        ]
+      },
+      "schemaUrls": {
+        "kind": "variable",
+        "properties": {
+          "agentEvent": {
+            "optional": false
+          },
+          "session": {
+            "optional": false
+          },
+          "sessionOptions": {
+            "optional": false
+          },
+          "turn": {
+            "optional": false
+          }
+        }
+      },
+      "trustProfiles": {
+        "kind": "variable",
+        "members": [
+          "\"external-sandbox\"",
+          "\"host-workspace\"",
+          "\"isolated-app\""
+        ]
+      }
+    },
+    "./core": {
+      "CapabilityRequest": {
+        "kind": "interface",
+        "properties": {
+          "effort": {
+            "optional": true
+          },
+          "ephemeral": {
+            "optional": true
+          },
+          "executionMode": {
+            "optional": true
+          },
+          "interactivePermission": {
+            "optional": true
+          },
+          "midTurnSteer": {
+            "optional": true
+          },
+          "nativeCancel": {
+            "optional": true
+          },
+          "outputSchema": {
+            "optional": true
+          }
+        }
+      },
+      "CliEnvelopeReader": {
+        "constructors": [
+          {
+            "maxArgs": 0,
+            "minArgs": 0
+          }
+        ],
+        "kind": "class",
+        "methods": {
+          "line": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "Record<string, unknown> | \"text\" | \"invalid\" | undefined"
+              }
+            ]
+          }
+        },
+        "properties": {
+          "pending": {
+            "optional": false
+          }
+        }
+      },
+      "CliOutput": {
+        "kind": "interface",
+        "properties": {
+          "envelope": {
+            "optional": false
+          },
+          "exitCode": {
+            "optional": false
+          },
+          "stderr": {
+            "optional": true
+          }
+        }
+      },
+      "OutputVerification": {
+        "discriminant": "ok",
+        "kind": "type",
+        "members": [
+          "false",
+          "true"
+        ],
+        "variants": {
+          "false": {
+            "properties": {
+              "error": {
+                "optional": false
+              },
+              "ok": {
+                "optional": false
+              }
+            }
+          },
+          "true": {
+            "properties": {
+              "ok": {
+                "optional": false
+              }
+            }
+          }
+        }
+      },
+      "SingletonFlag": {
+        "kind": "interface",
+        "properties": {
+          "names": {
+            "optional": false
+          },
+          "takesValue": {
+            "optional": false
+          }
+        }
+      },
+      "UnsupportedCapabilityError": {
+        "constructors": [
+          {
+            "maxArgs": 1,
+            "minArgs": 1
+          }
+        ],
+        "kind": "class",
+        "methods": {},
+        "properties": {
+          "capability": {
+            "optional": false
+          },
+          "cause": {
+            "optional": true
+          },
+          "code": {
+            "optional": false
+          },
+          "message": {
+            "optional": false
+          },
+          "name": {
+            "optional": false
+          },
+          "retryable": {
+            "optional": false
+          },
+          "stack": {
+            "optional": true
+          }
+        }
+      },
+      "assertCapabilities": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "void"
+          }
+        ]
+      },
+      "classifyCliError": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "ExogentError"
+          }
+        ]
+      },
+      "composeFlags": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 4,
+            "minArgs": 3,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "deduplicateFlags": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "flagValue": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "string[]"
+          }
+        ]
+      },
+      "parseCliEnvelope": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "Record<string, unknown> | undefined"
+          }
+        ]
+      },
+      "parseCliEnvelopes": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "Record<string, unknown>[]"
+          }
+        ]
+      },
+      "recognizeCliError": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "ExogentError | undefined"
+          }
+        ]
+      },
+      "resolveFlag": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 3,
+            "returnType": "T"
+          }
+        ]
+      },
+      "verifyCliOutput": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "OutputVerification"
+          }
+        ]
+      }
+    },
+    "./isolation": {
+      "IsolatedAppConfig": {
+        "kind": "interface",
+        "properties": {
+          "allowHostAuthFallback": {
+            "optional": true
+          },
+          "baseEnvKeys": {
+            "optional": true
+          },
+          "disableGlobalMcp": {
+            "optional": true
+          },
+          "envAllowlist": {
+            "optional": true
+          },
+          "envOverrides": {
+            "optional": true
+          },
+          "isolatedKeychain": {
+            "optional": true
+          },
+          "profileDir": {
+            "optional": false
+          }
+        }
+      },
+      "IsolatedProfile": {
+        "kind": "interface",
+        "properties": {
+          "env": {
+            "optional": false
+          },
+          "profileDir": {
+            "optional": false
+          }
+        }
+      },
+      "IsolatedSignInSpec": {
+        "kind": "interface",
+        "properties": {
+          "args": {
+            "optional": false
+          },
+          "command": {
+            "optional": false
+          },
+          "cwd": {
+            "optional": false
+          },
+          "env": {
+            "optional": false
+          },
+          "profileDir": {
+            "optional": false
+          }
+        }
+      },
+      "createIsolatedSignInSpec": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "returnType": "IsolatedSignInSpec"
+          }
+        ]
+      },
+      "prepareIsolatedProfile": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 3,
+            "minArgs": 1,
+            "returnType": "IsolatedProfile"
+          }
+        ]
+      }
+    },
+    "./process": {
+      "ProcessLiveness": {
+        "discriminant": "status",
+        "kind": "type",
+        "members": [
+          "\"alive\"",
+          "\"exited\"",
+          "\"permission_denied\"",
+          "\"reused_pid\"",
+          "\"unknown\"",
+          "\"zombie\""
+        ],
+        "variants": {
+          "\"alive\"": {
+            "properties": {
+              "observedStartedAt": {
+                "optional": false
+              },
+              "status": {
+                "optional": false
+              }
+            }
+          },
+          "\"exited\"": {
+            "properties": {
+              "observedStartedAt": {
+                "optional": true
+              },
+              "status": {
+                "optional": false
+              }
+            }
+          },
+          "\"permission_denied\"": {
+            "properties": {
+              "observedStartedAt": {
+                "optional": true
+              },
+              "status": {
+                "optional": false
+              }
+            }
+          },
+          "\"reused_pid\"": {
+            "properties": {
+              "observedStartedAt": {
+                "optional": false
+              },
+              "status": {
+                "optional": false
+              }
+            }
+          },
+          "\"unknown\"": {
+            "properties": {
+              "observedStartedAt": {
+                "optional": true
+              },
+              "status": {
+                "optional": false
+              }
+            }
+          },
+          "\"zombie\"": {
+            "properties": {
+              "observedStartedAt": {
+                "optional": true
+              },
+              "status": {
+                "optional": false
+              }
+            }
+          }
+        }
+      },
+      "ProcessStartFingerprint": {
+        "discriminant": "platform",
+        "kind": "type",
+        "members": [
+          "\"darwin\"",
+          "\"linux\""
+        ],
+        "variants": {
+          "\"darwin\"": {
+            "properties": {
+              "platform": {
+                "optional": false
+              },
+              "utc": {
+                "optional": false
+              }
+            }
+          },
+          "\"linux\"": {
+            "properties": {
+              "bootId": {
+                "optional": true
+              },
+              "platform": {
+                "optional": false
+              },
+              "ticks": {
+                "optional": false
+              }
+            }
+          }
+        }
+      },
+      "SpawnSpec": {
+        "kind": "interface",
+        "properties": {
+          "args": {
+            "optional": true
+          },
+          "clearEnv": {
+            "optional": true
+          },
+          "command": {
+            "optional": false
+          },
+          "cwd": {
+            "optional": false
+          },
+          "envOverrides": {
+            "optional": true
+          }
+        }
+      },
+      "SpawnTransport": {
+        "kind": "type",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "ChildProcessWithoutNullStreams"
+          }
+        ]
+      },
+      "WatchStateOptions": {
+        "kind": "interface",
+        "properties": {
+          "signal": {
+            "optional": true
+          },
+          "timeoutMs": {
+            "optional": true
+          }
+        }
+      },
+      "captureProcessStartTime": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "string | undefined"
+          }
+        ]
+      },
+      "compareProcessStartFingerprints": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "boolean | undefined"
+          }
+        ]
+      },
+      "inspectProcessLiveness": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "ProcessLiveness"
+          }
+        ]
+      },
+      "parseProcessStartFingerprint": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "ProcessStartFingerprint | undefined"
+          }
+        ]
+      },
+      "probeProcessAlive": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "boolean | undefined"
+          }
+        ]
+      },
+      "spawnProcessGroup": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "ChildProcessWithoutNullStreams"
+          }
+        ]
+      },
+      "stopProcessGroup": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": true,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "Promise<void>"
+          }
+        ]
+      },
+      "watchStateFile": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": true,
+            "maxArgs": 3,
+            "minArgs": 2,
+            "returnType": "Promise<boolean>"
+          }
+        ]
+      }
+    },
+    "./session": {
+      "AcpRegistryOptions": {
+        "kind": "interface",
+        "properties": {
+          "arch": {
+            "optional": true
+          },
+          "distribution": {
+            "optional": true
+          },
+          "libc": {
+            "optional": true
+          },
+          "platform": {
+            "optional": true
+          },
+          "registryVersion": {
+            "optional": true
+          }
+        }
+      },
+      "CreateSessionOptions": {
+        "kind": "interface",
+        "properties": {
+          "acpBridge": {
+            "optional": true
+          },
+          "clientCapabilities": {
+            "optional": true
+          },
+          "cwd": {
+            "optional": false
+          },
+          "effort": {
+            "optional": true
+          },
+          "envOverrides": {
+            "optional": true
+          },
+          "isTransportAvailable": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "boolean"
+              }
+            ]
+          },
+          "isolation": {
+            "optional": true
+          },
+          "launch": {
+            "optional": true
+          },
+          "model": {
+            "optional": true
+          },
+          "onPermissionRequest": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "PermissionDecision | Promise<PermissionDecision>"
+              }
+            ]
+          },
+          "options": {
+            "optional": false
+          },
+          "profile": {
+            "optional": false
+          },
+          "profileId": {
+            "optional": true
+          },
+          "requestTimeoutMs": {
+            "optional": true
+          },
+          "requiredCapabilities": {
+            "optional": true
+          },
+          "resume": {
+            "optional": true
+          },
+          "sandbox": {
+            "optional": true
+          },
+          "sessionId": {
+            "optional": true
+          },
+          "signal": {
+            "optional": true
+          },
+          "spawnTransport": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 2,
+                "minArgs": 2,
+                "returnType": "ChildProcessWithoutNullStreams"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "optional": true
+          },
+          "transport": {
+            "optional": true
+          }
+        }
+      },
+      "PermissionDecision": {
+        "kind": "type",
+        "members": [
+          "\"allow_once\"",
+          "\"allow_session\"",
+          "\"deny\""
+        ]
+      },
+      "PermissionRequest": {
+        "kind": "interface",
+        "properties": {
+          "adapter": {
+            "optional": false
+          },
+          "description": {
+            "optional": false
+          },
+          "method": {
+            "optional": false
+          },
+          "params": {
+            "optional": false
+          },
+          "requestId": {
+            "optional": false
+          },
+          "sessionId": {
+            "optional": false
+          },
+          "toolName": {
+            "optional": false
+          },
+          "turnId": {
+            "optional": false
+          }
+        }
+      },
+      "PermissionRequestHandler": {
+        "kind": "type",
+        "signatures": [
+          {
+            "isAsync": true,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "PermissionDecision | Promise<PermissionDecision>"
+          }
+        ]
+      },
+      "SessionBinding": {
+        "kind": "interface",
+        "properties": {
+          "agentId": {
+            "optional": false
+          },
+          "scope": {
+            "optional": false
+          },
+          "sessionId": {
+            "optional": false
+          },
+          "source": {
+            "optional": false
+          },
+          "transport": {
+            "optional": false
+          }
+        }
+      },
+      "SessionLaunchSpec": {
+        "kind": "interface",
+        "properties": {
+          "args": {
+            "optional": true
+          },
+          "command": {
+            "optional": false
+          },
+          "env": {
+            "optional": true
+          }
+        }
+      },
+      "SessionProtocol": {
+        "kind": "type",
+        "members": [
+          "\"acp-v1\"",
+          "\"claude-stream-json\"",
+          "\"codex-app-server\"",
+          "\"oneshot\""
+        ]
+      },
+      "SessionRequiredCapabilities": {
+        "kind": "type",
+        "properties": {
+          "ephemeral": {
+            "optional": true
+          },
+          "interactivePermission": {
+            "optional": true
+          },
+          "midTurnSteer": {
+            "optional": true
+          },
+          "nativeCancel": {
+            "optional": true
+          },
+          "outputSchema": {
+            "optional": true
+          }
+        }
+      },
+      "SessionRoute": {
+        "kind": "interface",
+        "properties": {
+          "agentId": {
+            "optional": false
+          },
+          "source": {
+            "optional": false
+          },
+          "transport": {
+            "optional": false
+          }
+        }
+      },
+      "SessionTransport": {
+        "kind": "interface",
+        "properties": {
+          "[Symbol.asyncIterator]": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": false,
+                "maxArgs": 0,
+                "minArgs": 0,
+                "returnType": "AsyncIterator<AgentEvent, any, any>"
+              }
+            ]
+          },
+          "binding": {
+            "optional": true
+          },
+          "cancel": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 0,
+                "minArgs": 0,
+                "returnType": "Promise<void>"
+              }
+            ]
+          },
+          "capabilities": {
+            "optional": false
+          },
+          "close": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 0,
+                "minArgs": 0,
+                "returnType": "Promise<void>"
+              }
+            ]
+          },
+          "handle": {
+            "optional": true
+          },
+          "identity": {
+            "optional": true
+          },
+          "process": {
+            "optional": true
+          },
+          "route": {
+            "optional": true
+          },
+          "sendTurn": {
+            "optional": false,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "Promise<void>"
+              }
+            ]
+          },
+          "steer": {
+            "optional": true,
+            "signatures": [
+              {
+                "isAsync": true,
+                "maxArgs": 1,
+                "minArgs": 1,
+                "returnType": "Promise<void>"
+              }
+            ]
+          }
+        }
+      },
+      "createAcpSession": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "SessionTransport"
+          }
+        ]
+      },
+      "createClaudeStreamSession": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "SessionTransport"
+          }
+        ]
+      },
+      "createCodexAppServerSession": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 1,
+            "minArgs": 1,
+            "returnType": "SessionTransport"
+          }
+        ]
+      },
+      "createSession": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 2,
+            "returnType": "SessionTransport"
+          }
+        ]
+      },
+      "parseAcpRegistryEntry": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 2,
+            "minArgs": 1,
+            "returnType": "Required<SessionLaunchSpec>"
+          }
+        ]
+      }
+    },
+    "./testing": {
+      "GoldenFixtures": {
+        "kind": "interface",
+        "properties": {
+          "cliErrors": {
+            "optional": false
+          },
+          "cliOutputs": {
+            "optional": false
+          },
+          "events": {
+            "optional": false
+          },
+          "session": {
+            "optional": false
+          },
+          "sessionOptions": {
+            "optional": false
+          },
+          "turn": {
+            "optional": false
+          }
+        }
+      },
+      "loadGoldenFixtures": {
+        "kind": "function",
+        "signatures": [
+          {
+            "isAsync": false,
+            "maxArgs": 0,
+            "minArgs": 0,
+            "returnType": "GoldenFixtures"
+          }
+        ]
+      }
+    }
+  }
+}
