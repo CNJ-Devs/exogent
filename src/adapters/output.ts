@@ -49,7 +49,7 @@ export class TurnOutput implements CliEventSink {
   private envelope: RecordValue | undefined
   private reconnecting = false
   private failedStep = false
-  private observedQuota = false
+  private observedErrorQuota = false
   private error: ExogentError | undefined
   private readonly reader = new CliEnvelopeReader()
 
@@ -111,7 +111,6 @@ export class TurnOutput implements CliEventSink {
   }
 
   quotaObservation(observation: QuotaObservation): void {
-    this.observedQuota = true
     if (!this.onQuotaObservation) return
     try {
       this.onQuotaObservation(observation)
@@ -120,9 +119,18 @@ export class TurnOutput implements CliEventSink {
     }
   }
 
-  private observeQuota(input: unknown): void {
-    const observation = this.adapter.parseQuotaObservation?.(input)
-    if (observation) this.quotaObservation(observation)
+  private observeQuota(input: unknown, errorScoped = false): void {
+    if (!this.onQuotaObservation || !this.adapter.parseQuotaObservation) return
+    if (errorScoped && this.observedErrorQuota) return
+    let observation: QuotaObservation | undefined
+    try {
+      observation = this.adapter.parseQuotaObservation(input)
+    } catch {
+      return
+    }
+    if (!observation) return
+    if (errorScoped) this.observedErrorQuota = true
+    this.quotaObservation(observation)
   }
 
   line(line: string): void {
@@ -141,6 +149,11 @@ export class TurnOutput implements CliEventSink {
   }
 
   record(record: RecordValue): void {
+    // Route passive Claude rate-limit telemetry before terminal verification, identity, or usage mutation.
+    if (this.adapter.kind === "claude" && record.type === "rate_limit_event") {
+      this.observeQuota(record)
+      return
+    }
     if (!this.sawRecord && this.adapter.acceptsPlainText) {
       this.output = ""
       this.streaming = false
@@ -168,7 +181,7 @@ export class TurnOutput implements CliEventSink {
       // failure controls separately, without using this check as proof of completion.
       if (verified.error.code !== "protocol_error" || record.type === "result"
         || !verifyCliOutput({ exitCode: 0, envelope: { ok: true, ...record } }).ok) {
-        this.observeQuota(record)
+        this.observeQuota(record, true)
         this.error ??= verified.error
         return
       }
@@ -209,7 +222,7 @@ export class TurnOutput implements CliEventSink {
   finish(exitCode: number | null, stderr: string): AgentEvent {
     const turnId = this.turnId
     const fail = (error: ExogentError): AgentEvent => {
-      if (!this.observedQuota && stderr.trim()) this.observeQuota(stderr)
+      if (!this.observedErrorQuota && stderr.trim()) this.observeQuota(stderr, true)
       return { type: "error", turnId, error }
     }
     if (this.error) return fail(this.error)

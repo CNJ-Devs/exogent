@@ -1,6 +1,8 @@
+import asyncio
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -87,6 +89,8 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
                 serialized = json.dumps(expected)
                 self.assertNotIn("private-user@example.invalid", serialized)
                 self.assertNotIn("acct-secret-123", serialized)
+                self.assertNotIn("Jane Doe", serialized)
+                self.assertNotIn("jane_doe", serialized)
                 self.assertNotIn("550e8400", serialized)
                 self.assertNotIn("cc-private-session", serialized)
 
@@ -103,6 +107,7 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
 
                 serialized = json.dumps(expected)
                 self.assertNotIn("alice@example.invalid", serialized)
+                self.assertNotIn("acct-secret-123", serialized)
                 self.assertNotIn("sk-secret-token", serialized)
                 self.assertNotIn("Bearer", serialized)
                 self.assertNotIn("/internal/secret/path.js", serialized)
@@ -147,13 +152,33 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
         for value in bad_cursor:
             self.assertIsNone(parse_cursor_quota_limit_observation(value, opts))
 
-        with_secret_model = parse_cursor_quota_limit_observation(
-            {"type": "error", "error": {"message": "3P model limit reached", "pool": "3p", "model": "sk-ant-secret-key-123"}},
-            opts,
-        )
-        self.assertIsNotNone(with_secret_model)
-        self.assertNotIn("model", with_secret_model)
-        self.assertNotIn("sk-ant-secret-key-123", json.dumps(with_secret_model))
+        for bad_model in ("sk-ant-secret-key-123", "acct-secret-123", "openai/acct-secret-123", "Jane Doe"):
+            parsed = parse_cursor_quota_limit_observation(
+                {"type": "error", "error": {"message": "3P model limit reached", "pool": "3p", "model": bad_model}},
+                opts,
+            )
+            self.assertIsNotNone(parsed)
+            self.assertNotIn("model", parsed)
+            self.assertNotIn(bad_model, json.dumps(parsed))
+
+        # P1-3 & P1-4: adversarial whitespace scaling (ReDoS) and 5,000-digit durations stay linear and safe.
+        start = time.monotonic()
+        redos = parse_cursor_quota_limit_observation("3p limit reached model" + (" " * 20_000) + "!", opts)
+        elapsed_ms = (time.monotonic() - start) * 1000.0
+        self.assertIsNotNone(redos)
+        self.assertNotIn("model", redos)
+        self.assertLess(elapsed_ms, 100.0)
+
+        huge_diag = "3p limit reached retry in " + ("9" * 5_000) + "s"
+        huge = parse_cursor_quota_limit_observation(huge_diag, opts)
+        self.assertIsNotNone(huge)
+        self.assertNotIn("resetsAt", huge)
+        # Also verify TurnOutput.finish never raises on huge digit strings with or without callback.
+        cursor = get_builtin_adapter("cursor")
+        for cb in (None, lambda _obs: None):
+            out = TurnOutput(cursor, "t-huge", lambda _ev: None, lambda _id: None, cb)
+            final = out.finish(1, huge_diag)
+            self.assertEqual(final["type"], "error")
 
     def test_read_event_and_turn_output_hooks(self):
         claude = get_builtin_adapter("claude")
@@ -172,17 +197,38 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
         self.assertEqual(cursor_obs[0]["model"], "claude-opus-4-6")
         self.assertFalse(cursor.read_event(FIXTURES["cursor"][0]["input"], _LegacySink()))
 
-        # Throwing callback never aborts TurnOutput.
-        events = []
+        # Throwing callback (including synchronous CancelledError) never aborts TurnOutput (P1-6).
+        for exc_cls in (RuntimeError, asyncio.CancelledError):
+            events = []
 
-        def broken_callback(_obs):
-            raise RuntimeError("caller bug")
+            def broken_callback(_obs, err=exc_cls):
+                raise err("caller bug")
 
-        output = TurnOutput(claude, "t", events.append, lambda _id: None, broken_callback)
-        output.record(FIXTURES["claude"][0]["input"])
-        output.record({"type": "result", "subtype": "success", "result": "ok"})
-        final = output.finish(0, "")
-        self.assertEqual(final, {"type": "turn_completed", "turnId": "t", "output": "ok"})
+            output = TurnOutput(claude, "t", events.append, lambda _id: None, broken_callback)
+            output.record(FIXTURES["claude"][0]["input"])
+            output.record({"type": "result", "subtype": "success", "result": "ok"})
+            final = output.finish(0, "")
+            self.assertEqual(final, {"type": "turn_completed", "turnId": "t", "output": "ok"})
+
+        # P1-2: top-level rejected rate_limit_event never fails a successful TurnOutput or mutates identity/usage.
+        rejected_frame = json.loads(FIXTURES["claude"][8]["input"])
+        for cb in (None, lambda _obs: None):
+            events, ids = [], []
+            output = TurnOutput(claude, "t-rej", events.append, ids.append, cb)
+            output.record({**rejected_frame, "session_id": "should-not-identify", "usage": {"input_tokens": 999}})
+            output.record({"type": "result", "result": "Done"})
+            self.assertEqual(ids, [])
+            self.assertEqual(output.finish(0, ""), {"type": "turn_completed", "turnId": "t-rej", "output": "Done"})
+
+        # P2-1: duplicate Cursor error frame + result error frame + stderr emit only once.
+        dedup_obs = []
+        output = TurnOutput(cursor, "t-dedup", lambda _ev: None, lambda _id: None, dedup_obs.append)
+        output.record({"type": "error", "error": {"code": "quota_exhausted", "message": "3P model limit reached for claude-opus-4-6. Resets at 2027-01-02T00:00:00Z."}})
+        output.record(FIXTURES["cursor"][0]["input"])
+        final = output.finish(1, "Error: 3P model limit reached for claude-opus-4-6. Resets at 2027-01-02T00:00:00Z.")
+        self.assertEqual(final["error"]["code"], "quota_exhausted")
+        self.assertEqual(len(dedup_obs), 1)
+        self.assertEqual(dedup_obs[0]["model"], "claude-opus-4-6")
 
     def test_public_exports_exist_on_exogent_root(self):
         for symbol in (
@@ -315,17 +361,20 @@ class PassiveQuotaSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_claude_stream_session_observes_rate_limit_events(self):
         observed = []
         rate_event_json = json.dumps(FIXTURES["claude"][0]["input"])
+        rejected_event_json = json.dumps({**json.loads(FIXTURES["claude"][8]["input"]), "session_id": "cc-other"})
         idle_event_json = json.dumps(FIXTURES["claude"][1]["input"])
         with tempfile.TemporaryDirectory() as tmpdir:
             script_path = Path(tmpdir) / "fake_claude_rate.py"
             script_path.write_text(
                 "import json, sys\n"
                 f"rate_event = json.loads({rate_event_json!r})\n"
+                f"rejected_event = json.loads({rejected_event_json!r})\n"
                 f"idle_event = json.loads({idle_event_json!r})\n"
                 "for _line in sys.stdin:\n"
                 "    for frame in (\n"
                 "        {'type': 'system', 'subtype': 'init', 'session_id': 'cc-private-session'},\n"
                 "        rate_event,\n"
+                "        rejected_event,\n"
                 "        {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'Done'}}},\n"
                 "        {'type': 'result', 'subtype': 'success', 'terminal_reason': 'completed', 'session_id': 'cc-private-session', 'is_error': False, 'result': 'Done'},\n"
                 "        idle_event,\n"
@@ -350,15 +399,36 @@ class PassiveQuotaSessionTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await session.close()
 
+            # P1-6: synchronous callback raising asyncio.CancelledError (e.g. cancelled future.result())
+            # must never cancel the native ClaudeStream reader or hang the active turn.
+            cancelled = asyncio.get_running_loop().create_future()
+            cancelled.cancel()
+            session2 = create_session("claude", {
+                "cwd": str(ROOT),
+                "profile": {"command": sys.executable, "commandArgs": [str(script_path)]},
+                "options": {"executionMode": "session", "trustProfile": "host-workspace"},
+                "onQuotaObservation": lambda _obs: cancelled.result(),
+            })
+            try:
+                iterator2 = aiter(session2)
+                await session2.send_turn({"turnId": "t-cancel-cb", "prompt": "hi"})
+                events_cancel_cb = await read_turn(iterator2)
+            finally:
+                await session2.close()
+
         self.assertEqual(events, [
             {"type": "turn_started", "turnId": "t-stream"},
             {"type": "output_delta", "turnId": "t-stream", "delta": "Done"},
             {"type": "turn_completed", "turnId": "t-stream", "output": "Done"},
         ])
         self.assertEqual(events2[-1], {"type": "turn_completed", "turnId": "t-stream-2", "output": "Done"})
-        self.assertGreaterEqual(len(observed), 3)
+        self.assertEqual(events_cancel_cb[-1], {"type": "turn_completed", "turnId": "t-cancel-cb", "output": "Done"})
+        self.assertGreaterEqual(len(observed), 5)
         self.assertEqual(observed[0]["provider"], "claude")
         self.assertEqual(observed[0]["status"], "ok")
         self.assertEqual(observed[0]["pool"], "five_hour")
         self.assertEqual(observed[0]["resetsAt"], "2027-01-01T07:00:00.000Z")
-        self.assertEqual(observed[1]["status"], "warning")
+        self.assertEqual(observed[1]["status"], "limited")
+        self.assertTrue(observed[1]["limited"])
+        self.assertEqual(observed[1]["pool"], "overage")
+        self.assertEqual(observed[2]["status"], "warning")

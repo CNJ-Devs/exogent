@@ -107,9 +107,10 @@ export function epochToIso(value: unknown): string | undefined {
 const MIN_UNIX_EPOCH_SECONDS = 946_684_800 // 2000-01-01T00:00:00.000Z
 const MAX_UNIX_EPOCH_MS = 253_402_300_799_999 // 9999-12-31T23:59:59.999Z
 const MAX_RELATIVE_RESET_SECONDS = 366 * 86_400
+export const MAX_PASSIVE_DIAGNOSTIC_CHARS = 16_384
 
-const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})$/i
-const ISO_IN_TEXT_PATTERN = /\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2}))\b/i
+const ISO_TIMESTAMP_PATTERN = /^([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?[ \t]*(Z|UTC|GMT|[+-][0-9]{2}:?[0-9]{2})$/i
+const ISO_IN_TEXT_PATTERN = /\b([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?[ \t]*(?:Z|UTC|GMT|[+-][0-9]{2}:?[0-9]{2}))\b/i
 const MONTH_NAMES: Readonly<Record<string, number>> = {
   jan: 1, january: 1,
   feb: 2, february: 2,
@@ -124,12 +125,16 @@ const MONTH_NAMES: Readonly<Record<string, number>> = {
   nov: 11, november: 11,
   dec: 12, december: 12,
 }
-const NAMED_MONTH_UTC_PATTERN = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2}),?\s+(\d{4})(?:,?\s*(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?\s*(utc|gmt)\b/i
-const DAY_MONTH_UTC_PATTERN = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{4})(?:,?\s*(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?\s*(utc|gmt)\b/i
-const RESET_DURATION_CUE_PATTERN = /\b(?:resets?\s+in|try\s+again\s+in|retry\s+(?:in|after)|available\s+(?:again\s+)?in|wait(?:\s+for)?|back\s+in)\s+(?:about\s+|approximately\s+)?([^\r\n.;]+)/i
-const DURATION_TOKEN_PATTERN = /^(?:(?:,\s*and|and|,)\s+)?(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])\s*/i
-const SAFE_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._:/-]{1,63}$/i
-const SECRET_PREFIX_PATTERN = /^(?:sk-|pk-|gh[pousr]_|xox[baprs]-|eyj[a-z0-9_-]{8,}|bearer\b|https?:\/\/)/i
+const NAMED_MONTH_UTC_PATTERN = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[ \t]+([0-9]{1,2})(?:,[ \t]*|[ \t]+)([0-9]{4})(?:,[ \t]*|[ \t]+)(?:at[ \t]+)?([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:[ \t]*(am|pm))?[ \t]*(utc|gmt)\b/i
+const DAY_MONTH_UTC_PATTERN = /\b([0-9]{1,2})[ \t]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[ \t]+([0-9]{4})(?:,[ \t]*|[ \t]+)(?:at[ \t]+)?([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:[ \t]*(am|pm))?[ \t]*(utc|gmt)\b/i
+const RESET_DURATION_CUE_PATTERN = /\b(?:resets?[ \t]+in|try[ \t]+again[ \t]+in|retry[ \t]+(?:in|after)|available[ \t]+(?:again[ \t]+)?in|wait(?:[ \t]+for)?|back[ \t]+in)[ \t]+(?:about[ \t]+|approximately[ \t]+)?([^\r\n.;]{1,128})/i
+const DURATION_TOKEN_PATTERN = /^(?:(?:,[ \t]*and|and|,)[ \t]+)?([0-9]{1,9})[ \t]*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[ \t]*/i
+const ALLOWLISTED_MODEL_ID_PATTERN = /^(?:(?:anthropic|openai|google|xai|x-ai|deepseek|meta|mistral|cohere|qwen)\/)?(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|o[1-9](?:-[a-z0-9][a-z0-9._-]*)?|gemini(?:-[a-z0-9][a-z0-9._-]*)?|grok(?:-[a-z0-9][a-z0-9._-]*)?|deepseek(?:-[a-z0-9][a-z0-9._-]*)?|llama(?:-[a-z0-9][a-z0-9._-]*)?|mistral(?:-[a-z0-9][a-z0-9._-]*)?|mixtral(?:-[a-z0-9][a-z0-9._-]*)?|qwen(?:-[a-z0-9][a-z0-9._-]*)?|composer(?:-[a-z0-9][a-z0-9._-]*)?|sonnet|opus|haiku)$/i
+
+export function boundDiagnosticText(text: string): string {
+  const capped = text.length > MAX_PASSIVE_DIAGNOSTIC_CHARS ? text.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS) : text
+  return capped.replace(/[ \t]+/g, " ").trim()
+}
 
 function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
@@ -182,8 +187,8 @@ export function parseTimestampMs(value: unknown): number | undefined {
   }
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
-  if (!trimmed) return undefined
-  if (/^\d{10,13}$/.test(trimmed)) {
+  if (!trimmed || trimmed.length > 64) return undefined
+  if (/^[0-9]{10,13}$/.test(trimmed)) {
     return parseTimestampMs(Number(trimmed))
   }
   const match = ISO_TIMESTAMP_PATTERN.exec(trimmed)
@@ -240,17 +245,18 @@ function parseUtcNamedDateMatch(
 }
 
 export function parseUtcDateTimeFromText(text: string): string | undefined {
-  const isoMatch = ISO_IN_TEXT_PATTERN.exec(text)
+  const bounded = boundDiagnosticText(text)
+  const isoMatch = ISO_IN_TEXT_PATTERN.exec(bounded)
   if (isoMatch) {
     const parsed = normalizeIsoTimestamp(isoMatch[1])
     if (parsed) return parsed
   }
-  const mdy = NAMED_MONTH_UTC_PATTERN.exec(text)
+  const mdy = NAMED_MONTH_UTC_PATTERN.exec(bounded)
   if (mdy) {
     const parsed = parseUtcNamedDateMatch(mdy[1]!, mdy[2]!, mdy[3]!, mdy[4]!, mdy[5]!, mdy[6], mdy[7])
     if (parsed) return parsed
   }
-  const dmy = DAY_MONTH_UTC_PATTERN.exec(text)
+  const dmy = DAY_MONTH_UTC_PATTERN.exec(bounded)
   if (dmy) {
     const parsed = parseUtcNamedDateMatch(dmy[2]!, dmy[1]!, dmy[3]!, dmy[4]!, dmy[5]!, dmy[6], dmy[7])
     if (parsed) return parsed
@@ -261,7 +267,7 @@ export function parseUtcDateTimeFromText(text: string): string | undefined {
 export function parseRelativeResetFromText(text: string, observedAt: string): string | undefined {
   const baseMs = parseTimestampMs(observedAt)
   if (baseMs === undefined) return undefined
-  const cue = RESET_DURATION_CUE_PATTERN.exec(text)
+  const cue = RESET_DURATION_CUE_PATTERN.exec(boundDiagnosticText(text))
   if (!cue) return undefined
   let remainder = cue[1]!.trim()
   let totalSeconds = 0
@@ -271,7 +277,7 @@ export function parseRelativeResetFromText(text: string, observedAt: string): st
     if (!token) break
     const amount = Number(token[1])
     const unit = token[2]!.toLowerCase()
-    if (!Number.isSafeInteger(amount) || amount <= 0) return undefined
+    if (!Number.isSafeInteger(amount) || amount < 0) return undefined
     if (unit.startsWith("d")) totalSeconds += amount * 86_400
     else if (unit.startsWith("h")) totalSeconds += amount * 3_600
     else if (unit.startsWith("m")) totalSeconds += amount * 60
@@ -301,10 +307,9 @@ export function parseUtilizationPercent(
 
 export function sanitizeModelIdentifier(value: unknown): string | undefined {
   const text = nonEmptyString(value)
-  if (!text) return undefined
+  if (!text || text.length > 80) return undefined
   const cleaned = text.replace(/^[("'`[]+|[.,;:)"'`\]]+$/g, "")
-  if (!cleaned || !SAFE_MODEL_ID_PATTERN.test(cleaned)) return undefined
-  if (SECRET_PREFIX_PATTERN.test(cleaned)) return undefined
+  if (!cleaned || cleaned.length > 64 || !ALLOWLISTED_MODEL_ID_PATTERN.test(cleaned)) return undefined
   return cleaned.toLowerCase()
 }
 

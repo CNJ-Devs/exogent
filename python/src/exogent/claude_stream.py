@@ -122,6 +122,20 @@ class ClaudeStream:
             if (turn and self.interrupt_id and isinstance(response, dict)
                     and response.get("request_id") == self.interrupt_id and response.get("subtype") != "success"):
                 raise ExogentError("protocol_error")
+        elif kind == "rate_limit_event":
+            # Route passive rate-limit telemetry before turn verification, identity, or usage mutation.
+            callback = self.session.config.get("onQuotaObservation")
+            if callback is not None:
+                try:
+                    observation = parse_claude_rate_limit_event(frame)
+                except Exception:
+                    observation = None
+                if observation is not None:
+                    try:
+                        callback(observation)
+                    except (Exception, asyncio.CancelledError):
+                        # Isolate synchronous callback failures/cancellations without aborting the reader.
+                        pass
         elif turn:
             if kind == "system" and frame.get("subtype") == "init":
                 sid = frame.get("session_id")
@@ -142,18 +156,8 @@ class ClaudeStream:
                     turn.emit(output.finish(0, self.session.stderr))
             elif kind == "tool_progress":
                 turn.progress(first_string(frame.get("tool_name")) or "Tool running")
-            elif kind in ("system", "assistant", "user", "stream_event", "progress", "rate_limit_event"):
+            elif kind in ("system", "assistant", "user", "stream_event", "progress"):
                 self.output.record(frame)
-        elif kind == "rate_limit_event":
-            callback = self.session.config.get("onQuotaObservation")
-            if callback is not None:
-                observation = parse_claude_rate_limit_event(frame)
-                if observation is not None:
-                    try:
-                        callback(observation)
-                    except Exception:
-                        # Passive telemetry hooks must never abort the session stream.
-                        pass
 
     def shutdown(self):
         self._revoke(deny=False)

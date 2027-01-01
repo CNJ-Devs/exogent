@@ -352,6 +352,113 @@
           }
         ]
       }
+    },
+    {
+      "name": "scalar overageStatus and overageResetsAt metadata do not discard primary five_hour window (P1-5)",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "utilization": 0.4,
+          "resetsAt": 1798786800,
+          "isUsingOverage": false,
+          "overageStatus": "allowed",
+          "overageResetsAt": 1798866000
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "pool": "five_hour",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 40,
+            "remainingPercent": 60,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unrecognized arbitrary pool name is omitted to prevent PII leakage (P1-1)",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "pool": "Jane Doe",
+          "model": "acct-secret-123",
+          "utilization": 0.42,
+          "resetsAt": 1798786800
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "rate-limit",
+            "label": "Rate limit",
+            "usedPercent": 42,
+            "remainingPercent": 58,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "exhausted five_hour window overrides sibling seven_day allowed status (P2-4)",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "five_hour": {
+            "utilization": 1,
+            "resets_at": 1798786800
+          },
+          "seven_day": {
+            "status": "allowed",
+            "utilization": 0.2,
+            "resets_at": "2027-01-07T00:00:00Z"
+          }
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          },
+          {
+            "id": "seven-day",
+            "label": "7-day limit",
+            "window": "7d",
+            "usedPercent": 20,
+            "remainingPercent": 80,
+            "resetsAt": "2027-01-07T00:00:00.000Z"
+          }
+        ]
+      }
     }
   ],
   "cursor": [
@@ -553,6 +660,103 @@
         ],
         "note": "Third-party model quota limit reached for claude-opus-4-6."
       }
+    },
+    {
+      "name": "unrecognized sensitive model identifier is omitted from model, note, id, and label (P1-1)",
+      "input": {
+        "type": "error",
+        "message": "3P quota reached",
+        "model": "acct-secret-123"
+      },
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "explicit 3p_limit_reached error code without message extracts 3P observation (P2-3)",
+      "input": {
+        "type": "error",
+        "code": "3p_limit_reached"
+      },
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "compound relative duration with zero-valued component 2h 0m parses cleanly (P2-5)",
+      "input": "Third-party model quota reached. Try again in 2h 0m.",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "resetsAt": "2027-01-01T02:00:00.000Z",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0,
+            "resetsAt": "2027-01-01T02:00:00.000Z"
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "compound zero total duration 0h 0m omits resetsAt without failing (P2-5)",
+      "input": "Third-party model quota reached. Try again in 0h 0m.",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
     }
   ],
   "negative": [
@@ -670,6 +874,26 @@
       "name": "cursor structured 3P error with negative retryAfterSeconds fails closed",
       "provider": "cursor",
       "input": { "type": "error", "error": { "message": "3P model limit reached", "pool": "3p", "retryAfterSeconds": -10 } }
+    },
+    {
+      "name": "claude Unicode full-width digits in resetsAt rejected across runtimes (P2-6)",
+      "provider": "claude",
+      "input": { "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour", "resetsAt": "２０２７-０１-０２T００:００:００Z" } }
+    },
+    {
+      "name": "cursor 401 unauthorized fetching Claude quota is rejected (P2-2)",
+      "provider": "cursor",
+      "input": "401 Unauthorized fetching Claude quota"
+    },
+    {
+      "name": "cursor network timeout checking third-party model limit is rejected (P2-2)",
+      "provider": "cursor",
+      "input": "Network timeout checking third-party model limit"
+    },
+    {
+      "name": "cursor first-party Grok limit suggesting Claude is rejected (P2-2)",
+      "provider": "cursor",
+      "input": "Grok usage limit reached. Switch to Claude."
     },
     {
       "name": "unknown provider returns undefined",

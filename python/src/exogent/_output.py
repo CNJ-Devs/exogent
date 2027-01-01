@@ -1,5 +1,6 @@
 """Translate CLI stream records and verify the final outcome."""
 
+import asyncio
 import json
 import math
 
@@ -147,10 +148,10 @@ def read_event(kind, record, sink):
         return _read_opencode(record, sink)
     if kind == "claude":
         if record.get("type") == "rate_limit_event":
-            observation = parse_claude_rate_limit_event(record)
-            if observation is not None:
-                notify = getattr(sink, "quota_observation", None)
-                if notify is not None:
+            notify = getattr(sink, "quota_observation", None)
+            if notify is not None:
+                observation = parse_claude_rate_limit_event(record)
+                if observation is not None:
                     notify(observation)
             return True
         return _read_message(record, sink)
@@ -187,10 +188,10 @@ def read_event(kind, record, sink):
                 return True
         if _read_message(record, sink):
             return True
-        observation = parse_cursor_quota_limit_observation(record)
-        if observation is not None:
-            notify = getattr(sink, "quota_observation", None)
-            if notify is not None:
+        notify = getattr(sink, "quota_observation", None)
+        if notify is not None:
+            observation = parse_cursor_quota_limit_observation(record)
+            if observation is not None:
                 notify(observation)
         return False
     return _read_message(record, sink)
@@ -202,6 +203,7 @@ class TurnOutput:
         self.emit = emit
         self.identify = identify
         self.on_quota_observation = on_quota_observation
+        self.adapter_kind = getattr(adapter, "kind", None)
         self.read_event = getattr(adapter, "read_event", None)
         self.parse_quota_observation = getattr(adapter, "parse_quota_observation", None)
         self.plain = getattr(adapter, "accepts_plain_text", False)
@@ -212,7 +214,7 @@ class TurnOutput:
         self.output = ""
         self.item_id = self.envelope = self.error = None
         self.streaming = self.has_parts = self.saw_record = self.reconnecting = self.failed_step = False
-        self.observed_quota = False
+        self.observed_error_quota = False
 
     def _emit(self, kind, **fields):
         self.emit({"type": kind, "turnId": self.turn_id, **fields})
@@ -257,21 +259,28 @@ class TurnOutput:
             self.usage[key] = self.usage.get(key, 0) + value
 
     def quota_observation(self, observation):
-        self.observed_quota = True
         if self.on_quota_observation is None:
             return
         try:
             self.on_quota_observation(observation)
-        except Exception:
-            # Passive telemetry hooks must never corrupt or abort the turn event stream.
+        except (Exception, asyncio.CancelledError):
+            # Passive telemetry hooks must never corrupt, cancel, or abort the turn event stream.
             pass
 
-    def _observe_quota(self, value):
-        if self.parse_quota_observation is None:
+    def _observe_quota(self, value, *, error_scoped=False):
+        if self.on_quota_observation is None or self.parse_quota_observation is None:
             return
-        observation = self.parse_quota_observation(value)
-        if observation is not None:
-            self.quota_observation(observation)
+        if error_scoped and self.observed_error_quota:
+            return
+        try:
+            observation = self.parse_quota_observation(value)
+        except Exception:
+            return
+        if observation is None:
+            return
+        if error_scoped:
+            self.observed_error_quota = True
+        self.quota_observation(observation)
 
     def line(self, line: str):
         if not line.strip() and not self.reader.pending and not self.streaming:
@@ -286,6 +295,10 @@ class TurnOutput:
             self.record(record)
 
     def record(self, record: dict):
+        # Route passive Claude rate-limit telemetry before terminal verification, identity, or usage mutation.
+        if self.adapter_kind == "claude" and record.get("type") == "rate_limit_event":
+            self._observe_quota(record)
+            return
         if not self.saw_record and self.plain:
             self.output, self.streaming = "", False
         self.saw_record = True
@@ -315,7 +328,7 @@ class TurnOutput:
             # Incomplete metadata lacks a success marker. Invalid controls still veto completion.
             if (verdict["error"]["code"] != "protocol_error" or kind == "result"
                     or not verify_cli_output({"exitCode": 0, "envelope": {"ok": True, **record}})["ok"]):
-                self._observe_quota(record)
+                self._observe_quota(record, error_scoped=True)
                 self.error = self.error or verdict["error"]
                 return
         if self.read_event and self.read_event(record, self):
@@ -343,8 +356,8 @@ class TurnOutput:
 
     def finish(self, exit_code, stderr=""):
         def failed(error):
-            if not self.observed_quota and isinstance(stderr, str) and stderr.strip():
-                self._observe_quota(stderr)
+            if not self.observed_error_quota and isinstance(stderr, str) and stderr.strip():
+                self._observe_quota(stderr, error_scoped=True)
             return {"type": "error", "turnId": self.turn_id, "error": error}
 
         if self.error:

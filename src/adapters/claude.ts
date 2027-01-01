@@ -7,7 +7,7 @@ import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
 import {
   classifyQuotaDiagnostic, complementPercent, isQuotaAborted, nonEmptyString, normalizeIsoTimestamp, nowIso,
   parseTimestampMs, parseUtilizationPercent, prepareQuotaLaunch, quotaError, quotaNeedsAuth, quotaUnavailable,
-  resolveObservedAt, runQuotaCli, sanitizeModelIdentifier, slugifyWindowId, validateQuotaOptions,
+  resolveObservedAt, runQuotaCli, sanitizeModelIdentifier, validateQuotaOptions,
 } from "./quota.js"
 import type {
   CreateSessionInput, InvocationContext, OneshotCliAdapter, QuotaObservation, QuotaObservationOptions,
@@ -72,9 +72,19 @@ export function claudeStreamArgs(input: CreateSessionInput, args: readonly strin
 
 const claudePlanOnlyNote = "Claude CLI exposes subscription tier only; live usage percentage is unavailable via CLI."
 
-const claudeModelFamilies = new Set(["sonnet", "opus", "haiku"])
-const claudeMultiWindowKeyPattern = /^(?:five_hour|fiveHour|seven_day|sevenDay|overage)(?:_[a-z0-9]+|[A-Z][a-zA-Z0-9]*)?$/
-const claudeSafeRateLimitTypePattern = /^[a-z0-9][a-z0-9_]{0,63}$/
+const claudeMultiWindowKeys = new Set([
+  "five_hour", "fiveHour",
+  "seven_day", "sevenDay",
+  "seven_day_sonnet", "sevenDaySonnet",
+  "seven_day_opus", "sevenDayOpus",
+  "seven_day_haiku", "sevenDayHaiku",
+  "five_hour_sonnet", "fiveHourSonnet",
+  "five_hour_opus", "fiveHourOpus",
+  "five_hour_haiku", "fiveHourHaiku",
+  "seven_day_oauth_apps", "sevenDayOauthApps",
+  "seven_day_cowork", "sevenDayCowork",
+  "overage", "extra_usage", "extraUsage",
+])
 
 interface ClaudeRateLimitDescriptor {
   pool: string
@@ -85,15 +95,33 @@ interface ClaudeRateLimitDescriptor {
   model?: string
 }
 
-function titleCaseToken(token: string): string {
-  const lower = token.toLowerCase()
-  if (lower === "oauth") return "OAuth"
-  if (lower === "api") return "API"
-  return lower ? `${lower[0]!.toUpperCase()}${lower.slice(1)}` : ""
-}
-
-function formatClaudeGroupName(rawSuffix: string): string {
-  return rawSuffix.split("_").filter(Boolean).map(titleCaseToken).join(" ")
+const claudeCanonicalRateLimitTypes: Readonly<Record<string, ClaudeRateLimitDescriptor>> = {
+  five_hour: { pool: "five_hour", id: "five-hour", label: "5-hour limit", window: "5h" },
+  "5h": { pool: "five_hour", id: "five-hour", label: "5-hour limit", window: "5h" },
+  "5_hour": { pool: "five_hour", id: "five-hour", label: "5-hour limit", window: "5h" },
+  seven_day: { pool: "seven_day", id: "seven-day", label: "7-day limit", window: "7d" },
+  "7d": { pool: "seven_day", id: "seven-day", label: "7-day limit", window: "7d" },
+  "7_day": { pool: "seven_day", id: "seven-day", label: "7-day limit", window: "7d" },
+  weekly: { pool: "seven_day", id: "seven-day", label: "7-day limit", window: "7d" },
+  seven_day_sonnet: { pool: "seven_day_sonnet", id: "seven-day-sonnet", label: "7-day Sonnet limit", group: "Sonnet", window: "7d", model: "sonnet" },
+  seven_day_opus: { pool: "seven_day_opus", id: "seven-day-opus", label: "7-day Opus limit", group: "Opus", window: "7d", model: "opus" },
+  seven_day_haiku: { pool: "seven_day_haiku", id: "seven-day-haiku", label: "7-day Haiku limit", group: "Haiku", window: "7d", model: "haiku" },
+  five_hour_sonnet: { pool: "five_hour_sonnet", id: "five-hour-sonnet", label: "5-hour Sonnet limit", group: "Sonnet", window: "5h", model: "sonnet" },
+  five_hour_opus: { pool: "five_hour_opus", id: "five-hour-opus", label: "5-hour Opus limit", group: "Opus", window: "5h", model: "opus" },
+  five_hour_haiku: { pool: "five_hour_haiku", id: "five-hour-haiku", label: "5-hour Haiku limit", group: "Haiku", window: "5h", model: "haiku" },
+  seven_day_oauth_apps: { pool: "seven_day_oauth_apps", id: "seven-day-oauth-apps", label: "7-day OAuth Apps limit", group: "OAuth Apps", window: "7d" },
+  seven_day_cowork: { pool: "seven_day_cowork", id: "seven-day-cowork", label: "7-day Cowork limit", group: "Cowork", window: "7d" },
+  overage: { pool: "overage", id: "overage", label: "Overage limit", window: "overage" },
+  extra_usage: { pool: "extra_usage", id: "extra-usage", label: "Extra usage limit", window: "extra_usage" },
+  daily: { pool: "daily", id: "daily", label: "Daily limit", window: "daily" },
+  monthly: { pool: "monthly", id: "monthly", label: "Monthly limit", window: "monthly" },
+  hourly: { pool: "hourly", id: "hourly", label: "1-hour limit", window: "1h" },
+  "1h": { pool: "hourly", id: "hourly", label: "1-hour limit", window: "1h" },
+  one_hour: { pool: "hourly", id: "hourly", label: "1-hour limit", window: "1h" },
+  primary: { pool: "primary", id: "primary", label: "Primary limit" },
+  secondary: { pool: "secondary", id: "secondary", label: "Secondary limit" },
+  third_party: { pool: "third_party", id: "third-party", label: "Third-party limit" },
+  "3p": { pool: "third_party", id: "third-party", label: "Third-party limit" },
 }
 
 function canonicalizeClaudeRateLimitType(raw: string): string {
@@ -107,59 +135,10 @@ function canonicalizeClaudeRateLimitType(raw: string): string {
 }
 
 function describeClaudeRateLimitType(raw: unknown): ClaudeRateLimitDescriptor | undefined {
-  if (typeof raw !== "string") return undefined
+  if (typeof raw !== "string" || raw.length > 64) return undefined
   const normalized = canonicalizeClaudeRateLimitType(raw)
-  if (!normalized || !claudeSafeRateLimitTypePattern.test(normalized)) return undefined
-
-  if (normalized === "five_hour" || normalized === "5h" || normalized === "5_hour") {
-    return { pool: "five_hour", id: "five-hour", label: "5-hour limit", window: "5h" }
-  }
-  if (normalized === "seven_day" || normalized === "7d" || normalized === "7_day" || normalized === "weekly") {
-    return { pool: "seven_day", id: "seven-day", label: "7-day limit", window: "7d" }
-  }
-  if (normalized === "overage") {
-    return { pool: "overage", id: "overage", label: "Overage limit", window: "overage" }
-  }
-  if (normalized.startsWith("seven_day_")) {
-    const suffix = normalized.slice("seven_day_".length)
-    const group = formatClaudeGroupName(suffix)
-    return {
-      pool: normalized,
-      id: slugifyWindowId(normalized),
-      label: group ? `7-day ${group} limit` : "7-day limit",
-      window: "7d",
-      ...(group && { group }),
-      ...(claudeModelFamilies.has(suffix) && { model: suffix }),
-    }
-  }
-  if (normalized.startsWith("five_hour_")) {
-    const suffix = normalized.slice("five_hour_".length)
-    const group = formatClaudeGroupName(suffix)
-    return {
-      pool: normalized,
-      id: slugifyWindowId(normalized),
-      label: group ? `5-hour ${group} limit` : "5-hour limit",
-      window: "5h",
-      ...(group && { group }),
-      ...(claudeModelFamilies.has(suffix) && { model: suffix }),
-    }
-  }
-  if (normalized === "daily") {
-    return { pool: "daily", id: "daily", label: "Daily limit", window: "daily" }
-  }
-  if (normalized === "monthly") {
-    return { pool: "monthly", id: "monthly", label: "Monthly limit", window: "monthly" }
-  }
-  if (normalized === "hourly" || normalized === "1h" || normalized === "one_hour") {
-    return { pool: normalized, id: slugifyWindowId(normalized), label: "1-hour limit", window: "1h" }
-  }
-  const title = formatClaudeGroupName(normalized)
-  return {
-    pool: normalized,
-    id: slugifyWindowId(normalized),
-    label: title ? `${title} limit` : "Rate limit",
-    window: normalized,
-  }
+  if (!normalized) return undefined
+  return claudeCanonicalRateLimitTypes[normalized]
 }
 
 function parseClaudeStatus(value: unknown): { ok: true; status?: QuotaObservationStatus } | { ok: false } {
@@ -266,11 +245,21 @@ function parseClaudeUtilization(obj: Record<string, unknown>): ParsedClaudeUtili
   }
 }
 
-function rawClaudeTypeField(obj: Record<string, unknown>): unknown {
-  for (const key of ["rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket"] as const) {
-    if (obj[key] !== undefined && obj[key] !== null) return obj[key]
+function parseClaudeDescriptorFromObj(
+  obj: Record<string, unknown>,
+  includeId = false,
+): { ok: true; descriptor?: ClaudeRateLimitDescriptor } | { ok: false } {
+  const keys = includeId
+    ? (["rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket", "id"] as const)
+    : (["rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket"] as const)
+  for (const key of keys) {
+    const raw = obj[key]
+    if (raw === undefined || raw === null) continue
+    if (typeof raw !== "string") return { ok: false }
+    const desc = describeClaudeRateLimitType(raw)
+    if (desc !== undefined) return { ok: true, descriptor: desc }
   }
-  return undefined
+  return { ok: true }
 }
 
 function pickEarliestReset(resets: readonly string[]): string | undefined {
@@ -359,9 +348,8 @@ export function parseClaudeRateLimitEvent(
     handledCollection = true
     for (const item of info.windows) {
       if (!isObject(item)) return undefined
-      const rawType = rawClaudeTypeField(item) ?? item.id
-      const desc = describeClaudeRateLimitType(rawType)
-      if (!desc) return undefined
+      const descResult = parseClaudeDescriptorFromObj(item, true)
+      if (!descResult.ok) return undefined
       const itemStatus = parseClaudeStatus(item.status)
       if (!itemStatus.ok) return undefined
       const itemReset = parseClaudeResetField(item)
@@ -371,13 +359,14 @@ export function parseClaudeRateLimitEvent(
       if (itemUtil.usedPercent === undefined && itemReset.resetsAt === undefined && itemStatus.status === undefined) {
         return undefined
       }
-      addWindow(desc, itemUtil, itemReset.resetsAt, itemStatus.status)
+      addWindow(descResult.descriptor, itemUtil, itemReset.resetsAt, itemStatus.status)
     }
   }
 
   for (const [key, value] of Object.entries(info)) {
-    if (!claudeMultiWindowKeyPattern.test(key)) continue
+    if (!claudeMultiWindowKeys.has(key)) continue
     if (value === undefined || value === null) continue
+    if (key === "overage" && typeof value === "boolean") continue
     if (!isObject(value)) return undefined
     const desc = describeClaudeRateLimitType(key)
     if (!desc) return undefined
@@ -394,12 +383,9 @@ export function parseClaudeRateLimitEvent(
     addWindow(desc, itemUtil, itemReset.resetsAt, itemStatus.status)
   }
 
-  const rawTopType = rawClaudeTypeField(info)
-  let topDescriptor: ClaudeRateLimitDescriptor | undefined
-  if (rawTopType !== undefined) {
-    topDescriptor = describeClaudeRateLimitType(rawTopType)
-    if (!topDescriptor) return undefined
-  }
+  const topDescResult = parseClaudeDescriptorFromObj(info)
+  if (!topDescResult.ok) return undefined
+  const topDescriptor = topDescResult.descriptor
 
   const topUtil = parseClaudeUtilization(info)
   if (!topUtil.ok) return undefined
@@ -417,9 +403,10 @@ export function parseClaudeRateLimitEvent(
     return undefined
   }
 
-  const status: QuotaObservationStatus = topStatusResult.status
-    ?? mergeClaudeStatus(windowStatuses)
-    ?? (anyExhausted ? "limited" : "ok")
+  const anyWindowLimited = anyExhausted || windowStatuses.includes("limited")
+  const status: QuotaObservationStatus = anyWindowLimited || topStatusResult.status === "limited"
+    ? "limited"
+    : (topStatusResult.status ?? mergeClaudeStatus(windowStatuses) ?? "ok")
   const limited = status === "limited"
   const resetsAt = topResetResult.resetsAt
     ?? (limited ? pickEarliestReset(limitedResets) : undefined)
@@ -470,8 +457,10 @@ export const claudeAdapter: OneshotCliAdapter = {
   parseQuotaObservation: parseClaudeRateLimitEvent,
   readEvent(record, sink) {
     if (record.type === "rate_limit_event") {
-      const observation = parseClaudeRateLimitEvent(record)
-      if (observation) sink.quotaObservation?.(observation)
+      if (sink.quotaObservation) {
+        const observation = parseClaudeRateLimitEvent(record)
+        if (observation) sink.quotaObservation(observation)
+      }
       return true
     }
     return readMessage(record, sink)

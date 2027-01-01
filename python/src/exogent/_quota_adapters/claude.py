@@ -11,92 +11,68 @@ from .._quota import (
     non_empty_string, normalize_iso_timestamp, now_iso, parse_json_envelope_safe,
     parse_json_envelopes_safe, parse_timestamp_ms, parse_utilization_percent,
     prepare_quota_launch, quota_error, quota_needs_auth, quota_unavailable,
-    resolve_observed_at, run_quota_cli, sanitize_model_identifier, slugify_window_id,
+    resolve_observed_at, run_quota_cli, sanitize_model_identifier,
     validate_quota_options,
 )
 
 _CLAUDE_PLAN_ONLY_NOTE = "Claude CLI exposes subscription tier only; live usage percentage is unavailable via CLI."
-_CLAUDE_MODEL_FAMILIES = frozenset(("sonnet", "opus", "haiku"))
-_CLAUDE_MULTI_WINDOW_KEY_RE = re.compile(
-    r"^(?:five_hour|fiveHour|seven_day|sevenDay|overage)(?:_[a-z0-9]+|[A-Z][a-zA-Z0-9]*)?$",
-)
-_CLAUDE_SAFE_RATE_LIMIT_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
-
-
-def _title_case_token(token: str) -> str:
-    lower = token.lower()
-    if lower == "oauth":
-        return "OAuth"
-    if lower == "api":
-        return "API"
-    return f"{lower[0].upper()}{lower[1:]}" if lower else ""
-
-
-def _format_claude_group_name(raw_suffix: str) -> str:
-    return " ".join(_title_case_token(part) for part in raw_suffix.split("_") if part)
+_CLAUDE_MULTI_WINDOW_KEYS = frozenset((
+    "five_hour", "fiveHour",
+    "seven_day", "sevenDay",
+    "seven_day_sonnet", "sevenDaySonnet",
+    "seven_day_opus", "sevenDayOpus",
+    "seven_day_haiku", "sevenDayHaiku",
+    "five_hour_sonnet", "fiveHourSonnet",
+    "five_hour_opus", "fiveHourOpus",
+    "five_hour_haiku", "fiveHourHaiku",
+    "seven_day_oauth_apps", "sevenDayOauthApps",
+    "seven_day_cowork", "sevenDayCowork",
+    "overage", "extra_usage", "extraUsage",
+))
+_CLAUDE_CANONICAL_RATE_LIMIT_TYPES: dict[str, dict[str, str]] = {
+    "five_hour": {"pool": "five_hour", "id": "five-hour", "label": "5-hour limit", "window": "5h"},
+    "5h": {"pool": "five_hour", "id": "five-hour", "label": "5-hour limit", "window": "5h"},
+    "5_hour": {"pool": "five_hour", "id": "five-hour", "label": "5-hour limit", "window": "5h"},
+    "seven_day": {"pool": "seven_day", "id": "seven-day", "label": "7-day limit", "window": "7d"},
+    "7d": {"pool": "seven_day", "id": "seven-day", "label": "7-day limit", "window": "7d"},
+    "7_day": {"pool": "seven_day", "id": "seven-day", "label": "7-day limit", "window": "7d"},
+    "weekly": {"pool": "seven_day", "id": "seven-day", "label": "7-day limit", "window": "7d"},
+    "seven_day_sonnet": {"pool": "seven_day_sonnet", "id": "seven-day-sonnet", "label": "7-day Sonnet limit", "group": "Sonnet", "window": "7d", "model": "sonnet"},
+    "seven_day_opus": {"pool": "seven_day_opus", "id": "seven-day-opus", "label": "7-day Opus limit", "group": "Opus", "window": "7d", "model": "opus"},
+    "seven_day_haiku": {"pool": "seven_day_haiku", "id": "seven-day-haiku", "label": "7-day Haiku limit", "group": "Haiku", "window": "7d", "model": "haiku"},
+    "five_hour_sonnet": {"pool": "five_hour_sonnet", "id": "five-hour-sonnet", "label": "5-hour Sonnet limit", "group": "Sonnet", "window": "5h", "model": "sonnet"},
+    "five_hour_opus": {"pool": "five_hour_opus", "id": "five-hour-opus", "label": "5-hour Opus limit", "group": "Opus", "window": "5h", "model": "opus"},
+    "five_hour_haiku": {"pool": "five_hour_haiku", "id": "five-hour-haiku", "label": "5-hour Haiku limit", "group": "Haiku", "window": "5h", "model": "haiku"},
+    "seven_day_oauth_apps": {"pool": "seven_day_oauth_apps", "id": "seven-day-oauth-apps", "label": "7-day OAuth Apps limit", "group": "OAuth Apps", "window": "7d"},
+    "seven_day_cowork": {"pool": "seven_day_cowork", "id": "seven-day-cowork", "label": "7-day Cowork limit", "group": "Cowork", "window": "7d"},
+    "overage": {"pool": "overage", "id": "overage", "label": "Overage limit", "window": "overage"},
+    "extra_usage": {"pool": "extra_usage", "id": "extra-usage", "label": "Extra usage limit", "window": "extra_usage"},
+    "daily": {"pool": "daily", "id": "daily", "label": "Daily limit", "window": "daily"},
+    "monthly": {"pool": "monthly", "id": "monthly", "label": "Monthly limit", "window": "monthly"},
+    "hourly": {"pool": "hourly", "id": "hourly", "label": "1-hour limit", "window": "1h"},
+    "1h": {"pool": "hourly", "id": "hourly", "label": "1-hour limit", "window": "1h"},
+    "one_hour": {"pool": "hourly", "id": "hourly", "label": "1-hour limit", "window": "1h"},
+    "primary": {"pool": "primary", "id": "primary", "label": "Primary limit"},
+    "secondary": {"pool": "secondary", "id": "secondary", "label": "Secondary limit"},
+    "third_party": {"pool": "third_party", "id": "third-party", "label": "Third-party limit"},
+    "3p": {"pool": "third_party", "id": "third-party", "label": "Third-party limit"},
+}
 
 
 def _canonicalize_claude_rate_limit_type(raw: str) -> str:
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw.strip())
-    text = re.sub(r"[\s-]+", "_", text)
-    text = re.sub(r"_+", "_", text).strip("_").lower()
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw.strip(), flags=re.ASCII)
+    text = re.sub(r"[\s-]+", "_", text, flags=re.ASCII)
+    text = re.sub(r"_+", "_", text, flags=re.ASCII).strip("_").lower()
     return text
 
 
 def _describe_claude_rate_limit_type(raw: Any) -> dict[str, str] | None:
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > 64:
         return None
     normalized = _canonicalize_claude_rate_limit_type(raw)
-    if not normalized or not _CLAUDE_SAFE_RATE_LIMIT_TYPE_RE.fullmatch(normalized):
+    if not normalized:
         return None
-
-    if normalized in ("five_hour", "5h", "5_hour"):
-        return {"pool": "five_hour", "id": "five-hour", "label": "5-hour limit", "window": "5h"}
-    if normalized in ("seven_day", "7d", "7_day", "weekly"):
-        return {"pool": "seven_day", "id": "seven-day", "label": "7-day limit", "window": "7d"}
-    if normalized == "overage":
-        return {"pool": "overage", "id": "overage", "label": "Overage limit", "window": "overage"}
-    if normalized.startswith("seven_day_"):
-        suffix = normalized[len("seven_day_"):]
-        group = _format_claude_group_name(suffix)
-        desc: dict[str, str] = {
-            "pool": normalized,
-            "id": slugify_window_id(normalized),
-            "label": f"7-day {group} limit" if group else "7-day limit",
-            "window": "7d",
-        }
-        if group:
-            desc["group"] = group
-        if suffix in _CLAUDE_MODEL_FAMILIES:
-            desc["model"] = suffix
-        return desc
-    if normalized.startswith("five_hour_"):
-        suffix = normalized[len("five_hour_"):]
-        group = _format_claude_group_name(suffix)
-        desc = {
-            "pool": normalized,
-            "id": slugify_window_id(normalized),
-            "label": f"5-hour {group} limit" if group else "5-hour limit",
-            "window": "5h",
-        }
-        if group:
-            desc["group"] = group
-        if suffix in _CLAUDE_MODEL_FAMILIES:
-            desc["model"] = suffix
-        return desc
-    if normalized == "daily":
-        return {"pool": "daily", "id": "daily", "label": "Daily limit", "window": "daily"}
-    if normalized == "monthly":
-        return {"pool": "monthly", "id": "monthly", "label": "Monthly limit", "window": "monthly"}
-    if normalized in ("hourly", "1h", "one_hour"):
-        return {"pool": normalized, "id": slugify_window_id(normalized), "label": "1-hour limit", "window": "1h"}
-    title = _format_claude_group_name(normalized)
-    return {
-        "pool": normalized,
-        "id": slugify_window_id(normalized),
-        "label": f"{title} limit" if title else "Rate limit",
-        "window": normalized,
-    }
+    return _CLAUDE_CANONICAL_RATE_LIMIT_TYPES.get(normalized)
 
 
 def _parse_claude_status(value: Any) -> tuple[bool, str | None]:
@@ -195,11 +171,22 @@ def _parse_claude_utilization(obj: dict) -> tuple[bool, int | float | None, int 
     return (True, used_percent, remaining_percent, raw_exhausted)
 
 
-def _raw_claude_type_field(obj: dict) -> Any:
-    for key in ("rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket"):
-        if obj.get(key) is not None:
-            return obj[key]
-    return None
+def _parse_claude_descriptor_from_obj(obj: dict, include_id: bool = False) -> tuple[bool, dict[str, str] | None]:
+    keys = (
+        ("rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket", "id")
+        if include_id
+        else ("rateLimitType", "rate_limit_type", "limitType", "limit_type", "window", "pool", "bucket")
+    )
+    for key in keys:
+        raw = obj.get(key)
+        if raw is None:
+            continue
+        if not isinstance(raw, str):
+            return (False, None)
+        desc = _describe_claude_rate_limit_type(raw)
+        if desc is not None:
+            return (True, desc)
+    return (True, None)
 
 
 def _pick_earliest_reset(resets: list[str]) -> str | None:
@@ -306,11 +293,8 @@ def parse_claude_rate_limit_event(record: Any, options: dict | None = None) -> Q
         for item in raw_windows:
             if not isinstance(item, dict):
                 return None
-            raw_type = _raw_claude_type_field(item)
-            if raw_type is None:
-                raw_type = item.get("id")
-            desc = _describe_claude_rate_limit_type(raw_type)
-            if desc is None:
+            ok_d, desc = _parse_claude_descriptor_from_obj(item, include_id=True)
+            if not ok_d:
                 return None
             ok_s, item_status = _parse_claude_status(item.get("status"))
             if not ok_s:
@@ -326,9 +310,11 @@ def parse_claude_rate_limit_event(record: Any, options: dict | None = None) -> Q
             add_window(desc, used_p, rem_p, exhausted, item_reset, item_status)
 
     for key, value in info.items():
-        if not isinstance(key, str) or not _CLAUDE_MULTI_WINDOW_KEY_RE.fullmatch(key):
+        if not isinstance(key, str) or key not in _CLAUDE_MULTI_WINDOW_KEYS:
             continue
         if value is None:
+            continue
+        if key == "overage" and isinstance(value, bool):
             continue
         if not isinstance(value, dict):
             return None
@@ -349,12 +335,9 @@ def parse_claude_rate_limit_event(record: Any, options: dict | None = None) -> Q
             return None
         add_window(desc, used_p, rem_p, exhausted, item_reset, item_status)
 
-    raw_top_type = _raw_claude_type_field(info)
-    top_descriptor: dict[str, str] | None = None
-    if raw_top_type is not None:
-        top_descriptor = _describe_claude_rate_limit_type(raw_top_type)
-        if top_descriptor is None:
-            return None
+    ok_top_d, top_descriptor = _parse_claude_descriptor_from_obj(info)
+    if not ok_top_d:
+        return None
 
     ok_u, used_p, rem_p, exhausted = _parse_claude_utilization(info)
     if not ok_u:
@@ -367,7 +350,11 @@ def parse_claude_rate_limit_event(record: Any, options: dict | None = None) -> Q
     elif not windows:
         return None
 
-    status = top_status or _merge_claude_status(window_statuses) or ("limited" if any_exhausted else "ok")
+    any_window_limited = any_exhausted or "limited" in window_statuses
+    if any_window_limited or top_status == "limited":
+        status = "limited"
+    else:
+        status = top_status or _merge_claude_status(window_statuses) or "ok"
     limited = status == "limited"
     resets_at = top_resets_at
     if resets_at is None and limited:

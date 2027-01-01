@@ -52,16 +52,18 @@ class QuotaObservation(_QuotaObservationRequired, total=False):
 _MIN_UNIX_EPOCH_SECONDS = 946_684_800  # 2000-01-01T00:00:00.000Z
 _MAX_UNIX_EPOCH_MS = 253_402_300_799_999  # 9999-12-31T23:59:59.999Z
 _MAX_RELATIVE_RESET_SECONDS = 366 * 86_400
+MAX_PASSIVE_DIAGNOSTIC_CHARS = 16_384
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 _ISO_TIMESTAMP_RE = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})$",
-    re.I,
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?[ \t]*(Z|UTC|GMT|[+-][0-9]{2}:?[0-9]{2})$",
+    re.I | re.ASCII,
 )
 _ISO_IN_TEXT_RE = re.compile(
-    r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2}))\b",
-    re.I,
+    r"\b([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?[ \t]*(?:Z|UTC|GMT|[+-][0-9]{2}:?[0-9]{2}))\b",
+    re.I | re.ASCII,
 )
+_EPOCH_DIGITS_RE = re.compile(r"^[0-9]{10,13}$", re.ASCII)
 _MONTH_NAMES = {
     "jan": 1, "january": 1,
     "feb": 2, "february": 2,
@@ -79,26 +81,38 @@ _MONTH_NAMES = {
 _NAMED_MONTH_UTC_RE = re.compile(
     r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+(\d{1,2}),?\s+(\d{4})(?:,?\s*(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?\s*(utc|gmt)\b",
-    re.I,
+    r"[ \t]+([0-9]{1,2})(?:,[ \t]*|[ \t]+)([0-9]{4})(?:,[ \t]*|[ \t]+)(?:at[ \t]+)?([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:[ \t]*(am|pm))?[ \t]*(utc|gmt)\b",
+    re.I | re.ASCII,
 )
 _DAY_MONTH_UTC_RE = re.compile(
-    r"\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"\b([0-9]{1,2})[ \t]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+(\d{4})(?:,?\s*(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?\s*(utc|gmt)\b",
-    re.I,
+    r"[ \t]+([0-9]{4})(?:,[ \t]*|[ \t]+)(?:at[ \t]+)?([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:[ \t]*(am|pm))?[ \t]*(utc|gmt)\b",
+    re.I | re.ASCII,
 )
 _RESET_DURATION_CUE_RE = re.compile(
-    r"\b(?:resets?\s+in|try\s+again\s+in|retry\s+(?:in|after)|available\s+(?:again\s+)?in|"
-    r"wait(?:\s+for)?|back\s+in)\s+(?:about\s+|approximately\s+)?([^\r\n.;]+)",
-    re.I,
+    r"\b(?:resets?[ \t]+in|try[ \t]+again[ \t]+in|retry[ \t]+(?:in|after)|available[ \t]+(?:again[ \t]+)?in|"
+    r"wait(?:[ \t]+for)?|back[ \t]+in)[ \t]+(?:about[ \t]+|approximately[ \t]+)?([^\r\n.;]{1,128})",
+    re.I | re.ASCII,
 )
 _DURATION_TOKEN_RE = re.compile(
-    r"^(?:(?:,\s*and|and|,)\s+)?(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])\s*",
-    re.I,
+    r"^(?:(?:,[ \t]*and|and|,)[ \t]+)?([0-9]{1,9})[ \t]*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[ \t]*",
+    re.I | re.ASCII,
 )
-_SAFE_MODEL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._:/-]{1,63}$", re.I)
-_SECRET_PREFIX_RE = re.compile(r"^(?:sk-|pk-|gh[pousr]_|xox[baprs]-|eyj[a-z0-9_-]{8,}|bearer\b|https?://)", re.I)
+_ALLOWLISTED_MODEL_ID_RE = re.compile(
+    r"^(?:(?:anthropic|openai|google|xai|x-ai|deepseek|meta|mistral|cohere|qwen)/)?"
+    r"(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|"
+    r"o[1-9](?:-[a-z0-9][a-z0-9._-]*)?|gemini(?:-[a-z0-9][a-z0-9._-]*)?|grok(?:-[a-z0-9][a-z0-9._-]*)?|"
+    r"deepseek(?:-[a-z0-9][a-z0-9._-]*)?|llama(?:-[a-z0-9][a-z0-9._-]*)?|mistral(?:-[a-z0-9][a-z0-9._-]*)?|"
+    r"mixtral(?:-[a-z0-9][a-z0-9._-]*)?|qwen(?:-[a-z0-9][a-z0-9._-]*)?|composer(?:-[a-z0-9][a-z0-9._-]*)?|"
+    r"sonnet|opus|haiku)$",
+    re.I | re.ASCII,
+)
+
+
+def bound_diagnostic_text(text: str) -> str:
+    capped = text[:MAX_PASSIVE_DIAGNOSTIC_CHARS] if len(text) > MAX_PASSIVE_DIAGNOSTIC_CHARS else text
+    return re.sub(r"[ \t]+", " ", capped).strip()
 
 DEFAULT_QUOTA_TIMEOUT_MS = 15_000
 _QUOTA_OUTPUT_LIMIT = 512 * 1024
@@ -295,9 +309,9 @@ def parse_timestamp_ms(value: Any) -> int | None:
     if not isinstance(value, str):
         return None
     trimmed = value.strip()
-    if not trimmed:
+    if not trimmed or len(trimmed) > 64:
         return None
-    if re.fullmatch(r"\d{10,13}", trimmed):
+    if _EPOCH_DIGITS_RE.fullmatch(trimmed):
         return parse_timestamp_ms(int(trimmed))
     match = _ISO_TIMESTAMP_RE.match(trimmed)
     if not match:
@@ -357,19 +371,20 @@ def _parse_utc_named_date_match(
 
 
 def parse_utc_datetime_from_text(text: str) -> str | None:
-    iso_match = _ISO_IN_TEXT_RE.search(text)
+    bounded = bound_diagnostic_text(text)
+    iso_match = _ISO_IN_TEXT_RE.search(bounded)
     if iso_match:
         parsed = normalize_iso_timestamp(iso_match.group(1))
         if parsed is not None:
             return parsed
-    mdy = _NAMED_MONTH_UTC_RE.search(text)
+    mdy = _NAMED_MONTH_UTC_RE.search(bounded)
     if mdy:
         parsed = _parse_utc_named_date_match(
             mdy.group(1), mdy.group(2), mdy.group(3), mdy.group(4), mdy.group(5), mdy.group(6), mdy.group(7),
         )
         if parsed is not None:
             return parsed
-    dmy = _DAY_MONTH_UTC_RE.search(text)
+    dmy = _DAY_MONTH_UTC_RE.search(bounded)
     if dmy:
         parsed = _parse_utc_named_date_match(
             dmy.group(2), dmy.group(1), dmy.group(3), dmy.group(4), dmy.group(5), dmy.group(6), dmy.group(7),
@@ -383,7 +398,7 @@ def parse_relative_reset_from_text(text: str, observed_at: str) -> str | None:
     base_ms = parse_timestamp_ms(observed_at)
     if base_ms is None:
         return None
-    cue = _RESET_DURATION_CUE_RE.search(text)
+    cue = _RESET_DURATION_CUE_RE.search(bound_diagnostic_text(text))
     if not cue:
         return None
     remainder = cue.group(1).strip()
@@ -395,7 +410,7 @@ def parse_relative_reset_from_text(text: str, observed_at: str) -> str | None:
             break
         amount = int(token.group(1))
         unit = token.group(2).lower()
-        if amount <= 0 or amount > 2**53 - 1:
+        if amount < 0 or amount > 2**53 - 1:
             return None
         if unit.startswith("d"):
             total_seconds += amount * 86_400
@@ -431,12 +446,10 @@ def parse_utilization_percent(value: Any, scale: str = "auto") -> int | float | 
 
 def sanitize_model_identifier(value: Any) -> str | None:
     text = non_empty_string(value)
-    if text is None:
+    if text is None or len(text) > 80:
         return None
     cleaned = re.sub(r"^[(\"'`\[]+|[.,;:)\"'`\]]+$", "", text)
-    if not cleaned or not _SAFE_MODEL_ID_RE.fullmatch(cleaned):
-        return None
-    if _SECRET_PREFIX_RE.search(cleaned):
+    if not cleaned or len(cleaned) > 64 or not _ALLOWLISTED_MODEL_ID_RE.fullmatch(cleaned):
         return None
     return cleaned.lower()
 

@@ -59,6 +59,8 @@ describe("passive quota observation conformance fixtures (#41)", () => {
     const serialized = JSON.stringify(expected)
     expect(serialized).not.toContain("private-user@example.invalid")
     expect(serialized).not.toContain("acct-secret-123")
+    expect(serialized).not.toContain("Jane Doe")
+    expect(serialized).not.toContain("jane_doe")
     expect(serialized).not.toContain("550e8400")
     expect(serialized).not.toContain("cc-private-session")
   })
@@ -72,6 +74,7 @@ describe("passive quota observation conformance fixtures (#41)", () => {
 
     const serialized = JSON.stringify(expected)
     expect(serialized).not.toContain("alice@example.invalid")
+    expect(serialized).not.toContain("acct-secret-123")
     expect(serialized).not.toContain("sk-secret-token")
     expect(serialized).not.toContain("Bearer")
     expect(serialized).not.toContain("/internal/secret/path.js")
@@ -116,14 +119,28 @@ describe("passive quota observation conformance fixtures (#41)", () => {
       expect(parseCursorQuotaLimitObservation(value, opts)).toBeUndefined()
     }
 
-    // Secret-like model field is never echoed back in model or note.
-    const withSecretModel = parseCursorQuotaLimitObservation(
-      { type: "error", error: { message: "3P model limit reached", pool: "3p", model: "sk-ant-secret-key-123" } },
-      opts,
-    )
-    expect(withSecretModel).toBeDefined()
-    expect(withSecretModel?.model).toBeUndefined()
-    expect(JSON.stringify(withSecretModel)).not.toContain("sk-ant-secret-key-123")
+    // Secret-like or non-allowlisted model fields are never echoed back in model, label, or note.
+    for (const badModel of ["sk-ant-secret-key-123", "acct-secret-123", "openai/acct-secret-123", "Jane Doe"]) {
+      const parsed = parseCursorQuotaLimitObservation(
+        { type: "error", error: { message: "3P model limit reached", pool: "3p", model: badModel } },
+        opts,
+      )
+      expect(parsed).toBeDefined()
+      expect(parsed?.model).toBeUndefined()
+      expect(JSON.stringify(parsed)).not.toContain(badModel)
+    }
+
+    // P1-3 & P1-4: adversarial whitespace scaling (ReDoS) and 5,000-digit durations complete linearly without throwing.
+    const startMs = performance.now()
+    const redos = parseCursorQuotaLimitObservation("3p limit reached model" + " ".repeat(20_000) + "!", opts)
+    const elapsedMs = performance.now() - startMs
+    expect(redos).toMatchObject({ provider: "cursor", source: "cursor_3p_limit", limited: true, pool: "third_party" })
+    expect(redos?.model).toBeUndefined()
+    expect(elapsedMs).toBeLessThan(100)
+
+    const hugeDuration = parseCursorQuotaLimitObservation("3p limit reached retry in " + "9".repeat(5_000) + "s", opts)
+    expect(hugeDuration).toMatchObject({ provider: "cursor", source: "cursor_3p_limit", limited: true, pool: "third_party" })
+    expect(hugeDuration?.resetsAt).toBeUndefined()
   })
 })
 
@@ -283,16 +300,67 @@ describe("passive quota runtime hooks (readEvent, oneshot, and Claude stream-jso
     expect(JSON.stringify(fromStderr[0])).not.toContain("sk-secret-token")
   })
 
+  it("routes top-level rejected Claude rate_limit_event before terminal verification without failing successful turns (P1-2)", async () => {
+    const rejectedFrame = JSON.parse(String(fixtures.claude[8]!.input))
+    const STDOUT = lines(
+      { type: "system", subtype: "init", session_id: "cc-main" },
+      { ...rejectedFrame, session_id: "cc-wrong-should-not-mutate", usage: { input_tokens: 999 } },
+      { type: "result", result: "Done" },
+    )
+    // Without callback: still succeeds with exit 0 and does not mutate session identity or usage.
+    expect(await run("claude", { envOverrides: { STDOUT } })).toStrictEqual([
+      { type: "turn_started", turnId },
+      { type: "output_delta", turnId, delta: "Done" },
+      { type: "turn_completed", turnId, output: "Done" },
+    ])
+
+    // With callback: emits observation AND completes cleanly.
+    const observed: QuotaObservation[] = []
+    expect(await run("claude", {
+      envOverrides: { STDOUT },
+      onQuotaObservation: obs => observed.push(obs),
+    })).toStrictEqual([
+      { type: "turn_started", turnId },
+      { type: "output_delta", turnId, delta: "Done" },
+      { type: "turn_completed", turnId, output: "Done" },
+    ])
+    expect(observed).toHaveLength(1)
+    expect(observed[0]).toMatchObject({ provider: "claude", status: "limited", limited: true, pool: "overage" })
+  })
+
+  it("deduplicates Cursor 3P observations across error frame, result error frame, and stderr in one turn (P2-1)", async () => {
+    const observed: QuotaObservation[] = []
+    const events = await run("cursor", {
+      envOverrides: {
+        STDOUT: lines(
+          { type: "error", error: { code: "quota_exhausted", message: "3P model limit reached for claude-opus-4-6. Resets at 2027-01-02T00:00:00Z." } },
+          fixtures.cursor[0]!.input,
+        ),
+        STDERR: "Error: 3P model limit reached for claude-opus-4-6. Resets at 2027-01-02T00:00:00Z.",
+        EXIT_CODE: "1",
+      },
+      onQuotaObservation: obs => observed.push(obs),
+    })
+    expect(events).toStrictEqual([
+      { type: "turn_started", turnId },
+      { type: "error", turnId, error: { code: "quota_exhausted", message: "Usage limit reached.", retryable: false } },
+    ])
+    expect(observed).toHaveLength(1)
+    expect(observed[0]).toMatchObject({ model: "claude-opus-4-6", resetsAt: "2027-01-02T00:00:00.000Z" })
+  })
+
   it("extracts Claude rate_limit_event frames in native claude-stream-json sessions without altering events", async () => {
     const observed: QuotaObservation[] = []
     const dir = mkdtempSync(join(tmpdir(), "exogent-passive-claude-"))
     const scriptPath = join(dir, "fake-claude-rate.mjs")
+    const rejectedFrame = JSON.parse(String(fixtures.claude[8]!.input))
     writeFileSync(scriptPath, `
       import { createInterface } from "node:readline"
       const write = obj => process.stdout.write(JSON.stringify(obj) + "\\n")
       for await (const _line of createInterface({ input: process.stdin })) {
         write({ type: "system", subtype: "init", session_id: "cc-private-session" })
         write(${JSON.stringify(fixtures.claude[0]!.input)})
+        write(${JSON.stringify({ ...rejectedFrame, session_id: "cc-different-id" })})
         write({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Done" } } })
         write({ type: "result", subtype: "success", terminal_reason: "completed", session_id: "cc-private-session", is_error: false, result: "Done" })
         write(${JSON.stringify(fixtures.claude[1]!.input)})
@@ -326,7 +394,7 @@ describe("passive quota runtime hooks (readEvent, oneshot, and Claude stream-jso
         { type: "turn_completed", turnId: "t-stream", output: "Done" },
       ])
       expect(events2.at(-1)).toStrictEqual({ type: "turn_completed", turnId: "t-stream-2", output: "Done" })
-      expect(observed.length).toBeGreaterThanOrEqual(3)
+      expect(observed.length).toBeGreaterThanOrEqual(5)
       expect(observed[0]).toMatchObject({
         provider: "claude",
         source: "claude_rate_limit_event",
@@ -335,6 +403,13 @@ describe("passive quota runtime hooks (readEvent, oneshot, and Claude stream-jso
         resetsAt: "2027-01-01T07:00:00.000Z",
       })
       expect(observed[1]).toMatchObject({
+        provider: "claude",
+        source: "claude_rate_limit_event",
+        status: "limited",
+        limited: true,
+        pool: "overage",
+      })
+      expect(observed[2]).toMatchObject({
         provider: "claude",
         source: "claude_rate_limit_event",
         status: "warning",

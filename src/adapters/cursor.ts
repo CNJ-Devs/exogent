@@ -7,11 +7,11 @@ import { readMessage } from "./messages.js"
 import { firstString } from "./output.js"
 import { mergeProbeEnv, probeCliHelpSync, resolveExecutablePath, stripAnsi, stripZeroWidth } from "./probe.js"
 import {
-  clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, formatBalance,
-  isQuotaAborted, isUnknownSubcommandText, msToIsoUtc, nonEmptyString, normalizeIsoTimestamp, nowIso,
-  parseRelativeResetFromText, parseTimestampMs, parseUtcDateTimeFromText, parseUtilizationPercent,
-  prepareQuotaLaunch, probeQuotaHelpAsync, quotaError, quotaUnavailable, quotaUnsupported,
-  resolveObservedAt, roundPercent, runQuotaCli, sanitizeModelIdentifier, slugifyWindowId,
+  boundDiagnosticText, clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, formatBalance,
+  isQuotaAborted, isUnknownSubcommandText, MAX_PASSIVE_DIAGNOSTIC_CHARS, msToIsoUtc, nonEmptyString,
+  normalizeIsoTimestamp, nowIso, parseRelativeResetFromText, parseTimestampMs, parseUtcDateTimeFromText,
+  parseUtilizationPercent, prepareQuotaLaunch, probeQuotaHelpAsync, quotaError, quotaUnavailable,
+  quotaUnsupported, resolveObservedAt, roundPercent, runQuotaCli, sanitizeModelIdentifier, slugifyWindowId,
   validateQuotaOptions,
 } from "./quota.js"
 import type {
@@ -189,18 +189,18 @@ const cursorNonErrorTypes = new Set([
   "turn.completed", "turn_completed", "thread.started", "step_start",
 ])
 const cursorErrorTypePattern = /^(?:error|rate_limit_event|quota_limit|turn[._]failed)$/i
-const cursorErrorMarkerPattern = /^(?:error(?:[_-].*)?|failed|failure|rejected|limited|quota_exhausted|rate_limit(?:_exceeded)?|3p_limit(?:_reached)?|third_party_limit(?:_reached)?)$/i
-const cursorLimitCodePattern = /^(?:429|quota_exhausted|rate_limit(?:_exceeded)?|3p_limit(?:_reached)?|third_party_limit(?:_reached)?|limit_reached)$/i
+const cursorErrorMarkerPattern = /^(?:error(?:[_-].*)?|failed|failure|rejected|limited|quota_exhausted|rate_limit(?:_exceeded)?|3p_limit(?:_reached)?|third_party_(?:model_)?(?:limit|cap|quota)(?:_(?:reached|exceeded|exhausted|hit))?)$/i
+const cursor3pLimitCodePattern = /^(?:3p|third[_-]?party)[_-]?(?:model[_-]?)?(?:limit|cap|quota|rate[_-]?limit)(?:[_-]?(?:reached|exceeded|exhausted|hit))?$/i
+const cursorLimitCodePattern = /^(?:429|quota_exhausted|rate_limit(?:_exceeded)?|limit_reached)$/i
+const cursorNonQuotaErrorCodePattern = /^(?:401|403|502|503|504|needs_auth|permission_denied|transient_network|model_unsupported|context_overflow|unauthorized|forbidden|timeout|timed_out)$/i
+const cursorNonQuotaErrorTextPattern = /\b(?:http[ \t]*40[13]|401[ \t]+unauthorized|403[ \t]+forbidden|unauthorized|unauthenticated|forbidden|access[ \t]+denied|permission[ \t]+denied|invalid[ \t]+api[ \t]+key|authentication[ \t]+(?:failed|required)|not[ \t]+(?:logged[ \t]+in|authenticated)|network[ \t]+(?:error|timeout|failure)|timed?[ \t]*out|econnrefused|econnreset|enotfound|etimedout|connection[ \t]+(?:reset|refused|closed|failed)|socket[ \t]+hang[ \t]+up)\b/i
 const cursor3pPoolPattern = /^(?:3p|third[_ -]?party|external[_ -]?models?|claude[_ -]?(?:and[_ -]?)?gpt)$/i
 const cursor3pTextPattern = /\b(?:3p|third[- ]party)\b/i
-const cursor3pProviderOrModelPattern = /\b(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|anthropic|gpt-[a-z0-9][a-z0-9._-]*|openai|gemini(?:-[a-z0-9][a-z0-9._-]*)?|o[134]-[a-z0-9][a-z0-9._-]*)\b/i
-const cursor3pModelIdPattern = /\b((?:claude|gpt|gemini)-[a-z0-9][a-z0-9._-]*|o[134]-[a-z0-9][a-z0-9._-]*)\b/i
-const cursorExplicitModelPattern = /\bmodel\s*(?:[:=]\s*|\s+)["'`]?([a-z0-9][a-z0-9._:/-]+)["'`]?/i
-const cursorModelStopWords = new Set([
-  "limit", "limits", "cap", "caps", "quota", "usage", "pool", "tier", "error",
-  "is", "not", "was", "for", "in", "on", "at", "by", "or", "and", "the", "your", "reached", "exceeded",
-])
-const cursorQuotaLimitTextPattern = /\b(?:quota(?:\s+(?:limit|cap|exceeded|exhausted|reached))?|usage\s+limit|rate\s+limit(?:ed)?|too\s+many\s+requests|http\s*429|(?:3p|third[- ]party)\s+(?:[\w.-]+\s+){0,3}(?:limit|cap|quota|allowance)|model\s+(?:limit|cap|quota)|(?:limit|cap|quota|allowance)\s+(?:reached|exceeded|exhausted|hit)|(?:reached|exceeded|exhausted|hit)\s+(?:your\s+|the\s+)?(?:[\w.-]+\s+){0,4}(?:limit|cap|quota|allowance))\b/i
+const cursor3pProviderOrModelPattern = /\b(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|anthropic|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|openai|gemini(?:-[a-z0-9][a-z0-9._-]*)?|o[1-9]-[a-z0-9][a-z0-9._-]*)\b/i
+const cursor3pModelIdPattern = /\b((?:(?:anthropic|openai|google|deepseek|meta|mistral|cohere|qwen)\/)?(?:claude-[a-z0-9][a-z0-9._-]*|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|gemini-[a-z0-9][a-z0-9._-]*|o[1-9]-[a-z0-9][a-z0-9._-]*))\b/i
+const cursorFirstPartyOnlyPattern = /\b(?:grok(?:-[a-z0-9._-]+)?|cursor[ \t]+(?:pro|business|enterprise|team|plan))\b/i
+const cursorExplicitModelPattern = /\bmodel(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)["'`]?([a-z0-9][a-z0-9._/-]{1,63})["'`]?/i
+const cursorQuotaLimitTextPattern = /\b(?:rate[ \t]+limit(?:ed|s?[ \t]+(?:reached|exceeded|exhausted|hit))|too[ \t]+many[ \t]+requests|http[ \t]*429|(?:quota|usage[ \t]+limit|model[ \t]+(?:limit|cap|quota)|(?:3p|third[- ]party)[ \t]+(?:[a-z0-9._()-]+[ \t]+){0,3}(?:limit|cap|quota|allowance)|limit|cap|allowance)[ \t]+(?:reached|exceeded|exhausted|hit)|(?:reached|exceeded|exhausted|hit)[ \t]+(?:your[ \t]+|the[ \t]+)?(?:[a-z0-9._()-]+[ \t]+){0,4}(?:limit|cap|quota|allowance))\b/i
 
 interface ExtractedCursorDiagnostic {
   texts: string[]
@@ -215,11 +215,19 @@ interface ExtractedCursorDiagnostic {
   rawUtilization?: unknown
 }
 
+function clipCursorRawText(value: string): string {
+  const capped = value.length > MAX_PASSIVE_DIAGNOSTIC_CHARS ? value.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS) : value
+  return stripZeroWidth(stripAnsi(capped)).trim()
+}
+
 function collectCursorErrorFields(obj: Record<string, unknown>, out: ExtractedCursorDiagnostic, depth = 0): void {
   if (depth > 3) return
   for (const key of ["message", "detail", "result", "response", "reason"] as const) {
     const val = obj[key]
-    if (typeof val === "string" && val.trim()) out.texts.push(stripZeroWidth(stripAnsi(val)).trim())
+    if (typeof val === "string") {
+      const cleaned = clipCursorRawText(val)
+      if (cleaned) out.texts.push(cleaned)
+    }
   }
   for (const key of ["code", "subtype", "status", "statusCode", "status_code"] as const) {
     const val = obj[key]
@@ -255,16 +263,19 @@ function collectCursorErrorFields(obj: Record<string, unknown>, out: ExtractedCu
 
   for (const key of ["error", "data"] as const) {
     const nested = obj[key]
-    if (typeof nested === "string" && nested.trim()) {
-      out.texts.push(stripZeroWidth(stripAnsi(nested)).trim())
+    if (typeof nested === "string") {
+      const cleaned = clipCursorRawText(nested)
+      if (cleaned) out.texts.push(cleaned)
     } else if (isObject(nested)) {
       collectCursorErrorFields(nested, out, depth + 1)
     }
   }
   if (Array.isArray(obj.errors)) {
     for (const item of obj.errors.slice(0, 4)) {
-      if (typeof item === "string" && item.trim()) out.texts.push(stripZeroWidth(stripAnsi(item)).trim())
-      else if (isObject(item)) collectCursorErrorFields(item, out, depth + 1)
+      if (typeof item === "string") {
+        const cleaned = clipCursorRawText(item)
+        if (cleaned) out.texts.push(cleaned)
+      } else if (isObject(item)) collectCursorErrorFields(item, out, depth + 1)
     }
   }
 }
@@ -304,8 +315,8 @@ function parseCursorRetryAfter(value: unknown, observedAt: string): string | und
   }
   if (typeof value === "string") {
     const trimmed = value.trim()
-    if (!trimmed) return undefined
-    if (/^\d+(?:\.\d+)?$/.test(trimmed)) return parseCursorRetryAfter(Number(trimmed), observedAt)
+    if (!trimmed || trimmed.length > 64) return undefined
+    if (/^[0-9]{1,13}(?:\.[0-9]{1,6})?$/.test(trimmed)) return parseCursorRetryAfter(Number(trimmed), observedAt)
     return normalizeIsoTimestamp(trimmed) ?? parseRelativeResetFromText(`retry after ${trimmed}`, observedAt)
   }
   return undefined
@@ -333,18 +344,37 @@ function formatCursor3pWindowLabel(windowCadence: string | undefined, model: str
   return model ? `${prefix} (${model})` : prefix
 }
 
-function extractCursor3pModel(rawModel: unknown, text: string): string | undefined {
-  const fromField = sanitizeModelIdentifier(rawModel)
-  if (fromField && !cursorModelStopWords.has(fromField)) return fromField
-  const knownMatch = cursor3pModelIdPattern.exec(text)
-  if (knownMatch) {
-    const cleaned = sanitizeModelIdentifier(knownMatch[1])
-    if (cleaned) return cleaned
-  }
-  const explicitMatch = cursorExplicitModelPattern.exec(text)
-  if (explicitMatch) {
-    const cleaned = sanitizeModelIdentifier(explicitMatch[1])
-    if (cleaned && !cursorModelStopWords.has(cleaned) && /[-0-9]/.test(cleaned)) return cleaned
+function isFirstPartyGrokModel(model: string): boolean {
+  return model === "grok" || model.startsWith("grok-") || model.startsWith("xai/") || model.startsWith("x-ai/")
+}
+
+function sanitizeCursor3pModel(value: unknown): string | undefined {
+  const cleaned = sanitizeModelIdentifier(value)
+  if (!cleaned || isFirstPartyGrokModel(cleaned)) return undefined
+  return cleaned
+}
+
+function splitCursorDiagnosticClauses(text: string): string[] {
+  return text
+    .split(/(?:\.(?=\s|$)|[!?;\r\n])+/)
+    .map(clause => boundDiagnosticText(clause))
+    .filter(Boolean)
+}
+
+function extractCursor3pModel(rawModel: unknown, clauses: readonly string[], fullText: string): string | undefined {
+  const fromField = sanitizeCursor3pModel(rawModel)
+  if (fromField) return fromField
+  for (const text of [...clauses, fullText]) {
+    const knownMatch = cursor3pModelIdPattern.exec(text)
+    if (knownMatch) {
+      const cleaned = sanitizeCursor3pModel(knownMatch[1])
+      if (cleaned) return cleaned
+    }
+    const explicitMatch = cursorExplicitModelPattern.exec(text)
+    if (explicitMatch) {
+      const cleaned = sanitizeCursor3pModel(explicitMatch[1])
+      if (cleaned) return cleaned
+    }
   }
   return undefined
 }
@@ -362,14 +392,22 @@ export function parseCursorQuotaLimitObservation(
   let plainText: string | undefined
 
   if (typeof input === "string") {
-    const clean = stripZeroWidth(stripAnsi(input)).trim()
-    if (!clean) return undefined
-    if (clean.startsWith("{")) {
-      const parsed = parseCliEnvelope(clean)
+    const trimmed = input.trimStart()
+    if (!trimmed) return undefined
+    if (trimmed.startsWith("{")) {
+      const parsed = parseCliEnvelope(trimmed)
       if (!parsed) return undefined
       envelope = parsed
     } else {
-      plainText = clean
+      const cleaned = clipCursorRawText(input)
+      if (!cleaned) return undefined
+      if (cleaned.startsWith("{")) {
+        const parsed = parseCliEnvelope(cleaned)
+        if (!parsed) return undefined
+        envelope = parsed
+      } else {
+        plainText = cleaned
+      }
     }
   } else if (isObject(input)) {
     envelope = input
@@ -385,19 +423,44 @@ export function parseCursorQuotaLimitObservation(
     extracted.texts.push(plainText)
   }
 
-  const combinedText = extracted.texts.join(" ").trim()
-  const textWithoutContextLimit = combinedText.replace(/\bcontext\s+(?:window|length|token)\s+limit\b/gi, " ")
+  const rawJoined = extracted.texts.join("\n").trim()
+  const rawCapped = rawJoined.length > MAX_PASSIVE_DIAGNOSTIC_CHARS
+    ? rawJoined.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS)
+    : rawJoined
+  const combinedText = boundDiagnosticText(rawCapped)
+  const textWithoutContextLimit = combinedText.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
 
-  const hasLimitCode = extracted.codes.some(code => cursorLimitCodePattern.test(code))
-  const hasLimitText = cursorQuotaLimitTextPattern.test(textWithoutContextLimit)
-  if (!hasLimitCode && !hasLimitText) return undefined
+  // Reject auth, permission, and network/timeout errors before checking 3P quota patterns.
+  if (extracted.codes.some(code => cursorNonQuotaErrorCodePattern.test(code))) return undefined
+  if (cursorNonQuotaErrorTextPattern.test(combinedText)) return undefined
 
+  const has3pCode = extracted.codes.some(code => cursor3pLimitCodePattern.test(code))
+  const hasLimitCode = has3pCode || extracted.codes.some(code => cursorLimitCodePattern.test(code))
   const rawPoolStr = typeof extracted.rawPool === "string" ? extracted.rawPool.trim() : ""
   const has3pPool = Boolean(rawPoolStr && cursor3pPoolPattern.test(rawPoolStr))
-  const has3pText = cursor3pTextPattern.test(combinedText) || cursor3pProviderOrModelPattern.test(combinedText)
-  const model = extractCursor3pModel(extracted.rawModel, combinedText)
-  const modelIs3p = Boolean(model && cursor3pProviderOrModelPattern.test(model))
-  if (!has3pPool && !has3pText && !modelIs3p) return undefined
+  const structured3pModel = sanitizeCursor3pModel(extracted.rawModel)
+  const hasStructured3p = has3pCode || has3pPool || structured3pModel !== undefined
+
+  const clauses = splitCursorDiagnosticClauses(rawCapped)
+  const matchingClauses = clauses.filter(clause => {
+    const cleaned = clause.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
+    if (!cursorQuotaLimitTextPattern.test(cleaned)) return false
+    const clauseHas3pWord = cursor3pTextPattern.test(cleaned)
+    if (clauseHas3pWord) return true
+    if (cursorFirstPartyOnlyPattern.test(cleaned)) return false
+    return cursor3pProviderOrModelPattern.test(cleaned)
+  })
+
+  const hasLimitText = cursorQuotaLimitTextPattern.test(textWithoutContextLimit)
+  const matchedViaStructured = hasStructured3p && (hasLimitCode || hasLimitText)
+  const matchedViaClause = matchingClauses.length > 0
+  if (!matchedViaStructured && !matchedViaClause) return undefined
+
+  const model = extractCursor3pModel(
+    extracted.rawModel,
+    matchingClauses,
+    hasStructured3p ? combinedText : "",
+  )
 
   // Fail closed when structured numeric/timestamp fields are explicitly present but invalid.
   let resetsAt: string | undefined
@@ -795,8 +858,10 @@ export const cursorAdapter: OneshotCliAdapter = {
       }
     }
     if (readMessage(record, sink)) return true
-    const observation = parseCursorQuotaLimitObservation(record)
-    if (observation) sink.quotaObservation?.(observation)
+    if (sink.quotaObservation) {
+      const observation = parseCursorQuotaLimitObservation(record)
+      if (observation) sink.quotaObservation(observation)
+    }
     return false
   },
 }

@@ -150,20 +150,26 @@ export class ClaudeStream {
         if (active?.interruptId && isObject(response) && response.request_id === active.interruptId
           && response.subtype !== "success") this.failed(failure("protocol_error"))
         return
-    }
-    if (!active) {
-      if (frame.type === "rate_limit_event" && this.onQuotaObservation) {
-        const observation = parseClaudeRateLimitEvent(frame)
-        if (observation) {
+      case "rate_limit_event":
+        // Route passive rate-limit telemetry before turn verification, identity, or usage mutation.
+        if (this.onQuotaObservation) {
+          let observation: QuotaObservation | undefined
           try {
-            this.onQuotaObservation(observation)
+            observation = parseClaudeRateLimitEvent(frame)
           } catch {
-            // Passive telemetry hooks must never abort the session stream.
+            observation = undefined
+          }
+          if (observation) {
+            try {
+              this.onQuotaObservation(observation)
+            } catch {
+              // Passive telemetry hooks must never abort the session stream.
+            }
           }
         }
-      }
-      return
+        return
     }
+    if (!active) return
     const { turn, output } = active
     if (frame.type === "system" && frame.subtype === "init" &&
       (typeof frame.session_id !== "string" || !frame.session_id.trim())) throw failure("protocol_error")
@@ -180,7 +186,7 @@ export class ClaudeStream {
       turn.fail(frame)
     } else if (frame.type === "tool_progress") {
       turn.progress(firstString(frame.tool_name) ?? "Tool running")
-    } else if (["system", "assistant", "user", "stream_event", "progress", "rate_limit_event"].includes(frame.type)) {
+    } else if (["system", "assistant", "user", "stream_event", "progress"].includes(frame.type)) {
       output.record(frame)
     }
   }
