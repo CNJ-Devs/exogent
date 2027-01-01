@@ -6,6 +6,7 @@ Callers own persistence, coordination, business policy, and host interfaces. Exp
 
 ## Adapter & Testing Invariants
 
+- Preserve backward compatibility across all published ESM subpath exports (`package.json` `exports`) and Python `exogent` public symbols: within a minor/patch release line, extend capabilities additively (e.g., adding `*Async` siblings alongside `*Sync` APIs or adding optional parameters/fields) rather than deleting, renaming, narrowing, or flipping sync/async signatures for a single downstream caller; breaking public API changes require an explicit breaking-change Issue and human approval.
 - Resolve multi-version CLI behavior and available models through cached binary-fingerprinted capability probing and dynamic discovery rather than hardcoded model catalogs or semver tables; fail closed whenever a probed CLI lacks a requested sandbox or permission capability instead of silently downgrading to a more permissive mode.
 - Keep shared probing and healthcheck layers provider-agnostic; confine CLI flag parsing, permission mapping, model-list parsing, and credential fallbacks strictly to each provider's own adapter module.
 - Keep adapter unit tests hermetic by injecting help snapshots or isolating `PATH` so test outcomes never depend on CLI binaries installed on the host.
