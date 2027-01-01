@@ -48,6 +48,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "check:contracts": "node scripts/verify-contracts.mjs",
+    "check:api-compat": "node scripts/check-api-compat.mjs",
     "test": "vitest run",
     "smoke": "npm run build && node scripts/verify-exports.mjs",
     "prepack": "npm run build"
