@@ -1138,6 +1138,64 @@ class OneshotSession(Session):
     expect(broken.breaking.some(msg => msg.includes("OneshotSession.__aiter__") && msg.includes("removed"))).toBe(true)
     expect(broken.breaking.some(msg => msg.includes("Session.__aenter__") && msg.includes("receiver"))).toBe(true)
     expect(broken.breaking.some(msg => msg.includes("Session.route") && msg.includes("attribute access"))).toBe(true)
+
+    // P1-1 (R5): `@property def __aiter__(self): return None` shadows inherited protocol method
+    writeFiles(dir, {
+      "python/src/exogent/session.py": `
+class Session:
+    def __init__(self, config):
+        self.config = config
+
+    @property
+    def route(self):
+        return {"transport": "acp"}
+
+    async def __aiter__(self):
+        yield {"type": "turn_started"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+class OneshotSession(Session):
+    @property
+    def __aiter__(self):
+        return None
+`,
+    })
+    const propShadow = runCheckApiCompat({ repoRoot: dir })
+    expect(propShadow.ok).toBe(false)
+    expect(propShadow.breaking.some(msg => msg.includes("OneshotSession.__aiter__") && msg.includes("removed"))).toBe(true)
+
+    // P1-2 (R5): destructuring assignment `__aiter__, steer = None, None` shadows inherited protocol method
+    writeFiles(dir, {
+      "python/src/exogent/session.py": `
+class Session:
+    def __init__(self, config):
+        self.config = config
+
+    @property
+    def route(self):
+        return {"transport": "acp"}
+
+    async def __aiter__(self):
+        yield {"type": "turn_started"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+class OneshotSession(Session):
+    __aiter__, steer = None, None
+`,
+    })
+    const tupleShadow = runCheckApiCompat({ repoRoot: dir })
+    expect(tupleShadow.ok).toBe(false)
+    expect(tupleShadow.breaking.some(msg => msg.includes("OneshotSession.__aiter__") && msg.includes("removed"))).toBe(true)
   })
 
   it("P1-1 (R1) & P1-2 (R2) & P2-7 (R2): catches direct and namespace type-only re-exports and handles self-referential namespaces without stack overflow", () => {

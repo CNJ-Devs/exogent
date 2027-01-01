@@ -2058,22 +2058,62 @@ def main():
             raise RuntimeError(f"{mod_name}.{cls_node.name}: cannot statically determine __init__ MRO across unknown external base class")
 
         # Merge __init__, methods (including public __dunder__ protocols), fields, and @property descriptors
-        # along reversed C3 MRO (least-derived to most-derived), applying class-namespace shadowing!
+        # along reversed C3 MRO (least-derived to most-derived), applying full class-namespace shadowing!
         init_sig = None
         methods = {}
         fields = {}
         properties = {}
+
+        def collect_target_names(target):
+            names = []
+            if isinstance(target, ast.Name):
+                names.append(target.id)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for elt in target.elts:
+                    names.extend(collect_target_names(elt))
+            elif isinstance(target, ast.Starred):
+                names.extend(collect_target_names(target.value))
+            return names
+
+        def shadow_name(name):
+            nonlocal init_sig
+            if name == "__init__":
+                init_sig = None
+            methods.pop(name, None)
+            properties.pop(name, None)
+
+        def shadow_nested_bindings(root_node):
+            stack = [root_node]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    shadow_name(cur.name)
+                    continue
+                if isinstance(cur, ast.Lambda):
+                    continue
+                if isinstance(cur, ast.Name) and isinstance(cur.ctx, (ast.Store, ast.Del)):
+                    shadow_name(cur.id)
+                elif isinstance(cur, ast.Import):
+                    for alias in cur.names:
+                        shadow_name(alias.asname or alias.name.split(".")[0])
+                elif isinstance(cur, ast.ImportFrom):
+                    for alias in cur.names:
+                        if alias.name != "*":
+                            shadow_name(alias.asname or alias.name)
+                for child in ast.iter_child_nodes(cur):
+                    stack.append(child)
+
         for _, _, _, m_node in reversed(mro):
             total_false = is_typed_dict_total_false(m_node)
             for stmt in m_node.body:
                 if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
                     name = stmt.target.id
                     if stmt.value is not None:
+                        shadow_nested_bindings(stmt.value)
                         if name == "__init__":
                             init_sig = extract_function_sig(stmt.value, is_method=True) if isinstance(stmt.value, ast.Lambda) else None
                         else:
-                            methods.pop(name, None)
-                            properties.pop(name, None)
+                            shadow_name(name)
                     if name.startswith("_"):
                         continue
                     if is_dc and is_classvar_annotation(stmt.annotation):
@@ -2086,45 +2126,61 @@ def main():
                         optional = stmt.value is not None
                     fields[name] = {"optional": optional}
                 elif isinstance(stmt, ast.Assign):
-                    for target in stmt.targets:
-                        if not isinstance(target, ast.Name):
-                            continue
-                        name = target.id
-                        val = stmt.value
-                        if name == "__init__":
-                            if isinstance(val, ast.Lambda):
-                                init_sig = extract_function_sig(val, is_method=True)
-                            elif isinstance(val, ast.Name) and val.id in methods:
-                                init_sig = methods[val.id]
-                            else:
-                                init_sig = None
-                            continue
-                        if isinstance(val, ast.Lambda) and is_public_python_method(name):
-                            methods[name] = extract_function_sig(val, is_method=True)
-                            properties.pop(name, None)
-                        elif isinstance(val, ast.Name) and val.id in methods and is_public_python_method(name):
-                            methods[name] = methods[val.id]
-                            properties.pop(name, None)
-                        elif isinstance(val, ast.Name) and val.id in properties and not name.startswith("_"):
-                            properties[name] = properties[val.id]
-                            methods.pop(name, None)
-                        else:
-                            # Non-callable assignment (e.g. __aiter__ = None) shadows and disables inherited methods/properties.
-                            methods.pop(name, None)
-                            properties.pop(name, None)
-                elif isinstance(stmt, ast.Delete):
+                    shadow_nested_bindings(stmt.value)
+                    val = stmt.value
                     for target in stmt.targets:
                         if isinstance(target, ast.Name):
-                            if target.id == "__init__":
-                                init_sig = None
-                            methods.pop(target.id, None)
-                            properties.pop(target.id, None)
+                            name = target.id
+                            if name == "__init__":
+                                if isinstance(val, ast.Lambda):
+                                    init_sig = extract_function_sig(val, is_method=True)
+                                elif isinstance(val, ast.Name) and val.id in methods:
+                                    init_sig = methods[val.id]
+                                else:
+                                    init_sig = None
+                                continue
+                            if isinstance(val, ast.Lambda) and is_public_python_method(name):
+                                methods[name] = extract_function_sig(val, is_method=True)
+                                properties.pop(name, None)
+                            elif isinstance(val, ast.Name) and val.id in methods and is_public_python_method(name):
+                                methods[name] = methods[val.id]
+                                properties.pop(name, None)
+                            elif isinstance(val, ast.Name) and val.id in properties and not name.startswith("_"):
+                                properties[name] = properties[val.id]
+                                methods.pop(name, None)
+                            else:
+                                shadow_name(name)
+                        else:
+                            for bound_name in collect_target_names(target):
+                                shadow_name(bound_name)
+                elif isinstance(stmt, ast.AugAssign):
+                    shadow_nested_bindings(stmt.value)
+                    for bound_name in collect_target_names(stmt.target):
+                        shadow_name(bound_name)
+                elif isinstance(stmt, ast.Delete):
+                    for target in stmt.targets:
+                        for bound_name in collect_target_names(target):
+                            shadow_name(bound_name)
+                elif isinstance(stmt, ast.Import):
+                    for alias in stmt.names:
+                        shadow_name(alias.asname or alias.name.split(".")[0])
+                elif isinstance(stmt, ast.ImportFrom):
+                    for alias in stmt.names:
+                        if alias.name != "*":
+                            shadow_name(alias.asname or alias.name)
+                elif isinstance(stmt, ast.ClassDef):
+                    shadow_name(stmt.name)
                 elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if stmt.name == "__init__":
-                        init_sig = extract_function_sig(stmt, is_method=True)
-                        continue
                     prop_kind = is_property_accessor(stmt.decorator_list)
+                    if stmt.name == "__init__":
+                        if prop_kind is not None:
+                            shadow_name("__init__")
+                        else:
+                            init_sig = extract_function_sig(stmt, is_method=True)
+                        continue
                     if prop_kind == "getter":
+                        # Always remove any shadowed inherited method before applying property visibility filtering.
+                        methods.pop(stmt.name, None)
                         if not stmt.name.startswith("_"):
                             getter_sig = extract_function_sig(stmt, is_method=True)
                             prop_desc = {"execMode": getter_sig["execMode"]}
@@ -2135,13 +2191,17 @@ def main():
                             ):
                                 prop_desc["invalidGetter"] = True
                             properties[stmt.name] = prop_desc
-                            methods.pop(stmt.name, None)
                         continue
                     if prop_kind is not None:
+                        methods.pop(stmt.name, None)
                         continue
                     if is_public_python_method(stmt.name):
                         methods[stmt.name] = extract_function_sig(stmt, is_method=True)
                         properties.pop(stmt.name, None)
+                    else:
+                        shadow_name(stmt.name)
+                else:
+                    shadow_nested_bindings(stmt)
 
         record = {
             "kind": "class",
