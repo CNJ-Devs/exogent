@@ -1262,6 +1262,24 @@
     },
     "exogent.acp": {
       "Acp": {
+        "constructor": {
+          "acceptedArgs": [
+            "session"
+          ],
+          "hasKwargs": false,
+          "hasVarArgs": false,
+          "isAsync": false,
+          "maxPosArgs": 1,
+          "minPosArgs": 1,
+          "params": [
+            {
+              "hasDefault": false,
+              "kind": "pos_or_kw",
+              "name": "session"
+            }
+          ],
+          "requiredKwOnlyArgs": []
+        },
         "kind": "class",
         "methods": {
           "approval": {
@@ -4128,52 +4146,68 @@
         "kind": "interface",
         "properties": {
           "antigravityCommand": {
-            "optional": true
+            "optional": true,
+            "type": "\"chat\" | \"print\""
           },
           "command": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "commandArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "effort": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "env": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "ephemeral": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "extraArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "healthcheckArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "model": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "outputFormat": {
-            "optional": true
+            "optional": true,
+            "type": "\"json\" | \"stream-json\""
           },
           "resumeArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "runArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "sandbox": {
-            "optional": true
+            "optional": true,
+            "type": "SandboxMode"
           },
           "signInArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "singletonFlags": {
-            "optional": true
+            "optional": true,
+            "type": "readonly SingletonFlag[]"
           },
           "supportedEfforts": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           }
         }
       },
@@ -4182,16 +4216,20 @@
         "kind": "interface",
         "properties": {
           "cliHelp": {
-            "optional": true
+            "optional": true,
+            "type": "string | undefined"
           },
           "cwd": {
-            "optional": true
+            "optional": true,
+            "type": "string | undefined"
           },
           "probeEnv": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessEnv | undefined"
           },
           "skipCliProbe": {
-            "optional": true
+            "optional": true,
+            "type": "boolean | undefined"
           }
         }
       },
@@ -4216,7 +4254,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(usage: UsageMetrics) => void"
           },
           "delta": {
             "optional": false,
@@ -4235,7 +4274,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(text: string) => void"
           },
           "fail": {
             "optional": false,
@@ -4254,7 +4294,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(diagnostic: unknown) => void"
           },
           "message": {
             "optional": false,
@@ -4278,7 +4319,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(text: string, id?: string | undefined) => void"
           },
           "progress": {
             "optional": false,
@@ -4297,7 +4339,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(message: string) => void"
           },
           "resultPart": {
             "optional": false,
@@ -4316,7 +4359,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(text: string) => void"
           },
           "tool": {
             "optional": false,
@@ -4345,7 +4389,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(id: string, name: string, phase: \"started\" | \"completed\" | \"failed\") => void"
           }
         }
       },
@@ -4354,10 +4399,12 @@
         "kind": "interface",
         "properties": {
           "args": {
-            "optional": false
+            "optional": false,
+            "type": "readonly string[]"
           },
           "stdin": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -4366,31 +4413,40 @@
         "kind": "interface",
         "properties": {
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "effort": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
-            "optional": true
+            "optional": true,
+            "type": "IsolatedAppConfig"
           },
           "model": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "options": {
-            "optional": false
+            "optional": false,
+            "type": "SessionOptions"
           },
           "profile": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterProfile"
           },
           "sandbox": {
-            "optional": true
+            "optional": true,
+            "type": "SandboxMode"
           },
           "sessionId": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "spawnTransport": {
             "optional": true,
@@ -4414,10 +4470,12 @@
                 ],
                 "returnType": "ChildProcessWithoutNullStreams"
               }
-            ]
+            ],
+            "type": "SpawnTransport"
           },
           "timeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           }
         }
       },
@@ -4426,19 +4484,24 @@
         "kind": "interface",
         "properties": {
           "default": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "efforts": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "id": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "label": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "provider": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -4447,10 +4510,12 @@
         "kind": "interface",
         "properties": {
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
-            "optional": true
+            "optional": true,
+            "type": "IsolatedAppConfig"
           },
           "onProbe": {
             "optional": true,
@@ -4469,7 +4534,8 @@
                 ],
                 "returnType": "void"
               }
-            ]
+            ],
+            "type": "(observation: HealthProbeObservation) => void"
           },
           "spawnTransport": {
             "optional": true,
@@ -4493,7 +4559,8 @@
                 ],
                 "returnType": "ChildProcessWithoutNullStreams"
               }
-            ]
+            ],
+            "type": "SpawnTransport"
           }
         }
       },
@@ -4502,19 +4569,24 @@
         "kind": "interface",
         "properties": {
           "available": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "message": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "quotaSummary": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "status": {
-            "optional": false
+            "optional": false,
+            "type": "\"ready\" | \"needs_auth\" | \"unavailable\""
           },
           "version": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -4523,22 +4595,28 @@
         "kind": "interface",
         "properties": {
           "exitCode": {
-            "optional": false
+            "optional": false,
+            "type": "number | null"
           },
           "payload": {
-            "optional": true
+            "optional": true,
+            "type": "Record<string, unknown>"
           },
           "phase": {
-            "optional": false
+            "optional": false,
+            "type": "\"version\" | \"auth\" | \"models\""
           },
           "stderr": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "stdout": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "stopped": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -4547,43 +4625,56 @@
         "kind": "interface",
         "properties": {
           "cliHelp": {
-            "optional": true
+            "optional": true,
+            "type": "string | undefined"
           },
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "effort": {
-            "optional": false
+            "optional": false,
+            "type": "string | undefined"
           },
           "ephemeral": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "isolated": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "mcpServers": {
-            "optional": false
+            "optional": false,
+            "type": "readonly AttachMcpServerSpec[]"
           },
           "model": {
-            "optional": false
+            "optional": false,
+            "type": "string | undefined"
           },
           "probeEnv": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessEnv | undefined"
           },
           "profile": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterProfile"
           },
           "sandbox": {
-            "optional": false
+            "optional": false,
+            "type": "SandboxMode"
           },
           "sessionId": {
-            "optional": false
+            "optional": false,
+            "type": "string | undefined"
           },
           "skipCliProbe": {
-            "optional": true
+            "optional": true,
+            "type": "boolean | undefined"
           },
           "turn": {
-            "optional": false
+            "optional": false,
+            "type": "TurnInput"
           },
           "writeJson": {
             "optional": false,
@@ -4607,7 +4698,8 @@
                 ],
                 "returnType": "string"
               }
-            ]
+            ],
+            "type": "(name: \"schema\" | \"mcp\", value: unknown) => string"
           }
         }
       },
@@ -4616,10 +4708,12 @@
         "kind": "interface",
         "properties": {
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
-            "optional": true
+            "optional": true,
+            "type": "IsolatedAppConfig"
           },
           "spawnTransport": {
             "optional": true,
@@ -4643,7 +4737,8 @@
                 ],
                 "returnType": "ChildProcessWithoutNullStreams"
               }
-            ]
+            ],
+            "type": "SpawnTransport"
           }
         }
       },
@@ -4652,10 +4747,12 @@
         "kind": "interface",
         "properties": {
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
-            "optional": true
+            "optional": true,
+            "type": "IsolatedAppConfig"
           },
           "spawnTransport": {
             "optional": true,
@@ -4679,10 +4776,12 @@
                 ],
                 "returnType": "ChildProcessWithoutNullStreams"
               }
-            ]
+            ],
+            "type": "SpawnTransport"
           },
           "timeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           }
         }
       },
@@ -4691,13 +4790,16 @@
         "kind": "interface",
         "properties": {
           "models": {
-            "optional": false
+            "optional": false,
+            "type": "readonly DiscoveredModel[]"
           },
           "reason": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "supported": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -4706,7 +4808,8 @@
         "kind": "interface",
         "properties": {
           "acceptsPlainText": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "buildInvocation": {
             "optional": false,
@@ -4725,10 +4828,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": true,
@@ -4757,7 +4862,8 @@
                 ],
                 "returnType": "AdapterCapabilities"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, sessionId?: string | undefined, context?: CapabilitiesContext | undefined) => AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -4781,10 +4887,12 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "isReconnectNotice": {
             "optional": true,
@@ -4803,10 +4911,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>) => boolean"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": true,
@@ -4830,7 +4940,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "preflight": {
             "optional": true,
@@ -4849,7 +4960,8 @@
                 ],
                 "returnType": "PreflightResult"
               }
-            ]
+            ],
+            "type": "(input: PreflightInput) => PreflightResult"
           },
           "probeQuota": {
             "optional": true,
@@ -4873,7 +4985,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": true,
@@ -4897,7 +5010,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "resolveCommand": {
             "optional": true,
@@ -4921,10 +5035,12 @@
                 ],
                 "returnType": "string"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, env?: ProcessEnv | undefined) => string"
           },
           "supportsMcp": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           }
         }
       },
@@ -4933,10 +5049,12 @@
         "kind": "interface",
         "properties": {
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "profile": {
-            "optional": true
+            "optional": true,
+            "type": "AdapterProfile"
           }
         }
       },
@@ -4952,17 +5070,20 @@
           "false": {
             "properties": {
               "error": {
-                "optional": false
+                "optional": false,
+                "type": "ExogentError"
               },
               "ok": {
-                "optional": false
+                "optional": false,
+                "type": "false"
               }
             }
           },
           "true": {
             "properties": {
               "ok": {
-                "optional": false
+                "optional": false,
+                "type": "true"
               }
             }
           }
@@ -4973,19 +5094,24 @@
         "kind": "interface",
         "properties": {
           "cacheNonZero": {
-            "optional": true
+            "optional": true,
+            "type": "boolean | undefined"
           },
           "commandArgs": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[] | undefined"
           },
           "cwd": {
-            "optional": true
+            "optional": true,
+            "type": "string | undefined"
           },
           "env": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessEnv | undefined"
           },
           "timeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number | undefined"
           }
         }
       },
@@ -4994,10 +5120,12 @@
         "kind": "interface",
         "properties": {
           "commandPath": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "text": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -5006,13 +5134,16 @@
         "kind": "interface",
         "properties": {
           "balance": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "hasCredits": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "unlimited": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -5031,25 +5162,32 @@
         "kind": "interface",
         "properties": {
           "cliHelp": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "days": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isolation": {
-            "optional": true
+            "optional": true,
+            "type": "IsolatedAppConfig"
           },
           "probeEnv": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessEnv"
           },
           "signal": {
-            "optional": true
+            "optional": true,
+            "type": "AbortSignal"
           },
           "skipCliProbe": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "spawnTransport": {
             "optional": true,
@@ -5073,10 +5211,12 @@
                 ],
                 "returnType": "ChildProcessWithoutNullStreams"
               }
-            ]
+            ],
+            "type": "SpawnTransport"
           },
           "timeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           }
         }
       },
@@ -5085,37 +5225,48 @@
         "kind": "interface",
         "properties": {
           "adapter": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "checkedAt": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "credits": {
-            "optional": true
+            "optional": true,
+            "type": "QuotaCredits"
           },
           "error": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "exhausted": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "QuotaProbeKind"
           },
           "note": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "plan": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "status": {
-            "optional": false
+            "optional": false,
+            "type": "QuotaProbeStatus"
           },
           "usageStats": {
-            "optional": true
+            "optional": true,
+            "type": "QuotaUsageStats"
           },
           "windows": {
-            "optional": false
+            "optional": false,
+            "type": "readonly QuotaWindow[]"
           }
         }
       },
@@ -5135,22 +5286,28 @@
         "kind": "interface",
         "properties": {
           "costUsd": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "id": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "provider": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "steps": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "tokens": {
-            "optional": true
+            "optional": true,
+            "type": "QuotaUsageTokens"
           },
           "variant": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -5159,34 +5316,44 @@
         "kind": "interface",
         "properties": {
           "activeDays": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "costUsd": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "from": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "models": {
-            "optional": true
+            "optional": true,
+            "type": "readonly QuotaUsageModel[]"
           },
           "periodDays": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "prompts": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "sessions": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "steps": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "to": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "tokens": {
-            "optional": true
+            "optional": true,
+            "type": "QuotaUsageTokens"
           }
         }
       },
@@ -5195,22 +5362,28 @@
         "kind": "interface",
         "properties": {
           "cacheRead": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "cacheWrite": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "input": {
-            "optional": false
+            "optional": false,
+            "type": "number"
           },
           "output": {
-            "optional": false
+            "optional": false,
+            "type": "number"
           },
           "reasoning": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "total": {
-            "optional": false
+            "optional": false,
+            "type": "number"
           }
         }
       },
@@ -5219,25 +5392,32 @@
         "kind": "interface",
         "properties": {
           "group": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "id": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "label": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "remainingPercent": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "resetsAt": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "usedPercent": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "window": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -5271,10 +5451,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -5298,13 +5480,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -5328,7 +5513,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -5352,7 +5538,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -5376,7 +5563,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           }
         }
       },
@@ -5401,10 +5589,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -5428,13 +5618,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -5458,7 +5651,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -5482,7 +5676,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -5506,10 +5701,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "supportsMcp": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -5548,10 +5745,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -5575,10 +5774,12 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "isReconnectNotice": {
             "optional": false,
@@ -5597,10 +5798,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>) => boolean"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -5624,7 +5827,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "preflight": {
             "optional": false,
@@ -5643,7 +5847,8 @@
                 ],
                 "returnType": "PreflightResult"
               }
-            ]
+            ],
+            "type": "(input: PreflightInput) => PreflightResult"
           },
           "probeQuota": {
             "optional": false,
@@ -5667,7 +5872,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -5691,10 +5897,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "supportsMcp": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -5793,10 +6001,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
@@ -5825,7 +6035,8 @@
                 ],
                 "returnType": "AdapterCapabilities"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, sessionId?: string | undefined, context?: CapabilitiesContext | undefined) => AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -5849,13 +6060,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -5879,7 +6093,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -5903,7 +6118,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -5927,7 +6143,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "resolveCommand": {
             "optional": false,
@@ -5951,7 +6168,8 @@
                 ],
                 "returnType": "string"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, env?: ProcessEnv | undefined) => string"
           }
         }
       },
@@ -5960,7 +6178,8 @@
         "kind": "variable",
         "properties": {
           "acceptsPlainText": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "buildInvocation": {
             "optional": false,
@@ -5979,10 +6198,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
@@ -6011,7 +6232,8 @@
                 ],
                 "returnType": "AdapterCapabilities"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, sessionId?: string | undefined, context?: CapabilitiesContext | undefined) => AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -6035,13 +6257,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -6065,7 +6290,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -6089,7 +6315,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -6113,7 +6340,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           }
         }
       },
@@ -6233,10 +6461,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -6260,13 +6490,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -6290,7 +6523,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -6314,7 +6548,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -6338,7 +6573,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           }
         }
       },
@@ -6580,10 +6816,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -6607,13 +6845,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -6637,7 +6878,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -6661,7 +6903,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -6685,7 +6928,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           }
         }
       },
@@ -6782,10 +7026,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -6809,13 +7055,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -6839,7 +7088,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -6863,7 +7113,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -6887,10 +7138,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "supportsMcp": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -6972,10 +7225,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -6999,10 +7254,12 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "isReconnectNotice": {
             "optional": false,
@@ -7021,10 +7278,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>) => boolean"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -7048,7 +7307,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "preflight": {
             "optional": false,
@@ -7067,7 +7327,8 @@
                 ],
                 "returnType": "PreflightResult"
               }
-            ]
+            ],
+            "type": "(input: PreflightInput) => PreflightResult"
           },
           "probeQuota": {
             "optional": false,
@@ -7091,7 +7352,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -7115,10 +7377,12 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "supportsMcp": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -7190,10 +7454,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
@@ -7222,7 +7488,8 @@
                 ],
                 "returnType": "AdapterCapabilities"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, sessionId?: string | undefined, context?: CapabilitiesContext | undefined) => AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -7246,13 +7513,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -7276,7 +7546,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -7300,7 +7571,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -7324,7 +7596,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           },
           "resolveCommand": {
             "optional": false,
@@ -7348,7 +7621,8 @@
                 ],
                 "returnType": "string"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, env?: ProcessEnv | undefined) => string"
           }
         }
       },
@@ -7454,7 +7728,8 @@
         "kind": "variable",
         "properties": {
           "acceptsPlainText": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "buildInvocation": {
             "optional": false,
@@ -7473,10 +7748,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "capabilitiesFor": {
             "optional": false,
@@ -7505,7 +7782,8 @@
                 ],
                 "returnType": "AdapterCapabilities"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, sessionId?: string | undefined, context?: CapabilitiesContext | undefined) => AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -7529,13 +7807,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -7559,7 +7840,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -7583,7 +7865,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -7607,7 +7890,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           }
         }
       }
@@ -7634,10 +7918,12 @@
                 ],
                 "returnType": "CliInvocation"
               }
-            ]
+            ],
+            "type": "(context: InvocationContext) => CliInvocation"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "checkHealth": {
             "optional": false,
@@ -7661,13 +7947,16 @@
                 ],
                 "returnType": "Promise<HealthCheckResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: HealthCheckOptions | undefined) => Promise<HealthCheckResult>"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "kind": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "listModels": {
             "optional": false,
@@ -7691,7 +7980,8 @@
                 ],
                 "returnType": "Promise<ListModelsResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: ListModelsOptions | undefined) => Promise<ListModelsResult>"
           },
           "probeQuota": {
             "optional": false,
@@ -7715,7 +8005,8 @@
                 ],
                 "returnType": "Promise<QuotaProbeResult>"
               }
-            ]
+            ],
+            "type": "(profile: AdapterProfile, options?: QuotaProbeOptions | undefined) => Promise<QuotaProbeResult>"
           },
           "readEvent": {
             "optional": false,
@@ -7739,7 +8030,8 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(record: Record<string, unknown>, sink: CliEventSink) => boolean"
           }
         }
       },
@@ -7800,28 +8092,36 @@
         "kind": "interface",
         "properties": {
           "ephemeral": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "interactivePermission": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "midTurnSteer": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "nativeCancel": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "oneshot": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "outputSchema": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "session": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           },
           "supportedEfforts": {
-            "optional": false
+            "optional": false,
+            "type": "readonly string[]"
           }
         }
       },
@@ -7842,106 +8142,132 @@
           "\"error\"": {
             "properties": {
               "error": {
-                "optional": false
+                "optional": false,
+                "type": "ExogentError"
               },
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"error\""
               }
             }
           },
           "\"output_delta\"": {
             "properties": {
               "delta": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"output_delta\""
               }
             }
           },
           "\"permission_request\"": {
             "properties": {
               "description": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "requestId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "toolName": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"permission_request\""
               }
             }
           },
           "\"progress\"": {
             "properties": {
               "message": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"progress\""
               }
             }
           },
           "\"tool_event\"": {
             "properties": {
               "detail": {
-                "optional": true
+                "optional": true,
+                "type": "string"
               },
               "phase": {
-                "optional": false
+                "optional": false,
+                "type": "\"started\" | \"completed\" | \"failed\""
               },
               "toolCallId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "toolName": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"tool_event\""
               }
             }
           },
           "\"turn_completed\"": {
             "properties": {
               "output": {
-                "optional": true
+                "optional": true,
+                "type": "string"
               },
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"turn_completed\""
               },
               "usage": {
-                "optional": true
+                "optional": true,
+                "type": "UsageMetrics"
               }
             }
           },
           "\"turn_started\"": {
             "properties": {
               "turnId": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"turn_started\""
               }
             }
           }
@@ -7959,35 +8285,44 @@
           "\"http\"": {
             "properties": {
               "headers": {
-                "optional": true
+                "optional": true,
+                "type": "Record<string, string>"
               },
               "name": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"http\""
               },
               "url": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               }
             }
           },
           "\"stdio\"": {
             "properties": {
               "args": {
-                "optional": true
+                "optional": true,
+                "type": "readonly string[]"
               },
               "command": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "env": {
-                "optional": true
+                "optional": true,
+                "type": "Record<string, string>"
               },
               "name": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "type": {
-                "optional": false
+                "optional": false,
+                "type": "\"stdio\""
               }
             }
           }
@@ -8007,13 +8342,16 @@
         "kind": "interface",
         "properties": {
           "code": {
-            "optional": false
+            "optional": false,
+            "type": "\"needs_auth\" | \"unsupported_capability\" | \"quota_exhausted\" | \"session_gone\" | \"permission_denied\" | \"model_unsupported\" | \"context_overflow\" | \"transient_network\" | \"process_failed\" | \"protocol_error\" | \"cancelled\""
           },
           "message": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "retryable": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -8049,7 +8387,8 @@
                 "params": [],
                 "returnType": "AsyncIterator<AgentEvent, any, any>"
               }
-            ]
+            ],
+            "type": "() => AsyncIterator<AgentEvent, any, any>"
           },
           "cancel": {
             "optional": false,
@@ -8062,19 +8401,24 @@
                 "params": [],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "() => Promise<void>"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "handle": {
-            "optional": true
+            "optional": true,
+            "type": "TransientHandle"
           },
           "identity": {
-            "optional": true
+            "optional": true,
+            "type": "SessionIdentity | undefined"
           },
           "process": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessIdentity | undefined"
           },
           "sendTurn": {
             "optional": false,
@@ -8093,7 +8437,8 @@
                 ],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "(turn: TurnInput) => Promise<void>"
           },
           "steer": {
             "optional": true,
@@ -8112,7 +8457,8 @@
                 ],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "(input: string) => Promise<void>"
           }
         }
       },
@@ -8133,10 +8479,12 @@
         "kind": "interface",
         "properties": {
           "pid": {
-            "optional": false
+            "optional": false,
+            "type": "number"
           },
           "startedAt": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8145,16 +8493,20 @@
         "kind": "interface",
         "properties": {
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "handle": {
-            "optional": true
+            "optional": true,
+            "type": "TransientHandle"
           },
           "identity": {
-            "optional": true
+            "optional": true,
+            "type": "SessionIdentity | undefined"
           },
           "process": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessIdentity | undefined"
           }
         }
       },
@@ -8163,13 +8515,16 @@
         "kind": "interface",
         "properties": {
           "agent": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "nativeSessionId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "transport": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8178,13 +8533,16 @@
         "kind": "interface",
         "properties": {
           "attachMcpServers": {
-            "optional": true
+            "optional": true,
+            "type": "readonly AttachMcpServerSpec[]"
           },
           "executionMode": {
-            "optional": false
+            "optional": false,
+            "type": "\"oneshot\" | \"session\" | \"auto\""
           },
           "trustProfile": {
-            "optional": false
+            "optional": false,
+            "type": "\"host-workspace\" | \"external-sandbox\" | \"isolated-app\""
           }
         }
       },
@@ -8193,22 +8551,28 @@
         "kind": "interface",
         "properties": {
           "adapter": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "mode": {
-            "optional": false
+            "optional": false,
+            "type": "\"oneshot\" | \"session\""
           },
           "pid": {
-            "optional": false
+            "optional": false,
+            "type": "number"
           },
           "sessionId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "startedAt": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8226,16 +8590,20 @@
         "kind": "interface",
         "properties": {
           "output": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "turnId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "type": {
-            "optional": false
+            "optional": false,
+            "type": "\"turn_completed\""
           },
           "usage": {
-            "optional": true
+            "optional": true,
+            "type": "UsageMetrics"
           }
         }
       },
@@ -8244,19 +8612,24 @@
         "kind": "interface",
         "properties": {
           "effort": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "ephemeral": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "outputSchema": {
-            "optional": true
+            "optional": true,
+            "type": "Record<string, JsonValue>"
           },
           "prompt": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "turnId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8265,22 +8638,28 @@
         "kind": "interface",
         "properties": {
           "cachedInputTokens": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "durationMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "inputTokens": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "outputTokens": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "reasoningTokens": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "ttftMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           }
         }
       },
@@ -8315,16 +8694,20 @@
         "kind": "variable",
         "properties": {
           "agentEvent": {
-            "optional": false
+            "optional": false,
+            "type": "URL"
           },
           "session": {
-            "optional": false
+            "optional": false,
+            "type": "URL"
           },
           "sessionOptions": {
-            "optional": false
+            "optional": false,
+            "type": "URL"
           },
           "turn": {
-            "optional": false
+            "optional": false,
+            "type": "URL"
           }
         }
       },
@@ -8344,25 +8727,32 @@
         "kind": "interface",
         "properties": {
           "effort": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "ephemeral": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "executionMode": {
-            "optional": true
+            "optional": true,
+            "type": "\"oneshot\" | \"session\" | \"auto\""
           },
           "interactivePermission": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "midTurnSteer": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "nativeCancel": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "outputSchema": {
-            "optional": true
+            "optional": true,
+            "type": "boolean | Record<string, JsonValue>"
           }
         }
       },
@@ -8394,12 +8784,14 @@
                 ],
                 "returnType": "Record<string, unknown> | \"text\" | \"invalid\" | undefined"
               }
-            ]
+            ],
+            "type": "(line: string) => Record<string, unknown> | \"text\" | \"invalid\" | undefined"
           }
         },
         "properties": {
           "pending": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -8408,13 +8800,16 @@
         "kind": "interface",
         "properties": {
           "envelope": {
-            "optional": false
+            "optional": false,
+            "type": "unknown"
           },
           "exitCode": {
-            "optional": false
+            "optional": false,
+            "type": "number | null"
           },
           "stderr": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -8430,17 +8825,20 @@
           "false": {
             "properties": {
               "error": {
-                "optional": false
+                "optional": false,
+                "type": "ExogentError"
               },
               "ok": {
-                "optional": false
+                "optional": false,
+                "type": "false"
               }
             }
           },
           "true": {
             "properties": {
               "ok": {
-                "optional": false
+                "optional": false,
+                "type": "true"
               }
             }
           }
@@ -8451,10 +8849,12 @@
         "kind": "interface",
         "properties": {
           "names": {
-            "optional": false
+            "optional": false,
+            "type": "readonly [string, ...string[]]"
           },
           "takesValue": {
-            "optional": false
+            "optional": false,
+            "type": "boolean"
           }
         }
       },
@@ -8477,25 +8877,32 @@
         "methods": {},
         "properties": {
           "capability": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "cause": {
-            "optional": true
+            "optional": true,
+            "type": "unknown"
           },
           "code": {
-            "optional": false
+            "optional": false,
+            "type": "\"unsupported_capability\""
           },
           "message": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "name": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "retryable": {
-            "optional": false
+            "optional": false,
+            "type": "false"
           },
           "stack": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -8715,7 +9122,14 @@
                 "type": "T"
               }
             ],
-            "returnType": "T"
+            "returnType": "T",
+            "typeParams": [
+              {
+                "constraint": null,
+                "default": null,
+                "name": "T"
+              }
+            ]
           }
         ]
       },
@@ -8746,25 +9160,32 @@
         "kind": "interface",
         "properties": {
           "allowHostAuthFallback": {
-            "optional": true
+            "optional": true,
+            "type": "false"
           },
           "baseEnvKeys": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "disableGlobalMcp": {
-            "optional": true
+            "optional": true,
+            "type": "true"
           },
           "envAllowlist": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>>"
           },
           "isolatedKeychain": {
-            "optional": true
+            "optional": true,
+            "type": "true"
           },
           "profileDir": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8773,10 +9194,12 @@
         "kind": "interface",
         "properties": {
           "env": {
-            "optional": false
+            "optional": false,
+            "type": "Record<string, string>"
           },
           "profileDir": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8785,19 +9208,24 @@
         "kind": "interface",
         "properties": {
           "args": {
-            "optional": false
+            "optional": false,
+            "type": "string[]"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "env": {
-            "optional": false
+            "optional": false,
+            "type": "Record<string, string>"
           },
           "profileDir": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
@@ -8879,60 +9307,72 @@
           "\"alive\"": {
             "properties": {
               "observedStartedAt": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "status": {
-                "optional": false
+                "optional": false,
+                "type": "\"alive\""
               }
             }
           },
           "\"exited\"": {
             "properties": {
               "observedStartedAt": {
-                "optional": true
+                "optional": true,
+                "type": "never"
               },
               "status": {
-                "optional": false
+                "optional": false,
+                "type": "\"exited\""
               }
             }
           },
           "\"permission_denied\"": {
             "properties": {
               "observedStartedAt": {
-                "optional": true
+                "optional": true,
+                "type": "never"
               },
               "status": {
-                "optional": false
+                "optional": false,
+                "type": "\"permission_denied\""
               }
             }
           },
           "\"reused_pid\"": {
             "properties": {
               "observedStartedAt": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               },
               "status": {
-                "optional": false
+                "optional": false,
+                "type": "\"reused_pid\""
               }
             }
           },
           "\"unknown\"": {
             "properties": {
               "observedStartedAt": {
-                "optional": true
+                "optional": true,
+                "type": "string"
               },
               "status": {
-                "optional": false
+                "optional": false,
+                "type": "\"unknown\""
               }
             }
           },
           "\"zombie\"": {
             "properties": {
               "observedStartedAt": {
-                "optional": true
+                "optional": true,
+                "type": "never"
               },
               "status": {
-                "optional": false
+                "optional": false,
+                "type": "\"zombie\""
               }
             }
           }
@@ -8950,23 +9390,28 @@
           "\"darwin\"": {
             "properties": {
               "platform": {
-                "optional": false
+                "optional": false,
+                "type": "\"darwin\""
               },
               "utc": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               }
             }
           },
           "\"linux\"": {
             "properties": {
               "bootId": {
-                "optional": true
+                "optional": true,
+                "type": "string"
               },
               "platform": {
-                "optional": false
+                "optional": false,
+                "type": "\"linux\""
               },
               "ticks": {
-                "optional": false
+                "optional": false,
+                "type": "string"
               }
             }
           }
@@ -8977,25 +9422,31 @@
         "kind": "interface",
         "properties": {
           "args": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "clearEnv": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>>"
           }
         }
       },
       "SpawnTransport": {
         "hasValue": false,
         "kind": "type",
+        "properties": {},
         "signatures": [
           {
             "asyncMode": "sync",
@@ -9023,10 +9474,12 @@
         "kind": "interface",
         "properties": {
           "signal": {
-            "optional": true
+            "optional": true,
+            "type": "AbortSignal"
           },
           "timeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           }
         }
       },
@@ -9232,19 +9685,24 @@
         "kind": "interface",
         "properties": {
           "arch": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "distribution": {
-            "optional": true
+            "optional": true,
+            "type": "\"binary\" | \"npx\" | \"uvx\""
           },
           "libc": {
-            "optional": true
+            "optional": true,
+            "type": "\"glibc\" | \"musl\""
           },
           "platform": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "registryVersion": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           }
         }
       },
@@ -9253,19 +9711,24 @@
         "kind": "interface",
         "properties": {
           "acpBridge": {
-            "optional": true
+            "optional": true,
+            "type": "SessionLaunchSpec"
           },
           "clientCapabilities": {
-            "optional": true
+            "optional": true,
+            "type": "Record<string, JsonValue>"
           },
           "cwd": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "effort": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "envOverrides": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string | undefined>> | undefined"
           },
           "isTransportAvailable": {
             "optional": true,
@@ -9284,16 +9747,20 @@
                 ],
                 "returnType": "boolean"
               }
-            ]
+            ],
+            "type": "(route: SessionRoute) => boolean"
           },
           "isolation": {
-            "optional": true
+            "optional": true,
+            "type": "IsolatedAppConfig"
           },
           "launch": {
-            "optional": true
+            "optional": true,
+            "type": "SessionLaunchSpec"
           },
           "model": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "onPermissionRequest": {
             "optional": true,
@@ -9312,34 +9779,44 @@
                 ],
                 "returnType": "PermissionDecision | Promise<PermissionDecision>"
               }
-            ]
+            ],
+            "type": "PermissionRequestHandler"
           },
           "options": {
-            "optional": false
+            "optional": false,
+            "type": "SessionOptions"
           },
           "profile": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterProfile"
           },
           "profileId": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "requestTimeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "requiredCapabilities": {
-            "optional": true
+            "optional": true,
+            "type": "Partial<Pick<AdapterCapabilities, \"interactivePermission\" | \"midTurnSteer\" | \"nativeCancel\" | \"outputSchema\" | \"ephemeral\">>"
           },
           "resume": {
-            "optional": true
+            "optional": true,
+            "type": "SessionBinding"
           },
           "sandbox": {
-            "optional": true
+            "optional": true,
+            "type": "SandboxMode"
           },
           "sessionId": {
-            "optional": true
+            "optional": true,
+            "type": "string"
           },
           "signal": {
-            "optional": true
+            "optional": true,
+            "type": "AbortSignal"
           },
           "spawnTransport": {
             "optional": true,
@@ -9363,13 +9840,16 @@
                 ],
                 "returnType": "ChildProcessWithoutNullStreams"
               }
-            ]
+            ],
+            "type": "SpawnTransport"
           },
           "timeoutMs": {
-            "optional": true
+            "optional": true,
+            "type": "number"
           },
           "transport": {
-            "optional": true
+            "optional": true,
+            "type": "SessionProtocol"
           }
         }
       },
@@ -9387,34 +9867,43 @@
         "kind": "interface",
         "properties": {
           "adapter": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "description": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "method": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "params": {
-            "optional": false
+            "optional": false,
+            "type": "Readonly<Record<string, unknown>>"
           },
           "requestId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "sessionId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "toolName": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "turnId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           }
         }
       },
       "PermissionRequestHandler": {
         "hasValue": false,
         "kind": "type",
+        "properties": {},
         "signatures": [
           {
             "asyncMode": "mixed",
@@ -9437,19 +9926,24 @@
         "kind": "interface",
         "properties": {
           "agentId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "scope": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "sessionId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "source": {
-            "optional": false
+            "optional": false,
+            "type": "\"profile\" | \"launch\" | \"acpBridge\""
           },
           "transport": {
-            "optional": false
+            "optional": false,
+            "type": "SessionProtocol"
           }
         }
       },
@@ -9458,13 +9952,16 @@
         "kind": "interface",
         "properties": {
           "args": {
-            "optional": true
+            "optional": true,
+            "type": "readonly string[]"
           },
           "command": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "env": {
-            "optional": true
+            "optional": true,
+            "type": "Readonly<Record<string, string>>"
           }
         }
       },
@@ -9483,19 +9980,24 @@
         "kind": "type",
         "properties": {
           "ephemeral": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "interactivePermission": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "midTurnSteer": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "nativeCancel": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           },
           "outputSchema": {
-            "optional": true
+            "optional": true,
+            "type": "boolean"
           }
         }
       },
@@ -9504,13 +10006,16 @@
         "kind": "interface",
         "properties": {
           "agentId": {
-            "optional": false
+            "optional": false,
+            "type": "string"
           },
           "source": {
-            "optional": false
+            "optional": false,
+            "type": "\"profile\" | \"launch\" | \"acpBridge\""
           },
           "transport": {
-            "optional": false
+            "optional": false,
+            "type": "SessionProtocol"
           }
         }
       },
@@ -9529,10 +10034,12 @@
                 "params": [],
                 "returnType": "AsyncIterator<AgentEvent, any, any>"
               }
-            ]
+            ],
+            "type": "() => AsyncIterator<AgentEvent, any, any>"
           },
           "binding": {
-            "optional": true
+            "optional": true,
+            "type": "SessionBinding | undefined"
           },
           "cancel": {
             "optional": false,
@@ -9545,10 +10052,12 @@
                 "params": [],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "() => Promise<void>"
           },
           "capabilities": {
-            "optional": false
+            "optional": false,
+            "type": "AdapterCapabilities"
           },
           "close": {
             "optional": false,
@@ -9561,19 +10070,24 @@
                 "params": [],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "() => Promise<void>"
           },
           "handle": {
-            "optional": true
+            "optional": true,
+            "type": "TransientHandle"
           },
           "identity": {
-            "optional": true
+            "optional": true,
+            "type": "SessionIdentity | undefined"
           },
           "process": {
-            "optional": true
+            "optional": true,
+            "type": "ProcessIdentity | undefined"
           },
           "route": {
-            "optional": true
+            "optional": true,
+            "type": "SessionRoute"
           },
           "sendTurn": {
             "optional": false,
@@ -9592,7 +10106,8 @@
                 ],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "(turn: TurnInput) => Promise<void>"
           },
           "steer": {
             "optional": true,
@@ -9611,7 +10126,8 @@
                 ],
                 "returnType": "Promise<void>"
               }
-            ]
+            ],
+            "type": "(input: string) => Promise<void>"
           }
         }
       },
@@ -9732,22 +10248,28 @@
         "kind": "interface",
         "properties": {
           "cliErrors": {
-            "optional": false
+            "optional": false,
+            "type": "{ input: JsonValue; code: \"needs_auth\" | \"unsupported_capability\" | \"quota_exhausted\" | \"session_gone\" | \"permission_denied\" | \"model_unsupported\" | \"context_overflow\" | \"transient_network\" | \"process_failed\" | \"protocol_error\" | \"cancelled\"; retryable: boolean; }[]"
           },
           "cliOutputs": {
-            "optional": false
+            "optional": false,
+            "type": "{ input: CliOutput; expected: \"needs_auth\" | \"ok\" | \"unsupported_capability\" | \"quota_exhausted\" | \"session_gone\" | \"permission_denied\" | \"model_unsupported\" | \"context_overflow\" | \"transient_network\" | \"process_failed\" | \"protocol_error\" | \"cancelled\"; }[]"
           },
           "events": {
-            "optional": false
+            "optional": false,
+            "type": "AgentEvent[]"
           },
           "session": {
-            "optional": false
+            "optional": false,
+            "type": "SessionDescriptor"
           },
           "sessionOptions": {
-            "optional": false
+            "optional": false,
+            "type": "SessionOptions"
           },
           "turn": {
-            "optional": false
+            "optional": false,
+            "type": "TurnInput"
           }
         }
       },
@@ -9766,5 +10288,59 @@
         ]
       }
     }
+  },
+  "typescriptConditions": {
+    "./adapters": [
+      "import",
+      "types"
+    ],
+    "./adapters/antigravity": [
+      "import",
+      "types"
+    ],
+    "./adapters/claude": [
+      "import",
+      "types"
+    ],
+    "./adapters/codex": [
+      "import",
+      "types"
+    ],
+    "./adapters/cursor": [
+      "import",
+      "types"
+    ],
+    "./adapters/custom": [
+      "import",
+      "types"
+    ],
+    "./adapters/opencode": [
+      "import",
+      "types"
+    ],
+    "./contracts": [
+      "import",
+      "types"
+    ],
+    "./core": [
+      "import",
+      "types"
+    ],
+    "./isolation": [
+      "import",
+      "types"
+    ],
+    "./process": [
+      "import",
+      "types"
+    ],
+    "./session": [
+      "import",
+      "types"
+    ],
+    "./testing": [
+      "import",
+      "types"
+    ]
   }
 }

@@ -12,6 +12,7 @@ const VALID_TS_KINDS = new Set(["function", "class", "interface", "type", "enum"
 const VALID_PY_KINDS = new Set(["function", "async_function", "class", "variable"])
 const VALID_ASYNC_MODES = new Set(["sync", "async", "mixed"])
 const VALID_PY_PARAM_KINDS = new Set(["posonly", "pos_or_kw", "kwonly"])
+const RUNTIME_EXPORT_CONDITIONS = new Set(["import", "default", "node", "require"])
 
 const BUILTIN_NON_PLAIN_OBJECT_NAMES = new Set([
   "Array",
@@ -59,16 +60,44 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
 }
 
+function defineOwn(obj, key, value) {
+  Object.defineProperty(obj, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}
+
+function getOwn(obj, key) {
+  return isPlainObject(obj) && Object.hasOwn(obj, key) ? obj[key] : undefined
+}
+
 function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize)
   if (isPlainObject(value)) {
     const out = {}
     for (const key of Object.keys(value).sort(asciiCompare)) {
-      if (value[key] !== undefined) out[key] = canonicalize(value[key])
+      if (value[key] !== undefined) defineOwn(out, key, canonicalize(value[key]))
     }
     return out
   }
   return value
+}
+
+function computeCommonSourceDir(filePaths, fallbackDir) {
+  const nonDts = filePaths.filter(f => !/\.d\.[cm]?ts$/i.test(f))
+  const list = nonDts.length > 0 ? nonDts : filePaths
+  if (list.length === 0) return fallbackDir
+  const splitPaths = list.map(f => dirname(resolve(f)).split(sep))
+  let common = splitPaths[0]
+  for (let i = 1; i < splitPaths.length; i++) {
+    const cur = splitPaths[i]
+    let len = 0
+    while (len < common.length && len < cur.length && common[len] === cur[len]) len++
+    common = common.slice(0, len)
+  }
+  return common.length > 0 ? (common.join(sep) || sep) : fallbackDir
 }
 
 function loadTsBuildConfig(repoRoot) {
@@ -97,8 +126,58 @@ function loadTsBuildConfig(repoRoot) {
 
   const fileNames = parsed.fileNames.map(f => resolve(f)).sort(asciiCompare)
   const fileSet = new Set(fileNames)
-  const rootDir = resolve(repoRoot, parsed.options.rootDir ?? "src")
-  const outDir = resolve(repoRoot, parsed.options.outDir ?? "dist")
+  const rootDir = parsed.options.rootDir
+    ? resolve(repoRoot, parsed.options.rootDir)
+    : computeCommonSourceDir(fileNames, resolve(repoRoot, "src"))
+  const outDir = parsed.options.outDir
+    ? resolve(repoRoot, parsed.options.outDir)
+    : rootDir
+  const declarationDir = parsed.options.declarationDir
+    ? resolve(repoRoot, parsed.options.declarationDir)
+    : outDir
+
+  const emitsJs = !parsed.options.emitDeclarationOnly
+  const emitsDts = Boolean(parsed.options.declaration || parsed.options.composite)
+
+  const emittedJsToSource = new Map()
+  const emittedDtsToSource = new Map()
+
+  for (const srcPath of fileNames) {
+    const rel = relative(rootDir, srcPath)
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) continue
+    const lower = rel.toLowerCase()
+    if (lower.endsWith(".d.ts") || lower.endsWith(".d.mts") || lower.endsWith(".d.cts")) {
+      emittedDtsToSource.set(srcPath, srcPath)
+      continue
+    }
+
+    let jsRel = null
+    let dtsRel = null
+    if (lower.endsWith(".mts")) {
+      const stem = rel.slice(0, -4)
+      jsRel = `${stem}.mjs`
+      dtsRel = `${stem}.d.mts`
+    } else if (lower.endsWith(".cts")) {
+      const stem = rel.slice(0, -4)
+      jsRel = `${stem}.cjs`
+      dtsRel = `${stem}.d.cts`
+    } else if (lower.endsWith(".tsx")) {
+      const stem = rel.slice(0, -4)
+      jsRel = `${stem}.js`
+      dtsRel = `${stem}.d.ts`
+    } else if (lower.endsWith(".ts")) {
+      const stem = rel.slice(0, -3)
+      jsRel = `${stem}.js`
+      dtsRel = `${stem}.d.ts`
+    }
+
+    if (jsRel && emitsJs) {
+      emittedJsToSource.set(resolve(outDir, jsRel), srcPath)
+    }
+    if (dtsRel && emitsDts) {
+      emittedDtsToSource.set(resolve(declarationDir, dtsRel), srcPath)
+    }
+  }
 
   return {
     configPath,
@@ -106,13 +185,16 @@ function loadTsBuildConfig(repoRoot) {
     fileSet,
     rootDir,
     outDir,
+    declarationDir,
+    emittedJsToSource,
+    emittedDtsToSource,
     options: { ...parsed.options, noEmit: true, skipLibCheck: true },
   }
 }
 
-function collectExportTargets(entry, out = []) {
+function collectExportTargets(entry, out = [], inheritedCondition = null) {
   if (typeof entry === "string") {
-    out.push({ condition: "default", target: entry })
+    out.push({ condition: inheritedCondition ?? "default", target: entry })
     return out
   }
   if (isPlainObject(entry)) {
@@ -124,7 +206,7 @@ function collectExportTargets(entry, out = []) {
     for (const key of keys) {
       const val = entry[key]
       if (typeof val === "string") out.push({ condition: key, target: val })
-      else if (isPlainObject(val)) collectExportTargets(val, out)
+      else if (isPlainObject(val)) collectExportTargets(val, out, key)
     }
   }
   return out
@@ -136,56 +218,21 @@ function mapExportTargetToSource(repoRoot, subpath, condition, target, buildConf
   }
 
   const absTarget = resolve(repoRoot, target)
-  const relFromOut = relative(buildConfig.outDir, absTarget)
-  const relFromRoot = relative(buildConfig.rootDir, absTarget)
-  const relFromSrc = relative(resolve(repoRoot, "src"), absTarget)
+  const isTypesCondition = condition === "types"
 
-  let rel = null
-  let baseDir = null
-  if (relFromOut && !relFromOut.startsWith("..") && !isAbsolute(relFromOut)) {
-    rel = relFromOut
-    baseDir = buildConfig.rootDir
-  } else if (relFromRoot && !relFromRoot.startsWith("..") && !isAbsolute(relFromRoot)) {
-    rel = relFromRoot
-    baseDir = buildConfig.rootDir
-  } else if (relFromSrc && !relFromSrc.startsWith("..") && !isAbsolute(relFromSrc)) {
-    rel = relFromSrc
-    baseDir = resolve(repoRoot, "src")
-  }
-
-  if (!rel || !baseDir) {
+  if (isTypesCondition) {
+    const srcFromDts = buildConfig.emittedDtsToSource.get(absTarget)
+    if (srcFromDts) return srcFromDts
     throw new Error(
-      `Export subpath "${subpath}" (${condition} -> "${target}") does not map under outDir (${buildConfig.outDir}) or rootDir (${buildConfig.rootDir}).`,
+      `Export subpath "${subpath}" (types -> "${target}") does not match any declaration file emitted by ${buildConfig.configPath}.`,
     )
   }
 
-  const normalizedRel = rel.split(sep).join("/")
-  const stripped = normalizedRel.replace(/(?:\.d\.mts|\.d\.cts|\.d\.ts|\.mjs|\.cjs|\.js|\.mts|\.cts|\.ts|\.tsx)$/, "")
-  if (stripped === normalizedRel) {
-    throw new Error(`Export subpath "${subpath}" (${condition} -> "${target}") has an unsupported target extension.`)
-  }
-
-  const candidates = normalizedRel.endsWith(".d.mts") || normalizedRel.endsWith(".mjs") || normalizedRel.endsWith(".mts")
-    ? [join(baseDir, `${stripped}.mts`), join(baseDir, `${stripped}.ts`)]
-    : normalizedRel.endsWith(".d.cts") || normalizedRel.endsWith(".cjs") || normalizedRel.endsWith(".cts")
-      ? [join(baseDir, `${stripped}.cts`), join(baseDir, `${stripped}.ts`)]
-      : [join(baseDir, `${stripped}.ts`), join(baseDir, `${stripped}.tsx`), join(baseDir, `${stripped}.mts`)]
-
-  const hit = candidates.find(candidate => existsSync(candidate))
-  if (!hit) {
-    throw new Error(
-      `Export subpath "${subpath}" (${condition} -> "${target}") could not be resolved to a TypeScript source file (checked: ${candidates.join(", ")}).`,
-    )
-  }
-
-  const resolvedPath = resolve(hit)
-  if (!buildConfig.fileSet.has(resolvedPath)) {
-    throw new Error(
-      `Export subpath "${subpath}" (${condition} -> "${target}") resolves to ${resolvedPath}, which is not included in ${buildConfig.configPath}.`,
-    )
-  }
-
-  return resolvedPath
+  const srcFromJs = buildConfig.emittedJsToSource.get(absTarget)
+  if (srcFromJs) return srcFromJs
+  throw new Error(
+    `Export subpath "${subpath}" (${condition} -> "${target}") does not match any runtime JavaScript file emitted by ${buildConfig.configPath}.`,
+  )
 }
 
 function resolveExportSubpaths(repoRoot, buildConfig) {
@@ -224,7 +271,13 @@ function resolveExportSubpaths(repoRoot, buildConfig) {
     const nonJsonTargets = targets.filter(t => !t.target.endsWith(".json"))
     if (nonJsonTargets.length === 0) continue
 
-    // Validate EVERY declared target (types, import, default, etc.) and require they resolve to the SAME build-included source file.
+    const runtimeTargets = nonJsonTargets.filter(t => t.condition !== "types")
+    if (runtimeTargets.length === 0 || !runtimeTargets.some(t => RUNTIME_EXPORT_CONDITIONS.has(t.condition))) {
+      throw new Error(
+        `Export subpath "${subpath}" is missing a runtime export condition (import/default/node/require); found only: ${nonJsonTargets.map(t => t.condition).join(", ")}.`,
+      )
+    }
+
     const resolvedByCondition = []
     for (const { condition, target } of nonJsonTargets) {
       const sourcePath = mapExportTargetToSource(repoRoot, subpath, condition, target, buildConfig)
@@ -240,7 +293,8 @@ function resolveExportSubpaths(repoRoot, buildConfig) {
       }
     }
 
-    resolved.push({ subpath, sourcePath: canonicalSource })
+    const conditions = [...new Set(resolvedByCondition.map(r => r.condition))].sort(asciiCompare)
+    resolved.push({ subpath, sourcePath: canonicalSource, conditions })
   }
 
   return resolved
@@ -312,6 +366,39 @@ function formatType(checker, type) {
   )
 }
 
+function extractTypeParametersFromSignature(checker, sig) {
+  const tps = sig.getTypeParameters() ?? []
+  if (tps.length === 0) return []
+  return tps.map(tp => {
+    const name = tp.symbol?.getName() ?? formatType(checker, tp)
+    const constraintType = checker.getBaseConstraintOfType(tp)
+    const defaultType = checker.getDefaultFromTypeParameter(tp)
+    return {
+      name,
+      constraint: constraintType ? formatType(checker, constraintType) : null,
+      default: defaultType ? formatType(checker, defaultType) : null,
+    }
+  })
+}
+
+function extractTypeParametersFromSymbol(checker, sym) {
+  const decls = sym.getDeclarations() ?? []
+  for (const decl of decls) {
+    if (
+      (ts.isInterfaceDeclaration(decl) || ts.isClassDeclaration(decl) || ts.isTypeAliasDeclaration(decl))
+      && decl.typeParameters
+      && decl.typeParameters.length > 0
+    ) {
+      return decl.typeParameters.map(tpDecl => ({
+        name: tpDecl.name.text,
+        constraint: tpDecl.constraint ? formatType(checker, checker.getTypeFromTypeNode(tpDecl.constraint)) : null,
+        default: tpDecl.default ? formatType(checker, checker.getTypeFromTypeNode(tpDecl.default)) : null,
+      }))
+    }
+  }
+  return []
+}
+
 function expandTupleRestParameter(checker, tupleType, outParams, state, seen = new Set()) {
   if (seen.has(tupleType)) {
     state.hasUnboundedRest = true
@@ -345,7 +432,6 @@ function expandTupleRestParameter(checker, tupleType, outParams, state, seen = n
       state.positionalCount++
       outParams.push({ optional: true, rest: false, type: elemType ? formatType(checker, elemType) : "unknown" })
     } else {
-      // Required element
       if (state.hasUnboundedRest) {
         state.trailingRequiredAfterRest++
       } else {
@@ -400,8 +486,9 @@ function extractCallSignature(checker, sig, anchorNode) {
   const returnType = sig.getReturnType()
   const rawMode = classifyAsyncMode(checker, returnType)
   const asyncMode = rawMode === "never" ? "sync" : rawMode
+  const typeParams = extractTypeParametersFromSignature(checker, sig)
 
-  return {
+  const record = {
     minArgs,
     maxArgs,
     isAsync: asyncMode === "async",
@@ -409,13 +496,18 @@ function extractCallSignature(checker, sig, anchorNode) {
     params,
     returnType: formatType(checker, returnType),
   }
+  if (typeParams.length > 0) record.typeParams = typeParams
+  return record
 }
 
 function signatureKey(sig, includeReturn = true) {
+  const tpKey = (sig.typeParams ?? [])
+    .map(tp => `${tp.name}${tp.constraint ? `<:${tp.constraint}` : ""}${tp.default ? `=${tp.default}` : ""}`)
+    .join(",")
   const paramsKey = (sig.params ?? []).map(p => `${p.rest ? "..." : ""}${p.optional ? "?" : ""}:${p.type}`).join(",")
   return includeReturn
-    ? `${sig.asyncMode}|${sig.minArgs}|${sig.maxArgs}|(${paramsKey})=>${sig.returnType}`
-    : `${sig.minArgs}|${sig.maxArgs}|(${paramsKey})`
+    ? `<${tpKey}>|${sig.asyncMode}|${sig.minArgs}|${sig.maxArgs}|(${paramsKey})=>${sig.returnType}`
+    : `<${tpKey}>|${sig.minArgs}|${sig.maxArgs}|(${paramsKey})`
 }
 
 function sortAndDedupeSignatures(signatures, includeReturn = true) {
@@ -450,7 +542,9 @@ function extractConstructSignaturesOfType(checker, type, anchorNode) {
   const sigs = checker.getSignaturesOfType(type, ts.SignatureKind.Construct)
   const mapped = sigs.map(sig => {
     const full = extractCallSignature(checker, sig, anchorNode)
-    return { minArgs: full.minArgs, maxArgs: full.maxArgs, params: full.params }
+    const rec = { minArgs: full.minArgs, maxArgs: full.maxArgs, params: full.params }
+    if (full.typeParams && full.typeParams.length > 0) rec.typeParams = full.typeParams
+    return rec
   })
   return sortAndDedupeSignatures(mapped, false)
 }
@@ -499,14 +593,15 @@ function extractObjectProperties(checker, type, anchorNode, options = {}) {
     const optional = Boolean(prop.flags & ts.SymbolFlags.Optional)
     const propAnchor = prop.valueDeclaration ?? prop.declarations?.[0] ?? anchorNode
     const propType = checker.getTypeOfSymbolAtLocation(prop, propAnchor)
+    const typeStr = formatType(checker, propType)
     const signatures = extractCallSignaturesOfType(checker, propType, propAnchor)
-    const desc = signatures.length > 0 ? { optional, signatures } : { optional }
+    const desc = signatures.length > 0 ? { optional, type: typeStr, signatures } : { optional, type: typeStr }
     entries.push([name, desc])
   }
 
   entries.sort(([a], [b]) => asciiCompare(a, b))
   for (const [name, desc] of entries) {
-    out[name] = desc
+    defineOwn(out, name, desc)
   }
   return out
 }
@@ -538,10 +633,7 @@ function extractLiteralMembers(checker, type) {
   return null
 }
 
-function extractUnionMembers(checker, type, visited = new Set()) {
-  if (!type || !type.isUnion() || visited.has(type)) return null
-  visited.add(type)
-
+function formatUnionConstituents(checker, types, visited = new Set()) {
   const members = new Set()
   let hasFalse = false
   let hasTrue = false
@@ -563,7 +655,7 @@ function extractUnionMembers(checker, type, visited = new Set()) {
     members.add(formatType(checker, constituent))
   }
 
-  for (const constituent of type.types) {
+  for (const constituent of types) {
     collect(constituent)
   }
 
@@ -577,54 +669,93 @@ function extractUnionMembers(checker, type, visited = new Set()) {
   return [...members].sort(asciiCompare)
 }
 
+function extractUnionMembers(checker, type, visited = new Set()) {
+  if (!type || !type.isUnion() || visited.has(type)) return null
+  visited.add(type)
+  return formatUnionConstituents(checker, type.types, visited)
+}
+
 function extractDiscriminatedUnion(checker, type, anchorNode) {
   if (!type.isUnion() || type.types.length < 2) return null
-  if (!type.types.every(t => Boolean(t.flags & ts.TypeFlags.Object) && !checker.isArrayType(t) && !checker.isTupleType(t))) {
-    return null
+
+  const objectBranches = []
+  const otherBranches = []
+  for (const branch of type.types) {
+    if (Boolean(branch.flags & ts.TypeFlags.Object) && !checker.isArrayType(branch) && !checker.isTupleType(branch)) {
+      const map = new Map()
+      for (const prop of checker.getPropertiesOfType(branch)) {
+        if (isNonPublicMember(prop)) continue
+        map.set(prop.getName(), prop)
+      }
+      objectBranches.push({ branch, map })
+    } else {
+      otherBranches.push(branch)
+    }
   }
 
-  const branchPropMaps = type.types.map(branch => {
-    const map = new Map()
-    for (const prop of checker.getPropertiesOfType(branch)) {
-      if (isNonPublicMember(prop)) continue
-      map.set(prop.getName(), prop)
-    }
-    return { branch, map }
-  })
+  if (objectBranches.length < 2) return null
 
-  const firstKeys = [...branchPropMaps[0].map.keys()].sort(asciiCompare)
-  const candidateKeys = firstKeys.filter(key => branchPropMaps.every(({ map }) => map.has(key)))
+  // Collect candidate property names that appear as required literals on at least 2 object branches.
+  const keyCounts = new Map()
+  for (const { map } of objectBranches) {
+    for (const [k, prop] of map.entries()) {
+      if (prop.flags & ts.SymbolFlags.Optional) continue
+      const propAnchor = prop.valueDeclaration ?? prop.declarations?.[0] ?? anchorNode
+      const propType = checker.getTypeOfSymbolAtLocation(prop, propAnchor)
+      if (!isLiteralConstituent(propType)) continue
+      keyCounts.set(k, (keyCounts.get(k) ?? 0) + 1)
+    }
+  }
+
+  const candidateKeys = [...keyCounts.entries()]
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => (b[1] - a[1]) || asciiCompare(a[0], b[0]))
+    .map(([k]) => k)
 
   for (const key of candidateKeys) {
-    const tags = []
-    let valid = true
-    for (const { map } of branchPropMaps) {
+    const tagged = []
+    const untagged = [...otherBranches]
+    const seenTags = new Set()
+    let duplicateTag = false
+
+    for (const { branch, map } of objectBranches) {
       const prop = map.get(key)
-      if (prop.flags & ts.SymbolFlags.Optional) {
-        valid = false
-        break
+      if (!prop || (prop.flags & ts.SymbolFlags.Optional)) {
+        untagged.push(branch)
+        continue
       }
       const propAnchor = prop.valueDeclaration ?? prop.declarations?.[0] ?? anchorNode
       const propType = checker.getTypeOfSymbolAtLocation(prop, propAnchor)
       if (!isLiteralConstituent(propType)) {
-        valid = false
+        untagged.push(branch)
+        continue
+      }
+      const tag = formatType(checker, propType)
+      if (seenTags.has(tag)) {
+        duplicateTag = true
         break
       }
-      tags.push(formatType(checker, propType))
+      seenTags.add(tag)
+      tagged.push([tag, branch])
     }
-    if (valid && new Set(tags).size === tags.length) {
+
+    if (!duplicateTag && tagged.length >= 2) {
+      tagged.sort(([a], [b]) => asciiCompare(a, b))
       const variants = {}
-      const pairs = tags.map((tag, idx) => [tag, branchPropMaps[idx].branch]).sort(([a], [b]) => asciiCompare(a, b))
-      for (const [tag, branch] of pairs) {
-        variants[tag] = {
+      for (const [tag, branch] of tagged) {
+        defineOwn(variants, tag, {
           properties: extractObjectProperties(checker, branch, anchorNode),
-        }
+        })
       }
-      return {
+      const result = {
         discriminant: key,
-        members: pairs.map(([tag]) => tag),
+        members: tagged.map(([tag]) => tag),
         variants,
       }
+      if (untagged.length > 0) {
+        result.extraMembers = formatUnionConstituents(checker, untagged)
+      }
+      return result
     }
   }
 
@@ -678,39 +809,45 @@ function extractConstObjectLiteralProperties(checker, objLiteral, declaredType, 
     if (ts.isSpreadAssignment(prop)) {
       const spreadType = checker.getTypeAtLocation(prop.expression)
       const spreadProps = extractObjectProperties(checker, spreadType, prop)
-      for (const [k, v] of Object.entries(spreadProps)) {
-        entries.set(k, v)
+      for (const k of Object.keys(spreadProps)) {
+        entries.set(k, spreadProps[k])
       }
       continue
     }
 
     const name = getObjectLiteralPropertyName(checker, prop.name)
-    if (!name) continue
+    if (name === null) continue
 
     const declaredProp = declaredType ? checker.getPropertyOfType(declaredType, name) : undefined
     let declaredSigs = []
+    let declaredPropTypeStr = null
     if (declaredProp) {
       const declAnchor = declaredProp.valueDeclaration ?? declaredProp.declarations?.[0] ?? anchorNode
       const declaredPropType = checker.getTypeOfSymbolAtLocation(declaredProp, declAnchor)
+      declaredPropTypeStr = formatType(checker, declaredPropType)
       declaredSigs = extractCallSignaturesOfType(checker, declaredPropType, declAnchor)
     }
 
     let implSigs = []
+    let implPropTypeStr = null
     if (ts.isMethodDeclaration(prop)) {
       const implSig = checker.getSignatureFromDeclaration(prop)
       if (implSig) implSigs = [extractCallSignature(checker, implSig, prop)]
+      implPropTypeStr = formatType(checker, checker.getTypeAtLocation(prop))
     } else if (ts.isPropertyAssignment(prop)) {
       const initType = checker.getTypeAtLocation(prop.initializer)
+      implPropTypeStr = formatType(checker, initType)
       implSigs = extractCallSignaturesOfType(checker, initType, prop.initializer)
     } else if (ts.isShorthandPropertyAssignment(prop)) {
       const initType = checker.getTypeAtLocation(prop.name)
+      implPropTypeStr = formatType(checker, initType)
       implSigs = extractCallSignaturesOfType(checker, initType, prop.name)
+    } else if (ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop)) {
+      implPropTypeStr = formatType(checker, checker.getTypeAtLocation(prop))
     }
 
     let finalSigs = []
     if (declaredSigs.length > 0 && implSigs.length > 0) {
-      // Preserve caller-visible parameter signature from the declared interface type (e.g. OneshotCliAdapter)
-      // while reflecting the actual runtime async/sync return behavior of the implementation.
       const implMode = implSigs[0].asyncMode
       const declMode = declaredSigs[0].asyncMode
       finalSigs = implMode === declMode
@@ -722,12 +859,18 @@ function extractConstObjectLiteralProperties(checker, objLiteral, declaredType, 
       finalSigs = declaredSigs
     }
 
-    entries.set(name, finalSigs.length > 0 ? { optional: false, signatures: finalSigs } : { optional: false })
+    const typeStr = declaredPropTypeStr ?? implPropTypeStr ?? "unknown"
+    entries.set(
+      name,
+      finalSigs.length > 0
+        ? { optional: false, type: typeStr, signatures: finalSigs }
+        : { optional: false, type: typeStr },
+    )
   }
 
   const out = {}
   for (const key of [...entries.keys()].sort(asciiCompare)) {
-    out[key] = entries.get(key)
+    defineOwn(out, key, entries.get(key))
   }
   return out
 }
@@ -753,7 +896,6 @@ function collectRuntimeExportNames(checker, sourceFile, seenFiles = new Set()) {
   const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
   if (!moduleSymbol) return runtimeNames
 
-  // 1. Collect explicit non-type-only local declarations and named/namespace exports declared in sourceFile.
   const explicitNonTypeOnly = new Set()
   const starValueModules = []
 
@@ -786,16 +928,13 @@ function collectRuntimeExportNames(checker, sourceFile, seenFiles = new Set()) {
     const targetHasValue = Boolean(targetSym.flags & ts.SymbolFlags.Value)
     if (!targetHasValue) continue
 
-    // Type-only alias declaration (covers `export type { x }`, `export { type x }`, `import type { x }; export { x }`).
     const typeOnlyDecl = typeof checker.getTypeOnlyAliasDeclaration === "function"
       ? checker.getTypeOnlyAliasDeclaration(rawSym)
       : undefined
     if (typeOnlyDecl) continue
 
-    // Check if declared directly in this source file (e.g. `export function foo`, `export const x`, `export class C`).
     const declaredInThisFile = (rawSym.declarations ?? []).some(d => d.getSourceFile() === sourceFile)
     if (declaredInThisFile) {
-      // If it's an ExportSpecifier/NamespaceExport, require it wasn't type-only.
       const isExportClauseDecl = (rawSym.declarations ?? []).every(
         d => ts.isExportSpecifier(d) || ts.isNamespaceExport(d),
       )
@@ -807,7 +946,6 @@ function collectRuntimeExportNames(checker, sourceFile, seenFiles = new Set()) {
     }
   }
 
-  // 2. Include runtime exports re-exported via non-type-only `export * from "..."`.
   for (const targetSf of starValueModules) {
     for (const name of collectRuntimeExportNames(checker, targetSf, seenFiles)) {
       runtimeNames.add(name)
@@ -817,7 +955,7 @@ function collectRuntimeExportNames(checker, sourceFile, seenFiles = new Set()) {
   return runtimeNames
 }
 
-function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportNames) {
+function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportNames, visitedNamespaces = new Set()) {
   const exportedName = rawSym.getName()
   let sym = rawSym
   if (sym.flags & ts.SymbolFlags.Alias) {
@@ -843,6 +981,7 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
     const ctorType = checker.getTypeOfSymbolAtLocation(sym, anchorNode)
     const instanceType = checker.getDeclaredTypeOfSymbol(sym)
     const constructors = extractConstructSignaturesOfType(checker, ctorType, anchorNode)
+    const typeParams = extractTypeParametersFromSymbol(checker, sym)
 
     const methods = {}
     const properties = {}
@@ -854,16 +993,17 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
       const optional = Boolean(prop.flags & ts.SymbolFlags.Optional)
       const propAnchor = prop.valueDeclaration ?? prop.declarations?.[0] ?? anchorNode
       const propType = checker.getTypeOfSymbolAtLocation(prop, propAnchor)
+      const typeStr = formatType(checker, propType)
       const signatures = extractCallSignaturesOfType(checker, propType, propAnchor)
       const isMethodDecl = (prop.getDeclarations() ?? []).some(d => ts.isMethodDeclaration(d) || ts.isMethodSignature(d))
-      instEntries.push({ name, optional, signatures, isMethod: isMethodDecl || signatures.length > 0 })
+      instEntries.push({ name, optional, type: typeStr, signatures, isMethod: isMethodDecl || signatures.length > 0 })
     }
     instEntries.sort((a, b) => asciiCompare(a.name, b.name))
     for (const item of instEntries) {
       if (item.isMethod && item.signatures.length > 0) {
-        methods[item.name] = { optional: item.optional, signatures: item.signatures }
+        defineOwn(methods, item.name, { optional: item.optional, type: item.type, signatures: item.signatures })
       } else {
-        properties[item.name] = { optional: item.optional }
+        defineOwn(properties, item.name, { optional: item.optional, type: item.type })
       }
     }
 
@@ -880,20 +1020,22 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
       const optional = Boolean(prop.flags & ts.SymbolFlags.Optional)
       const propAnchor = prop.valueDeclaration ?? prop.declarations?.[0] ?? anchorNode
       const propType = checker.getTypeOfSymbolAtLocation(prop, propAnchor)
+      const typeStr = formatType(checker, propType)
       const signatures = extractCallSignaturesOfType(checker, propType, propAnchor)
       const isMethodDecl = (prop.getDeclarations() ?? []).some(d => ts.isMethodDeclaration(d) || ts.isMethodSignature(d))
-      staticEntries.push({ name, optional, signatures, isMethod: isMethodDecl || signatures.length > 0 })
+      staticEntries.push({ name, optional, type: typeStr, signatures, isMethod: isMethodDecl || signatures.length > 0 })
     }
     staticEntries.sort((a, b) => asciiCompare(a.name, b.name))
     for (const item of staticEntries) {
       if (item.isMethod && item.signatures.length > 0) {
-        staticMethods[item.name] = { optional: item.optional, signatures: item.signatures }
+        defineOwn(staticMethods, item.name, { optional: item.optional, type: item.type, signatures: item.signatures })
       } else {
-        staticProperties[item.name] = { optional: item.optional }
+        defineOwn(staticProperties, item.name, { optional: item.optional, type: item.type })
       }
     }
 
     const record = { kind: "class", hasValue, constructors, methods, properties }
+    if (typeParams.length > 0) record.typeParams = typeParams
     if (Object.keys(staticMethods).length > 0) record.staticMethods = staticMethods
     if (Object.keys(staticProperties).length > 0) record.staticProperties = staticProperties
     return record
@@ -906,22 +1048,45 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
     return { kind: "function", hasValue, signatures }
   }
 
-  // 4. Namespace / Module value
+  // 4. Namespace / Module value (with cycle detection + recursive runtime-export analysis)
   if (
     (sym.flags & (ts.SymbolFlags.ValueModule | ts.SymbolFlags.NamespaceModule))
     && !(sym.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Interface | ts.SymbolFlags.TypeAlias))
   ) {
-    const members = {}
-    const nsExports = checker.getExportsOfModule(sym)
-    const nsRuntime = new Set()
+    if (visitedNamespaces.has(sym)) {
+      return { kind: "namespace", hasValue, cycle: true }
+    }
+    const nextVisited = new Set(visitedNamespaces)
+    nextVisited.add(sym)
+
+    const targetSf = sym.valueDeclaration && ts.isSourceFile(sym.valueDeclaration)
+      ? sym.valueDeclaration
+      : sym.declarations?.find(ts.isSourceFile)
+
+    let nsRuntime = new Set()
     if (hasValue) {
-      for (const child of nsExports) {
-        const target = (child.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(child) : child
-        if (target.flags & ts.SymbolFlags.Value) nsRuntime.add(child.getName())
+      if (targetSf) {
+        nsRuntime = collectRuntimeExportNames(checker, targetSf)
+      } else {
+        for (const child of checker.getExportsOfModule(sym)) {
+          const typeOnlyDecl = typeof checker.getTypeOnlyAliasDeclaration === "function"
+            ? checker.getTypeOnlyAliasDeclaration(child)
+            : undefined
+          if (typeOnlyDecl) continue
+          const childTarget = (child.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(child) : child
+          if (childTarget.flags & ts.SymbolFlags.Value) nsRuntime.add(child.getName())
+        }
       }
     }
+
+    const members = {}
+    const nsExports = checker.getExportsOfModule(sym)
     for (const child of [...nsExports].sort((a, b) => asciiCompare(a.getName(), b.getName()))) {
-      members[child.getName()] = extractTsSymbol(program, checker, child, sourceFile, nsRuntime)
+      defineOwn(
+        members,
+        child.getName(),
+        extractTsSymbol(program, checker, child, targetSf ?? sourceFile, nsRuntime, nextVisited),
+      )
     }
     return { kind: "namespace", hasValue, members }
   }
@@ -939,7 +1104,6 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
       return { kind: "variable", hasValue, properties }
     }
 
-    // Callable const export (e.g. `export const fn = (x: string) => ...`)
     const callSigs = extractCallSignaturesOfType(checker, varType, anchorNode)
     if (callSigs.length > 0) {
       const ownProps = extractObjectProperties(checker, varType, anchorNode, { excludeDefaultLibrary: true, program })
@@ -949,7 +1113,6 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
       return { kind: "variable", hasValue, signatures: callSigs, properties: ownProps }
     }
 
-    // Literal tuple constant (e.g. `export const executionModes = ["oneshot", "session", "auto"] as const`)
     if (checker.isTupleType(varType)) {
       const typeArgs = checker.getTypeArguments(/** @type {ts.TypeReference} */ (varType))
       if (typeArgs.length > 0 && typeArgs.every(isLiteralConstituent)) {
@@ -977,7 +1140,9 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
     const ifaceType = checker.getDeclaredTypeOfSymbol(sym)
     const properties = extractObjectProperties(checker, ifaceType, anchorNode)
     const callSigs = extractCallSignaturesOfType(checker, ifaceType, anchorNode)
+    const typeParams = extractTypeParametersFromSymbol(checker, sym)
     const record = { kind: "interface", hasValue: false, properties }
+    if (typeParams.length > 0) record.typeParams = typeParams
     if (callSigs.length > 0) record.signatures = callSigs
     return record
   }
@@ -985,64 +1150,62 @@ function extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportName
   // 7. Type Alias
   if (sym.flags & ts.SymbolFlags.TypeAlias) {
     const aliasType = checker.getDeclaredTypeOfSymbol(sym)
+    const typeParams = extractTypeParametersFromSymbol(checker, sym)
+    const withTypeParams = record => (typeParams.length > 0 ? { ...record, typeParams } : record)
 
     const literalMembers = extractLiteralMembers(checker, aliasType)
     if (literalMembers) {
-      return { kind: "type", hasValue: false, members: literalMembers }
+      return withTypeParams({ kind: "type", hasValue: false, members: literalMembers })
     }
 
     const discUnion = extractDiscriminatedUnion(checker, aliasType, anchorNode)
     if (discUnion) {
-      return {
+      const rec = {
         kind: "type",
         hasValue: false,
         discriminant: discUnion.discriminant,
         members: discUnion.members,
         variants: discUnion.variants,
       }
+      if (discUnion.extraMembers && discUnion.extraMembers.length > 0) {
+        rec.extraMembers = discUnion.extraMembers
+      }
+      return withTypeParams(rec)
     }
 
     const callSigs = extractCallSignaturesOfType(checker, aliasType, anchorNode)
     if (callSigs.length > 0 && !aliasType.isUnion()) {
       const ownProps = extractObjectProperties(checker, aliasType, anchorNode, { excludeDefaultLibrary: true, program })
-      const record = { kind: "type", hasValue: false, signatures: callSigs }
-      if (Object.keys(ownProps).length > 0) record.properties = ownProps
-      return record
+      return withTypeParams({ kind: "type", hasValue: false, signatures: callSigs, properties: ownProps })
     }
 
     if (aliasType.isUnion()) {
       const unionMembers = extractUnionMembers(checker, aliasType)
       if (unionMembers && unionMembers.length > 0) {
-        return { kind: "type", hasValue: false, unionMembers }
+        return withTypeParams({ kind: "type", hasValue: false, unionMembers })
       }
     }
 
     if (!aliasType.isUnion() && isPlainObjectType(checker, aliasType)) {
       const properties = extractObjectProperties(checker, aliasType, anchorNode)
-      if (Object.keys(properties).length > 0) {
-        return { kind: "type", hasValue: false, properties }
-      }
+      return withTypeParams({ kind: "type", hasValue: false, properties })
     }
 
-    return {
+    return withTypeParams({
       kind: "type",
       hasValue: false,
       type: formatType(checker, aliasType),
-    }
+    })
   }
 
   return { kind: "variable", hasValue }
 }
 
-/**
- * Extract the public TypeScript API surface across all ESM subpaths declared in package.json exports.
- * @param {string} repoRoot
- */
-export function extractTsApiSurface(repoRoot = DEFAULT_REPO_ROOT) {
+function extractTsApiSurfaceDetailed(repoRoot = DEFAULT_REPO_ROOT) {
   const root = resolve(repoRoot)
   const buildConfig = loadTsBuildConfig(root)
   const subpaths = resolveExportSubpaths(root, buildConfig)
-  if (subpaths.length === 0) return {}
+  if (subpaths.length === 0) return { typescript: {}, typescriptConditions: {} }
 
   const program = ts.createProgram({
     rootNames: buildConfig.fileNames,
@@ -1050,27 +1213,45 @@ export function extractTsApiSurface(repoRoot = DEFAULT_REPO_ROOT) {
   })
   const checker = program.getTypeChecker()
   const surface = {}
+  const conditions = {}
 
-  for (const { subpath, sourcePath } of subpaths) {
+  for (const { subpath, sourcePath, conditions: subpathConditions } of subpaths) {
     const sourceFile = program.getSourceFile(sourcePath)
     if (!sourceFile) {
       throw new Error(`TypeScript program did not load source file for export subpath "${subpath}": ${sourcePath}`)
     }
     const moduleSymbol = checker.getSymbolAtLocation(sourceFile)
     const runtimeExportNames = collectRuntimeExportNames(checker, sourceFile)
+    const visited = moduleSymbol ? new Set([moduleSymbol]) : new Set()
     const exportsMap = {}
     if (moduleSymbol) {
       const exported = [...checker.getExportsOfModule(moduleSymbol)].sort((a, b) =>
         asciiCompare(a.getName(), b.getName()),
       )
       for (const rawSym of exported) {
-        exportsMap[rawSym.getName()] = extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportNames)
+        defineOwn(
+          exportsMap,
+          rawSym.getName(),
+          extractTsSymbol(program, checker, rawSym, sourceFile, runtimeExportNames, visited),
+        )
       }
     }
-    surface[subpath] = exportsMap
+    defineOwn(surface, subpath, exportsMap)
+    defineOwn(conditions, subpath, subpathConditions)
   }
 
-  return canonicalize(surface)
+  return {
+    typescript: canonicalize(surface),
+    typescriptConditions: canonicalize(conditions),
+  }
+}
+
+/**
+ * Extract the public TypeScript API surface across all ESM subpaths declared in package.json exports.
+ * @param {string} repoRoot
+ */
+export function extractTsApiSurface(repoRoot = DEFAULT_REPO_ROOT) {
+  return extractTsApiSurfaceDetailed(repoRoot).typescript
 }
 
 const PYTHON_AST_EXTRACTOR = String.raw`
@@ -1078,6 +1259,12 @@ import ast
 import json
 import sys
 from pathlib import Path
+
+KNOWN_STDLIB_BASES = {
+    "object", "Exception", "BaseException", "ValueError", "TypeError", "RuntimeError",
+    "KeyError", "LookupError", "OSError", "TypedDict", "Generic", "Protocol", "ABC",
+    "Enum", "IntEnum", "StrEnum", "NamedTuple",
+}
 
 
 def parse_all_strings(expr, module_name):
@@ -1223,36 +1410,6 @@ def extract_function_sig(node, is_method=False):
     }
 
 
-def is_typed_dict_class(node, local_classes, seen=None):
-    seen = seen or set()
-    if node.name in seen:
-        return False
-    seen.add(node.name)
-    for base in node.bases:
-        if isinstance(base, ast.Name):
-            if base.id == "TypedDict":
-                return True
-            if base.id in local_classes and is_typed_dict_class(local_classes[base.id], local_classes, seen):
-                return True
-        elif isinstance(base, ast.Attribute) and base.attr == "TypedDict":
-            return True
-    return False
-
-
-def is_dataclass_class(node, local_classes, seen=None):
-    seen = seen or set()
-    if node.name in seen:
-        return False
-    seen.add(node.name)
-    if "dataclass" in decorator_names(node.decorator_list):
-        return True
-    for base in node.bases:
-        if isinstance(base, ast.Name) and base.id in local_classes:
-            if is_dataclass_class(local_classes[base.id], local_classes, seen):
-                return True
-    return False
-
-
 def is_typed_dict_total_false(node):
     for kw in node.keywords:
         if kw.arg == "total" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
@@ -1351,81 +1508,21 @@ def apply_partial_to_sig(target_record, call_node):
     }
 
 
-def collect_class_members(node, local_classes, seen=None):
-    seen = seen or set()
-    if node.name in seen:
-        return {}, set(), None
-    seen.add(node.name)
-    fields = {}
-    properties = set()
-    init_node = None
-
-    for base in node.bases:
-        if isinstance(base, ast.Name) and base.id in local_classes:
-            b_fields, b_props, b_init = collect_class_members(local_classes[base.id], local_classes, seen)
-            fields.update(b_fields)
-            properties.update(b_props)
-            if b_init is not None:
-                init_node = b_init
-
-    typed_dict = is_typed_dict_class(node, local_classes)
-    dataclass_flag = is_dataclass_class(node, local_classes)
-    total_false = is_typed_dict_total_false(node)
-    for stmt in node.body:
-        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
-            name = stmt.target.id
-            if name.startswith("_"):
-                continue
-            if dataclass_flag and is_classvar_annotation(stmt.annotation):
-                continue
-            if typed_dict:
-                optional = typed_dict_field_optional(stmt.annotation, total_false)
-            elif dataclass_flag:
-                optional = is_dataclass_field_optional(stmt.value)
-            else:
-                optional = stmt.value is not None
-            fields[name] = {"optional": optional}
-        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if stmt.name == "__init__":
-                init_node = stmt
-                continue
-            if stmt.name.startswith("_"):
-                continue
-            if is_property_accessor(stmt.decorator_list) == "getter":
-                properties.add(stmt.name)
-
-    return fields, properties, init_node
-
-
-def extract_class_record(node, local_classes):
-    methods = {}
-    for stmt in node.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if stmt.name.startswith("_"):
-                continue
-            if is_property_accessor(stmt.decorator_list) is not None:
-                continue
-            methods[stmt.name] = extract_function_sig(stmt, is_method=True)
-
-    fields, properties, init_node = collect_class_members(node, local_classes)
-    typed_dict = is_typed_dict_class(node, local_classes)
-    dataclass_flag = is_dataclass_class(node, local_classes)
-
-    record = {
-        "kind": "class",
-        "methods": {k: methods[k] for k in sorted(methods)},
-    }
-    if typed_dict:
-        record["isTypedDict"] = True
-    if dataclass_flag:
-        record["isDataclass"] = True
-    if init_node is not None:
-        record["constructor"] = extract_function_sig(init_node, is_method=True)
-    if fields:
-        record["fields"] = {k: fields[k] for k in sorted(fields)}
-    if properties:
-        record["properties"] = sorted(properties)
-    return record
+def scan_nested_all_mutations(node, module_name):
+    """Fail closed on any conditional or nested assignment/mutation targeting __all__ outside def/class scopes."""
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(cur, ast.Name) and cur.id == "__all__" and isinstance(cur.ctx, (ast.Store, ast.Del)):
+            raise RuntimeError(f"{module_name}: unsupported conditional or nested mutation of __all__")
+        if isinstance(cur, ast.Subscript) and isinstance(cur.value, ast.Name) and cur.value.id == "__all__" and isinstance(cur.ctx, (ast.Store, ast.Del)):
+            raise RuntimeError(f"{module_name}: unsupported conditional or nested subscript mutation of __all__")
+        if isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute) and isinstance(cur.func.value, ast.Name) and cur.func.value.id == "__all__":
+            raise RuntimeError(f"{module_name}: unsupported conditional or nested call __all__.{cur.func.attr}()")
+        for child in ast.iter_child_nodes(cur):
+            stack.append(child)
 
 
 def parse_module_index(path, module_name):
@@ -1456,6 +1553,7 @@ def parse_module_index(path, module_name):
                         defs[target.id] = ("variable", node.value)
                 elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name) and target.value.id == "__all__":
                     raise RuntimeError(f"{module_name}: unsupported dynamic subscript assignment to __all__")
+            scan_nested_all_mutations(node.value, module_name)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             if node.target.id == "__all__":
                 if node.value is None:
@@ -1463,6 +1561,8 @@ def parse_module_index(path, module_name):
                 all_names = parse_all_strings(node.value, module_name)
             else:
                 defs[node.target.id] = ("variable", node.value)
+            if node.value is not None:
+                scan_nested_all_mutations(node.value, module_name)
         elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
             if not isinstance(node.op, ast.Add):
                 raise RuntimeError(f"{module_name}: unsupported augmented assignment on __all__")
@@ -1521,6 +1621,9 @@ def parse_module_index(path, module_name):
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 ext_imports.add(alias.asname or alias.name.split(".")[0])
+        else:
+            # Inspect control-flow blocks (if/for/while/try/with/match) or expressions for nested __all__ mutations.
+            scan_nested_all_mutations(node, module_name)
 
     return {
         "path": path,
@@ -1575,6 +1678,174 @@ def main():
             module_cache[mod_name] = parse_module_index(path, mod_name)
         return module_cache[mod_name]
 
+    def resolve_class_ref(mod_name, path, name, seen=None):
+        """Resolve a base class name to (target_mod, target_path, ast.ClassDef) or special tag ('typed_dict'|'known'|'unknown')."""
+        seen = set() if seen is None else set(seen)
+        key = (mod_name, name)
+        if key in seen:
+            return ("cycle", None, None)
+        seen.add(key)
+
+        idx = load_module(mod_name, path)
+        if name in idx["local_classes"]:
+            return ("class", (mod_name, path), idx["local_classes"][name])
+        if name in idx["rel_imports"]:
+            level, target_mod, imported_name = idx["rel_imports"][name]
+            t_mod, t_path = resolve_relative_module(pkg_root, mod_name, idx["is_pkg"], level, target_mod)
+            if t_mod and t_path:
+                return resolve_class_ref(t_mod, t_path, imported_name, seen)
+        if name == "TypedDict":
+            return ("typed_dict", None, None)
+        if name in KNOWN_STDLIB_BASES:
+            return ("known", None, None)
+        return ("unknown", None, None)
+
+    def extract_base_name(base_expr):
+        if isinstance(base_expr, ast.Name):
+            return base_expr.id
+        if isinstance(base_expr, ast.Attribute):
+            return base_expr.attr
+        if isinstance(base_expr, ast.Subscript):
+            return extract_base_name(base_expr.value)
+        return None
+
+    def compute_c3_mro(mod_name, path, cls_node, resolving=None):
+        """Compute Python C3 linearization MRO of local/same-package classes; returns (mro_entries, is_typed_dict, is_dataclass, unknown_before_init)."""
+        cls_key = (mod_name, cls_node.name)
+        resolving = set() if resolving is None else set(resolving)
+        if cls_key in resolving:
+            raise RuntimeError(f"{mod_name}.{cls_node.name}: cyclic class inheritance")
+        next_resolving = resolving | {cls_key}
+
+        is_td = False
+        is_dc = "dataclass" in decorator_names(cls_node.decorator_list)
+        direct_resolved = []
+        base_mros = []
+        has_unknown_base = False
+
+        for base_expr in cls_node.bases:
+            bname = extract_base_name(base_expr)
+            if bname is None:
+                has_unknown_base = True
+                continue
+            kind, target_loc, target_node = resolve_class_ref(mod_name, path, bname)
+            if kind == "typed_dict":
+                is_td = True
+            elif kind == "known":
+                continue
+            elif kind == "class":
+                t_mod, t_path = target_loc
+                b_mro, b_td, b_dc, b_unk = compute_c3_mro(t_mod, t_path, target_node, next_resolving)
+                if b_td:
+                    is_td = True
+                if b_dc:
+                    is_dc = True
+                if b_unk:
+                    has_unknown_base = True
+                t_key = (t_mod, target_node.name)
+                direct_resolved.append((t_key, t_mod, t_path, target_node))
+                base_mros.append(b_mro)
+            elif kind == "cycle":
+                raise RuntimeError(f"{mod_name}.{cls_node.name}: cyclic class inheritance via '{bname}'")
+            else:
+                has_unknown_base = True
+
+        self_entry = (cls_key, mod_name, path, cls_node)
+        seqs = [list(m) for m in base_mros] + [list(direct_resolved)]
+        mro = [self_entry]
+        while True:
+            seqs = [s for s in seqs if s]
+            if not seqs:
+                break
+            candidate = None
+            for seq in seqs:
+                head = seq[0]
+                head_key = head[0]
+                if all(all(item[0] != head_key for item in s[1:]) for s in seqs):
+                    candidate = head
+                    break
+            if candidate is None:
+                raise RuntimeError(f"{mod_name}.{cls_node.name}: inconsistent Python C3 MRO")
+            mro.append(candidate)
+            cand_key = candidate[0]
+            for seq in seqs:
+                if seq[0][0] == cand_key:
+                    seq.pop(0)
+
+        return mro, is_td, is_dc, has_unknown_base
+
+    def extract_class_record(mod_name, path, cls_node):
+        mro, is_td, is_dc, has_unknown_base = compute_c3_mro(mod_name, path, cls_node)
+
+        # Resolve __init__ using exact C3 MRO order (FIRST class in MRO defining __init__ wins!).
+        init_node = None
+        for _, _, _, m_node in mro:
+            for stmt in m_node.body:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__":
+                    init_node = stmt
+                    break
+            if init_node is not None:
+                break
+
+        # If class inherits from an unknown external base and does NOT define __init__ itself, fail closed if multiple inheritance makes MRO ambiguous.
+        own_has_init = any(
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__"
+            for stmt in cls_node.body
+        )
+        if has_unknown_base and not own_has_init and len(cls_node.bases) > 1:
+            raise RuntimeError(f"{mod_name}.{cls_node.name}: cannot statically determine __init__ MRO across unknown external base class")
+
+        # Own public methods
+        methods = {}
+        for stmt in cls_node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if stmt.name.startswith("_"):
+                    continue
+                if is_property_accessor(stmt.decorator_list) is not None:
+                    continue
+                methods[stmt.name] = extract_function_sig(stmt, is_method=True)
+
+        # Fields and properties merged from least-derived to most-derived along reversed C3 MRO.
+        fields = {}
+        properties = set()
+        for _, _, _, m_node in reversed(mro):
+            total_false = is_typed_dict_total_false(m_node)
+            for stmt in m_node.body:
+                if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                    name = stmt.target.id
+                    if name.startswith("_"):
+                        continue
+                    if is_dc and is_classvar_annotation(stmt.annotation):
+                        continue
+                    if is_td:
+                        optional = typed_dict_field_optional(stmt.annotation, total_false)
+                    elif is_dc:
+                        optional = is_dataclass_field_optional(stmt.value)
+                    else:
+                        optional = stmt.value is not None
+                    fields[name] = {"optional": optional}
+                elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if stmt.name.startswith("_"):
+                        continue
+                    if is_property_accessor(stmt.decorator_list) == "getter":
+                        properties.add(stmt.name)
+
+        record = {
+            "kind": "class",
+            "methods": {k: methods[k] for k in sorted(methods)},
+        }
+        if is_td:
+            record["isTypedDict"] = True
+        if is_dc:
+            record["isDataclass"] = True
+        if init_node is not None:
+            record["constructor"] = extract_function_sig(init_node, is_method=True)
+        if fields:
+            record["fields"] = {k: fields[k] for k in sorted(fields)}
+        if properties:
+            record["properties"] = sorted(properties)
+        return record
+
     def resolve_symbol(mod_name, path, sym_name, visited=None):
         visited = set() if visited is None else set(visited)
         key = (mod_name, sym_name)
@@ -1589,7 +1860,7 @@ def main():
                 sig = extract_function_sig(node, is_method=False)
                 return {"kind": kind, **sig}
             if kind == "class":
-                return extract_class_record(node, idx["local_classes"])
+                return extract_class_record(mod_name, path, node)
             if node is not None:
                 if isinstance(node, ast.Lambda):
                     sig = extract_function_sig(node, is_method=False)
@@ -1704,15 +1975,40 @@ export function extractPythonApiSurface(repoRoot = DEFAULT_REPO_ROOT) {
  */
 export function extractApiSurface(repoRoot = DEFAULT_REPO_ROOT) {
   const root = resolve(repoRoot)
+  const { typescript, typescriptConditions } = extractTsApiSurfaceDetailed(root)
   return canonicalize({
     schemaVersion: SCHEMA_VERSION,
-    typescript: extractTsApiSurface(root),
+    typescript,
+    typescriptConditions,
     python: extractPythonApiSurface(root),
   })
 }
 
+function expectedTsArityFromParams(params) {
+  let hasRest = false
+  let fixedBeforeRest = 0
+  let minBeforeRest = 0
+  let requiredAfterRest = 0
+  for (const p of params) {
+    if (p.rest) {
+      hasRest = true
+      continue
+    }
+    if (!hasRest) {
+      fixedBeforeRest++
+      if (!p.optional) minBeforeRest = fixedBeforeRest
+    } else if (!p.optional) {
+      requiredAfterRest++
+    }
+  }
+  return {
+    minArgs: minBeforeRest + requiredAfterRest,
+    maxArgs: hasRest ? null : fixedBeforeRest,
+  }
+}
+
 /**
- * Strictly validate an ApiSurface payload (fail closed on `{}` or malformed baselines).
+ * Strictly validate an ApiSurface payload (fail closed on `{}`, incomplete nested signatures, or malformed baselines).
  * @returns {string[]} list of schema validation errors (empty when valid)
  */
 export function validateApiSurface(surface, label = "baseline") {
@@ -1729,7 +2025,44 @@ export function validateApiSurface(surface, label = "baseline") {
   if (!isPlainObject(surface.python)) {
     errors.push(`${label}: missing or invalid "python" object section`)
   }
+  if (!isPlainObject(surface.typescriptConditions)) {
+    errors.push(`${label}: missing or invalid "typescriptConditions" object section`)
+  }
   if (errors.length > 0) return errors
+
+  const tsSubpaths = Object.keys(surface.typescript)
+  for (const subpath of tsSubpaths) {
+    if (!Object.hasOwn(surface.typescriptConditions, subpath)) {
+      errors.push(`${label}.typescriptConditions["${subpath}"]: missing condition list for TS subpath`)
+    }
+  }
+  for (const [subpath, conds] of Object.entries(surface.typescriptConditions)) {
+    if (!Object.hasOwn(surface.typescript, subpath)) {
+      errors.push(`${label}.typescriptConditions["${subpath}"]: extra entry not present in typescript`)
+    }
+    if (!Array.isArray(conds) || conds.length === 0 || !conds.every(c => typeof c === "string" && c.length > 0)) {
+      errors.push(`${label}.typescriptConditions["${subpath}"]: expected non-empty string[]`)
+    }
+  }
+
+  function validateTypeParams(path, tps) {
+    if (!Array.isArray(tps)) {
+      errors.push(`${path}: expected typeParams array`)
+      return
+    }
+    for (let i = 0; i < tps.length; i++) {
+      const tp = tps[i]
+      if (
+        !isPlainObject(tp)
+        || typeof tp.name !== "string"
+        || tp.name.trim().length === 0
+        || (tp.constraint !== null && typeof tp.constraint !== "string")
+        || (tp.default !== null && typeof tp.default !== "string")
+      ) {
+        errors.push(`${path}[${i}]: expected { name: string, constraint: string|null, default: string|null }`)
+      }
+    }
+  }
 
   function validateTsSig(path, sig, requireReturn) {
     if (!isPlainObject(sig)) {
@@ -1742,25 +2075,57 @@ export function validateApiSurface(surface, label = "baseline") {
     if (sig.maxArgs !== null && (!Number.isInteger(sig.maxArgs) || sig.maxArgs < 0)) {
       errors.push(`${path}.maxArgs: expected non-negative integer or null`)
     }
-    if (requireReturn) {
-      const mode = sig.asyncMode ?? (sig.isAsync ? "async" : "sync")
-      if (!VALID_ASYNC_MODES.has(mode)) {
-        errors.push(`${path}.asyncMode: invalid value ${JSON.stringify(sig.asyncMode)}`)
+    if (Number.isInteger(sig.minArgs) && Number.isInteger(sig.maxArgs) && sig.minArgs > sig.maxArgs) {
+      errors.push(`${path}: minArgs (${sig.minArgs}) cannot exceed maxArgs (${sig.maxArgs})`)
+    }
+    if (!Array.isArray(sig.params)) {
+      errors.push(`${path}.params: required array`)
+    } else {
+      let restCount = 0
+      let paramsValid = true
+      for (let i = 0; i < sig.params.length; i++) {
+        const p = sig.params[i]
+        if (
+          !isPlainObject(p)
+          || typeof p.optional !== "boolean"
+          || typeof p.rest !== "boolean"
+          || typeof p.type !== "string"
+          || p.type.trim().length === 0
+          || (p.rest && p.optional)
+        ) {
+          errors.push(`${path}.params[${i}]: expected { optional: boolean, rest: boolean, type: non-empty string }`)
+          paramsValid = false
+        } else if (p.rest) {
+          restCount++
+        }
       }
-      if (sig.returnType !== undefined && typeof sig.returnType !== "string") {
-        errors.push(`${path}.returnType: expected string`)
+      if (restCount > 1) {
+        errors.push(`${path}.params: cannot contain multiple rest parameters`)
+        paramsValid = false
+      }
+      if (paramsValid && Number.isInteger(sig.minArgs) && (sig.maxArgs === null || Number.isInteger(sig.maxArgs))) {
+        const expected = expectedTsArityFromParams(sig.params)
+        if (sig.minArgs !== expected.minArgs || sig.maxArgs !== expected.maxArgs) {
+          errors.push(
+            `${path}: arity (${sig.minArgs}..${sig.maxArgs}) inconsistent with params (${expected.minArgs}..${expected.maxArgs})`,
+          )
+        }
       }
     }
-    if (sig.params !== undefined) {
-      if (!Array.isArray(sig.params)) {
-        errors.push(`${path}.params: expected array`)
-      } else {
-        for (let i = 0; i < sig.params.length; i++) {
-          const p = sig.params[i]
-          if (!isPlainObject(p) || typeof p.optional !== "boolean" || typeof p.rest !== "boolean" || typeof p.type !== "string") {
-            errors.push(`${path}.params[${i}]: expected { optional: boolean, rest: boolean, type: string }`)
-          }
-        }
+    if (Object.hasOwn(sig, "typeParams")) {
+      validateTypeParams(`${path}.typeParams`, sig.typeParams)
+    }
+    if (requireReturn) {
+      if (!VALID_ASYNC_MODES.has(sig.asyncMode)) {
+        errors.push(`${path}.asyncMode: required one of "sync" | "async" | "mixed", got ${JSON.stringify(sig.asyncMode)}`)
+      }
+      if (typeof sig.isAsync !== "boolean") {
+        errors.push(`${path}.isAsync: required boolean, got ${JSON.stringify(sig.isAsync)}`)
+      } else if (VALID_ASYNC_MODES.has(sig.asyncMode) && sig.isAsync !== (sig.asyncMode === "async")) {
+        errors.push(`${path}.isAsync: inconsistent with asyncMode "${sig.asyncMode}"`)
+      }
+      if (typeof sig.returnType !== "string" || sig.returnType.trim().length === 0) {
+        errors.push(`${path}.returnType: required non-empty string`)
       }
     }
   }
@@ -1770,14 +2135,18 @@ export function validateApiSurface(surface, label = "baseline") {
       errors.push(`${path}: expected properties object`)
       return
     }
-    for (const [propName, desc] of Object.entries(props)) {
+    for (const propName of Object.keys(props)) {
+      const desc = props[propName]
       if (!isPlainObject(desc) || typeof desc.optional !== "boolean") {
         errors.push(`${path}.${propName}: expected property descriptor with boolean optional`)
         continue
       }
-      if (desc.signatures !== undefined) {
-        if (!Array.isArray(desc.signatures)) {
-          errors.push(`${path}.${propName}.signatures: expected array`)
+      if (typeof desc.type !== "string" || desc.type.trim().length === 0) {
+        errors.push(`${path}.${propName}.type: required non-empty string`)
+      }
+      if (Object.hasOwn(desc, "signatures")) {
+        if (!Array.isArray(desc.signatures) || desc.signatures.length === 0) {
+          errors.push(`${path}.${propName}.signatures: expected non-empty array`)
         } else {
           desc.signatures.forEach((s, idx) => validateTsSig(`${path}.${propName}.signatures[${idx}]`, s, true))
         }
@@ -1797,8 +2166,11 @@ export function validateApiSurface(surface, label = "baseline") {
     if (typeof rec.hasValue !== "boolean") {
       errors.push(`${path}.hasValue: expected boolean`)
     }
-    if (rec.kind === "function" && !Array.isArray(rec.signatures)) {
-      errors.push(`${path}.signatures: expected array for function symbol`)
+    if (Object.hasOwn(rec, "typeParams")) {
+      validateTypeParams(`${path}.typeParams`, rec.typeParams)
+    }
+    if (rec.kind === "function" && (!Array.isArray(rec.signatures) || rec.signatures.length === 0)) {
+      errors.push(`${path}.signatures: expected non-empty array for function symbol`)
     }
     if (rec.kind === "enum" && !Array.isArray(rec.members)) {
       errors.push(`${path}.members: expected string[] for enum symbol`)
@@ -1811,36 +2183,61 @@ export function validateApiSurface(surface, label = "baseline") {
     if (rec.kind === "interface" && !isPlainObject(rec.properties)) {
       errors.push(`${path}.properties: expected object for interface symbol`)
     }
-    if (rec.kind === "namespace" && !isPlainObject(rec.members)) {
-      errors.push(`${path}.members: expected object for namespace symbol`)
+    if (rec.kind === "namespace") {
+      if (rec.cycle !== true && !isPlainObject(rec.members)) {
+        errors.push(`${path}.members: expected object (or cycle: true) for namespace symbol`)
+      }
     }
-    if (rec.signatures !== undefined) {
+    if (rec.kind === "type") {
+      const hasPayload = Object.hasOwn(rec, "members")
+        || Object.hasOwn(rec, "unionMembers")
+        || Object.hasOwn(rec, "properties")
+        || Object.hasOwn(rec, "signatures")
+        || (typeof rec.type === "string" && rec.type.trim().length > 0)
+      if (!hasPayload) {
+        errors.push(`${path}: type symbol must define members, unionMembers, properties, signatures, or type`)
+      }
+    }
+    if (rec.kind === "variable") {
+      const hasPayload = Object.hasOwn(rec, "properties")
+        || Object.hasOwn(rec, "signatures")
+        || Object.hasOwn(rec, "members")
+        || (typeof rec.type === "string" && rec.type.trim().length > 0)
+      if (!hasPayload) {
+        errors.push(`${path}: variable symbol must define properties, signatures, members, or type`)
+      }
+    }
+    if (Object.hasOwn(rec, "signatures")) {
       if (!Array.isArray(rec.signatures)) errors.push(`${path}.signatures: expected array`)
       else rec.signatures.forEach((s, idx) => validateTsSig(`${path}.signatures[${idx}]`, s, true))
     }
-    if (rec.constructors !== undefined) {
+    if (Object.hasOwn(rec, "constructors")) {
       if (!Array.isArray(rec.constructors)) errors.push(`${path}.constructors: expected array`)
       else rec.constructors.forEach((s, idx) => validateTsSig(`${path}.constructors[${idx}]`, s, false))
     }
-    if (rec.properties !== undefined) validateTsPropMap(`${path}.properties`, rec.properties)
-    if (rec.methods !== undefined) validateTsPropMap(`${path}.methods`, rec.methods)
-    if (rec.staticProperties !== undefined) validateTsPropMap(`${path}.staticProperties`, rec.staticProperties)
-    if (rec.staticMethods !== undefined) validateTsPropMap(`${path}.staticMethods`, rec.staticMethods)
-    if (rec.kind === "namespace" && rec.members !== undefined) {
+    if (Object.hasOwn(rec, "properties")) validateTsPropMap(`${path}.properties`, rec.properties)
+    if (Object.hasOwn(rec, "methods")) validateTsPropMap(`${path}.methods`, rec.methods)
+    if (Object.hasOwn(rec, "staticProperties")) validateTsPropMap(`${path}.staticProperties`, rec.staticProperties)
+    if (Object.hasOwn(rec, "staticMethods")) validateTsPropMap(`${path}.staticMethods`, rec.staticMethods)
+    if (rec.kind === "namespace" && Object.hasOwn(rec, "members")) {
       if (!isPlainObject(rec.members)) errors.push(`${path}.members: expected namespace member object`)
       else {
-        for (const [k, v] of Object.entries(rec.members)) validateTsSymbol(`${path}.${k}`, v)
+        for (const k of Object.keys(rec.members)) validateTsSymbol(`${path}.${k}`, rec.members[k])
       }
-    } else if (rec.members !== undefined && (!Array.isArray(rec.members) || !rec.members.every(m => typeof m === "string"))) {
+    } else if (Object.hasOwn(rec, "members") && (!Array.isArray(rec.members) || !rec.members.every(m => typeof m === "string"))) {
       errors.push(`${path}.members: expected string[]`)
     }
-    if (rec.unionMembers !== undefined && (!Array.isArray(rec.unionMembers) || !rec.unionMembers.every(m => typeof m === "string"))) {
+    if (Object.hasOwn(rec, "extraMembers") && (!Array.isArray(rec.extraMembers) || !rec.extraMembers.every(m => typeof m === "string"))) {
+      errors.push(`${path}.extraMembers: expected string[]`)
+    }
+    if (Object.hasOwn(rec, "unionMembers") && (!Array.isArray(rec.unionMembers) || !rec.unionMembers.every(m => typeof m === "string"))) {
       errors.push(`${path}.unionMembers: expected string[]`)
     }
-    if (rec.variants !== undefined) {
+    if (Object.hasOwn(rec, "variants")) {
       if (!isPlainObject(rec.variants)) errors.push(`${path}.variants: expected object`)
       else {
-        for (const [tag, v] of Object.entries(rec.variants)) {
+        for (const tag of Object.keys(rec.variants)) {
+          const v = rec.variants[tag]
           if (!isPlainObject(v) || !isPlainObject(v.properties)) {
             errors.push(`${path}.variants[${tag}]: expected { properties }`)
           } else {
@@ -1851,13 +2248,14 @@ export function validateApiSurface(surface, label = "baseline") {
     }
   }
 
-  for (const [subpath, exportsMap] of Object.entries(surface.typescript)) {
+  for (const subpath of Object.keys(surface.typescript)) {
+    const exportsMap = surface.typescript[subpath]
     if (!isPlainObject(exportsMap)) {
       errors.push(`${label}.typescript["${subpath}"]: expected export map object`)
       continue
     }
-    for (const [symName, rec] of Object.entries(exportsMap)) {
-      validateTsSymbol(`${label}.typescript["${subpath}"].${symName}`, rec)
+    for (const symName of Object.keys(exportsMap)) {
+      validateTsSymbol(`${label}.typescript["${subpath}"].${symName}`, exportsMap[symName])
     }
   }
 
@@ -1871,6 +2269,10 @@ export function validateApiSurface(surface, label = "baseline") {
     if (sig.maxPosArgs !== null && (!Number.isInteger(sig.maxPosArgs) || sig.maxPosArgs < 0)) {
       errors.push(`${path}.maxPosArgs: expected non-negative integer or null`)
     }
+    if (typeof sig.hasVarArgs !== "boolean") errors.push(`${path}.hasVarArgs: expected boolean`)
+    else if (sig.hasVarArgs !== (sig.maxPosArgs === null)) {
+      errors.push(`${path}.hasVarArgs: inconsistent with maxPosArgs (${sig.maxPosArgs})`)
+    }
     if (!Array.isArray(sig.requiredKwOnlyArgs) || !sig.requiredKwOnlyArgs.every(s => typeof s === "string")) {
       errors.push(`${path}.requiredKwOnlyArgs: expected string[]`)
     }
@@ -1878,31 +2280,50 @@ export function validateApiSurface(surface, label = "baseline") {
       errors.push(`${path}.acceptedArgs: expected string[]`)
     }
     if (typeof sig.hasKwargs !== "boolean") errors.push(`${path}.hasKwargs: expected boolean`)
-    if (sig.params !== undefined) {
-      if (!Array.isArray(sig.params)) {
-        errors.push(`${path}.params: expected array`)
-      } else {
-        for (let i = 0; i < sig.params.length; i++) {
-          const p = sig.params[i]
-          if (
-            !isPlainObject(p)
-            || typeof p.name !== "string"
-            || !VALID_PY_PARAM_KINDS.has(p.kind)
-            || typeof p.hasDefault !== "boolean"
-          ) {
-            errors.push(`${path}.params[${i}]: expected { name, kind, hasDefault }`)
-          }
+    if (!Array.isArray(sig.params)) {
+      errors.push(`${path}.params: required array`)
+    } else {
+      let validParams = true
+      for (let i = 0; i < sig.params.length; i++) {
+        const p = sig.params[i]
+        if (
+          !isPlainObject(p)
+          || typeof p.name !== "string"
+          || p.name.length === 0
+          || !VALID_PY_PARAM_KINDS.has(p.kind)
+          || typeof p.hasDefault !== "boolean"
+        ) {
+          errors.push(`${path}.params[${i}]: expected { name, kind, hasDefault }`)
+          validParams = false
+        }
+      }
+      if (validParams && typeof sig.hasVarArgs === "boolean") {
+        const pos = sig.params.filter(p => p.kind === "posonly" || p.kind === "pos_or_kw")
+        const expMin = pos.filter(p => !p.hasDefault).length
+        const expMax = sig.hasVarArgs ? null : pos.length
+        if (sig.minPosArgs !== expMin || sig.maxPosArgs !== expMax) {
+          errors.push(`${path}: positional arity (${sig.minPosArgs}..${sig.maxPosArgs}) inconsistent with params (${expMin}..${expMax})`)
+        }
+        const expReqKw = sig.params.filter(p => p.kind === "kwonly" && !p.hasDefault).map(p => p.name).sort(asciiCompare)
+        const expAccepted = [...new Set(sig.params.filter(p => p.kind === "pos_or_kw" || p.kind === "kwonly").map(p => p.name))].sort(asciiCompare)
+        if (Array.isArray(sig.requiredKwOnlyArgs) && JSON.stringify([...sig.requiredKwOnlyArgs].sort(asciiCompare)) !== JSON.stringify(expReqKw)) {
+          errors.push(`${path}.requiredKwOnlyArgs: inconsistent with params`)
+        }
+        if (Array.isArray(sig.acceptedArgs) && JSON.stringify([...sig.acceptedArgs].sort(asciiCompare)) !== JSON.stringify(expAccepted)) {
+          errors.push(`${path}.acceptedArgs: inconsistent with params`)
         }
       }
     }
   }
 
-  for (const [modName, exportsMap] of Object.entries(surface.python)) {
+  for (const modName of Object.keys(surface.python)) {
+    const exportsMap = surface.python[modName]
     if (!isPlainObject(exportsMap)) {
       errors.push(`${label}.python["${modName}"]: expected module export map object`)
       continue
     }
-    for (const [symName, rec] of Object.entries(exportsMap)) {
+    for (const symName of Object.keys(exportsMap)) {
+      const rec = exportsMap[symName]
       const path = `${label}.python["${modName}"].${symName}`
       if (!isPlainObject(rec)) {
         errors.push(`${path}: expected symbol object`)
@@ -1914,32 +2335,36 @@ export function validateApiSurface(surface, label = "baseline") {
       }
       if (rec.kind === "function" || rec.kind === "async_function") {
         validatePySig(path, rec)
+        if (typeof rec.isAsync === "boolean" && rec.isAsync !== (rec.kind === "async_function")) {
+          errors.push(`${path}.isAsync: inconsistent with kind "${rec.kind}"`)
+        }
       } else if (rec.kind === "class") {
         if (!isPlainObject(rec.methods)) {
           errors.push(`${path}.methods: expected object`)
         } else {
-          for (const [mName, mSig] of Object.entries(rec.methods)) validatePySig(`${path}.methods.${mName}`, mSig)
+          for (const mName of Object.keys(rec.methods)) validatePySig(`${path}.methods.${mName}`, rec.methods[mName])
         }
         if (Object.hasOwn(rec, "constructor")) validatePySig(`${path}.constructor`, rec.constructor)
-        if (rec.fields !== undefined) {
+        if (Object.hasOwn(rec, "fields")) {
           if (!isPlainObject(rec.fields)) {
             errors.push(`${path}.fields: expected object`)
           } else {
-            for (const [fName, fDesc] of Object.entries(rec.fields)) {
+            for (const fName of Object.keys(rec.fields)) {
+              const fDesc = rec.fields[fName]
               if (!isPlainObject(fDesc) || typeof fDesc.optional !== "boolean") {
                 errors.push(`${path}.fields.${fName}: expected { optional: boolean }`)
               }
             }
           }
         }
-        if (rec.properties !== undefined && (!Array.isArray(rec.properties) || !rec.properties.every(p => typeof p === "string"))) {
+        if (Object.hasOwn(rec, "properties") && (!Array.isArray(rec.properties) || !rec.properties.every(p => typeof p === "string"))) {
           errors.push(`${path}.properties: expected string[]`)
         }
       } else if (rec.kind === "variable") {
-        if (rec.members !== undefined && (!Array.isArray(rec.members) || !rec.members.every(m => typeof m === "string"))) {
+        if (Object.hasOwn(rec, "members") && (!Array.isArray(rec.members) || !rec.members.every(m => typeof m === "string"))) {
           errors.push(`${path}.members: expected string[]`)
         }
-        if (rec.unionMembers !== undefined && (!Array.isArray(rec.unionMembers) || !rec.unionMembers.every(m => typeof m === "string"))) {
+        if (Object.hasOwn(rec, "unionMembers") && (!Array.isArray(rec.unionMembers) || !rec.unionMembers.every(m => typeof m === "string"))) {
           errors.push(`${path}.unionMembers: expected string[]`)
         }
       }
@@ -2017,11 +2442,39 @@ function splitTopLevelUnion(typeStr) {
   return parts
 }
 
-function unwrapPromiseType(typeStr) {
+function unwrapPromiseWrapper(typeStr) {
   const s = stripOuterParens(typeStr)
-  for (const prefix of ["Promise<", "PromiseLike<"]) {
-    if (s.startsWith(prefix) && s.endsWith(">")) {
-      return s.slice(prefix.length, -1).trim()
+  for (const wrapper of ["Promise", "PromiseLike"]) {
+    const prefix = `${wrapper}<`
+    if (!s.startsWith(prefix) || !s.endsWith(">")) continue
+    let depth = 0
+    let quote = null
+    let wrapsAll = true
+    for (let i = wrapper.length; i < s.length; i++) {
+      const ch = s[i]
+      if (quote) {
+        if (ch === "\\" && i + 1 < s.length) {
+          i++
+          continue
+        }
+        if (ch === quote) quote = null
+        continue
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch
+        continue
+      }
+      if (ch === "<" || ch === "(" || ch === "[" || ch === "{") depth++
+      else if (ch === ">" || ch === ")" || ch === "]" || ch === "}") {
+        depth--
+        if (depth === 0 && i < s.length - 1) {
+          wrapsAll = false
+          break
+        }
+      }
+    }
+    if (wrapsAll && depth === 0) {
+      return { wrapper, inner: s.slice(prefix.length, -1).trim() }
     }
   }
   return null
@@ -2041,8 +2494,39 @@ function unwrapArrayElementType(typeStr) {
   return s
 }
 
+function isLiteralToken(token) {
+  const t = stripOuterParens(token)
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) return true
+  if (/^-?\d+(?:\.\d+)?$/.test(t)) return true
+  if (/^-?\d+n$/.test(t)) return true
+  if (t === "true" || t === "false" || t === "null" || t === "undefined") return true
+  return false
+}
+
+function isPrimitiveLiteralOf(literalStr, primitiveName) {
+  const lit = stripOuterParens(literalStr)
+  const prim = stripOuterParens(primitiveName)
+  if (((lit.startsWith('"') && lit.endsWith('"')) || (lit.startsWith("'") && lit.endsWith("'"))) && prim === "string") {
+    return true
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(lit) && prim === "number") return true
+  if (/^-?\d+n$/.test(lit) && prim === "bigint") return true
+  if ((lit === "true" || lit === "false") && prim === "boolean") return true
+  return false
+}
+
+function substituteTypeParamNames(typeStr, renameMap) {
+  if (!typeStr || renameMap.size === 0) return typeStr
+  let out = typeStr
+  for (const [from, to] of renameMap.entries()) {
+    if (from === to) continue
+    out = out.replace(new RegExp(`\\b${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"), to)
+  }
+  return out
+}
+
 /**
- * Contravariant parameter compatibility: `currType` must accept every value valid for `baseType`.
+ * Contravariant parameter compatibility: `currType` must accept every value valid for `baseType` (`baseType <: currType`).
  */
 function isTsParamTypeCompatible(baseType, currType) {
   const b = stripOuterParens(baseType)
@@ -2051,6 +2535,7 @@ function isTsParamTypeCompatible(baseType, currType) {
   if (c === "any" || c === "unknown") return true
   if (b === "never") return true
   if (c === `readonly ${b}`) return true
+  if (isPrimitiveLiteralOf(b, c)) return true
 
   const baseParts = splitTopLevelUnion(b)
   const currParts = splitTopLevelUnion(c)
@@ -2058,11 +2543,20 @@ function isTsParamTypeCompatible(baseType, currType) {
     return baseParts.every(bp => currParts.some(cp => isTsParamTypeCompatible(bp, cp)))
   }
 
+  const baseProm = unwrapPromiseWrapper(b)
+  const currProm = unwrapPromiseWrapper(c)
+  if (baseProm && currProm) {
+    // Promise<A> <: PromiseLike<B> when A <: B (widening param from Promise to PromiseLike is compatible).
+    // PromiseLike<A> <: Promise<B> is FALSE (narrowing param from PromiseLike to Promise breaks custom thenables).
+    if (baseProm.wrapper === "PromiseLike" && currProm.wrapper === "Promise") return false
+    return isTsParamTypeCompatible(baseProm.inner, currProm.inner)
+  }
+
   return false
 }
 
 /**
- * Covariant return compatibility: every value returned by `currType` must be valid where `baseType` was expected.
+ * Covariant return compatibility: every value returned by `currType` must be valid where `baseType` was expected (`currType <: baseType`).
  */
 function isTsReturnTypeCompatible(baseType, currType) {
   const b = stripOuterParens(baseType)
@@ -2071,12 +2565,7 @@ function isTsReturnTypeCompatible(baseType, currType) {
   if (b === "any" || b === "unknown" || b === "void") return true
   if (c === "never") return true
   if (b === `readonly ${c}`) return true
-
-  const baseProm = unwrapPromiseType(b)
-  const currProm = unwrapPromiseType(c)
-  if (baseProm !== null && currProm !== null) {
-    return isTsReturnTypeCompatible(baseProm, currProm)
-  }
+  if (isPrimitiveLiteralOf(c, b)) return true
 
   const baseParts = splitTopLevelUnion(b)
   const currParts = splitTopLevelUnion(c)
@@ -2084,72 +2573,193 @@ function isTsReturnTypeCompatible(baseType, currType) {
     return currParts.every(cp => baseParts.some(bp => isTsReturnTypeCompatible(bp, cp)))
   }
 
+  const baseProm = unwrapPromiseWrapper(b)
+  const currProm = unwrapPromiseWrapper(c)
+  if (baseProm && currProm) {
+    // Promise<B> <: PromiseLike<A> when B <: A (narrowing return from PromiseLike to Promise is compatible).
+    // PromiseLike<B> <: Promise<A> is FALSE (widening return from Promise to PromiseLike drops .catch/.finally!).
+    if (baseProm.wrapper === "Promise" && currProm.wrapper === "PromiseLike") return false
+    return isTsReturnTypeCompatible(baseProm.inner, currProm.inner)
+  }
+
   return false
 }
 
-function getSigAsyncMode(sig) {
-  if (sig.asyncMode) return sig.asyncMode
-  return sig.isAsync ? "async" : "sync"
-}
+/**
+ * Interface / object-type non-callable property type compatibility:
+ * - Exact match is compatible.
+ * - Optional property gaining `| undefined` is compatible.
+ * - Pure literal union adding additional literal members is compatible.
+ * - Any narrowing (e.g. `number | undefined` -> `1000 | undefined`) or incompatible change is breaking.
+ */
+function isInterfacePropertyTypeCompatible(baseType, currType, baseOptional, currOptional) {
+  const b = stripOuterParens(baseType)
+  const c = stripOuterParens(currType)
+  if (b === c) return true
 
-function isTsParamsCompatible(baseParams, currParams) {
-  if (!Array.isArray(baseParams) || !Array.isArray(currParams)) return true
+  const baseParts = splitTopLevelUnion(b)
+  const currParts = splitTopLevelUnion(c)
 
-  const baseRestIdx = baseParams.findIndex(p => p.rest)
-  const currRestIdx = currParams.findIndex(p => p.rest)
-  const baseFixed = baseRestIdx === -1 ? baseParams : baseParams.slice(0, baseRestIdx)
-  const currFixed = currRestIdx === -1 ? currParams : currParams.slice(0, currRestIdx)
-  const baseRest = baseRestIdx === -1 ? null : baseParams[baseRestIdx]
-  const currRest = currRestIdx === -1 ? null : currParams[currRestIdx]
-
-  for (let i = 0; i < baseFixed.length; i++) {
-    const bp = baseFixed[i]
-    if (i < currFixed.length) {
-      const cp = currFixed[i]
-      const effectiveCurrType = cp.optional ? `${cp.type} | undefined` : cp.type
-      if (!isTsParamTypeCompatible(bp.type, effectiveCurrType)) return false
-    } else if (currRest) {
-      const restElem = unwrapArrayElementType(currRest.type)
-      if (!isTsParamTypeCompatible(bp.type, restElem)) return false
-    } else {
-      return false
+  // Allow optional property gaining explicit `| undefined` (e.g. `number` -> `number | undefined`).
+  if (currOptional && currParts.includes("undefined")) {
+    const currWithoutUndef = currParts.filter(p => p !== "undefined")
+    const baseWithoutUndef = baseParts.filter(p => p !== "undefined")
+    if (
+      baseWithoutUndef.length === currWithoutUndef.length
+      && baseWithoutUndef.every((p, idx) => p === currWithoutUndef[idx])
+    ) {
+      return true
     }
   }
 
-  if (baseRest) {
-    if (!currRest) return false
-    const baseElem = unwrapArrayElementType(baseRest.type)
-    const currElem = unwrapArrayElementType(currRest.type)
-    for (let i = baseFixed.length; i < currFixed.length; i++) {
-      if (!isTsParamTypeCompatible(baseElem, currFixed[i].type)) return false
+  // Allow literal-union extension (e.g. `"json" | "stream-json"` -> `"json" | "stream-json" | "ndjson"`).
+  const baseNonUndef = baseParts.filter(p => p !== "undefined")
+  const currNonUndef = currParts.filter(p => p !== "undefined")
+  if (
+    baseNonUndef.length > 0
+    && baseNonUndef.every(isLiteralToken)
+    && currNonUndef.every(isLiteralToken)
+    && baseNonUndef.every(bp => currNonUndef.includes(bp))
+    && (!baseParts.includes("undefined") || currParts.includes("undefined") || (baseOptional && currOptional))
+  ) {
+    return true
+  }
+
+  return false
+}
+
+function checkTypeParamsCompatibility(baseTps = [], currTps = []) {
+  const baseMin = baseTps.filter(tp => tp.default === null).length
+  const currMin = currTps.filter(tp => tp.default === null).length
+  if (currMin > baseMin) {
+    return { ok: false, reason: `required type parameters increased from ${baseMin} to ${currMin}`, renameMap: new Map() }
+  }
+  if (currTps.length < baseTps.length) {
+    return { ok: false, reason: `type parameter count decreased from ${baseTps.length} to ${currTps.length}`, renameMap: new Map() }
+  }
+
+  const renameMap = new Map()
+  for (let i = 0; i < baseTps.length; i++) {
+    if (currTps[i].name !== baseTps[i].name) {
+      renameMap.set(currTps[i].name, baseTps[i].name)
     }
-    if (!isTsParamTypeCompatible(baseElem, currElem)) return false
+  }
+
+  for (let i = 0; i < baseTps.length; i++) {
+    const baseC = baseTps[i].constraint ?? "unknown"
+    const currC = substituteTypeParamNames(currTps[i].constraint ?? "unknown", renameMap)
+    if (!isTsParamTypeCompatible(baseC, currC)) {
+      return {
+        ok: false,
+        reason: `type parameter ${baseTps[i].name} constraint narrowed from "${baseC}" to "${currC}"`,
+        renameMap,
+      }
+    }
+  }
+
+  return { ok: true, reason: null, renameMap }
+}
+
+function isTsParamsCompatible(baseSig, currSig, renameMap) {
+  const baseParams = baseSig.params
+  const currParams = currSig.params.map(p => ({ ...p, type: substituteTypeParamNames(p.type, renameMap) }))
+
+  const baseRestIdx = baseParams.findIndex(p => p.rest)
+  const currRestIdx = currParams.findIndex(p => p.rest)
+  const basePrefix = baseRestIdx === -1 ? baseParams : baseParams.slice(0, baseRestIdx)
+  const currPrefix = currRestIdx === -1 ? currParams : currParams.slice(0, currRestIdx)
+  const baseRest = baseRestIdx === -1 ? null : baseParams[baseRestIdx]
+  const currRest = currRestIdx === -1 ? null : currParams[currRestIdx]
+  const baseSuffix = baseRestIdx === -1 ? [] : baseParams.slice(baseRestIdx + 1)
+  const currSuffix = currRestIdx === -1 ? [] : currParams.slice(currRestIdx + 1)
+
+  const paramTypeFor = p => (p.optional ? `${p.type} | undefined` : p.type)
+
+  if (!baseRest) {
+    if (!currRest) {
+      for (let i = 0; i < basePrefix.length; i++) {
+        if (i >= currPrefix.length) return false
+        if (!isTsParamTypeCompatible(basePrefix[i].type, paramTypeFor(currPrefix[i]))) return false
+      }
+      return true
+    }
+
+    // Finite base matched against unbounded curr (possibly with trailing suffix elements).
+    const currRestElem = unwrapArrayElementType(currRest.type)
+    for (let k = baseSig.minArgs; k <= basePrefix.length; k++) {
+      if (k < currSig.minArgs) return false
+      for (let j = 0; j < k; j++) {
+        let currSlotType
+        if (j >= k - currSuffix.length) {
+          currSlotType = paramTypeFor(currSuffix[j - (k - currSuffix.length)])
+        } else if (j < currPrefix.length) {
+          currSlotType = paramTypeFor(currPrefix[j])
+        } else {
+          currSlotType = currRestElem
+        }
+        if (!isTsParamTypeCompatible(basePrefix[j].type, currSlotType)) return false
+      }
+    }
+    return true
+  }
+
+  // Unbounded base requires unbounded curr.
+  if (!currRest) return false
+  const baseRestElem = unwrapArrayElementType(baseRest.type)
+  const currRestElem = unwrapArrayElementType(currRest.type)
+
+  // Prefix compatibility
+  for (let i = 0; i < basePrefix.length; i++) {
+    const currSlotType = i < currPrefix.length ? paramTypeFor(currPrefix[i]) : currRestElem
+    if (!isTsParamTypeCompatible(basePrefix[i].type, currSlotType)) return false
+  }
+  for (let i = basePrefix.length; i < currPrefix.length; i++) {
+    if (!isTsParamTypeCompatible(baseRestElem, paramTypeFor(currPrefix[i]))) return false
+  }
+
+  // Rest element compatibility
+  if (!isTsParamTypeCompatible(baseRestElem, currRestElem)) return false
+
+  // Trailing suffix compatibility (compared from tail backwards!)
+  for (let offset = 1; offset <= baseSuffix.length; offset++) {
+    const baseTail = baseSuffix[baseSuffix.length - offset]
+    const currSlotType = offset <= currSuffix.length
+      ? paramTypeFor(currSuffix[currSuffix.length - offset])
+      : currRestElem
+    if (!isTsParamTypeCompatible(baseTail.type, currSlotType)) return false
+  }
+  for (let offset = baseSuffix.length + 1; offset <= currSuffix.length; offset++) {
+    const currExtraTail = currSuffix[currSuffix.length - offset]
+    if (!isTsParamTypeCompatible(baseRestElem, paramTypeFor(currExtraTail))) return false
   }
 
   return true
 }
 
 function isTsSignatureCompatible(baseSig, currSig, checkReturn = true) {
-  if (checkReturn && getSigAsyncMode(baseSig) !== getSigAsyncMode(currSig)) return false
+  if (checkReturn && baseSig.asyncMode !== currSig.asyncMode) return false
   if (currSig.minArgs > baseSig.minArgs) return false
   if (currSig.maxArgs !== null) {
     if (baseSig.maxArgs === null) return false
     if (currSig.maxArgs < baseSig.maxArgs) return false
   }
-  if (!isTsParamsCompatible(baseSig.params, currSig.params)) return false
-  if (checkReturn && baseSig.returnType !== undefined && currSig.returnType !== undefined) {
-    if (!isTsReturnTypeCompatible(baseSig.returnType, currSig.returnType)) return false
+  const tpCheck = checkTypeParamsCompatibility(baseSig.typeParams ?? [], currSig.typeParams ?? [])
+  if (!tpCheck.ok) return false
+  if (!isTsParamsCompatible(baseSig, currSig, tpCheck.renameMap)) return false
+  if (checkReturn) {
+    const currRet = substituteTypeParamNames(currSig.returnType, tpCheck.renameMap)
+    if (!isTsReturnTypeCompatible(baseSig.returnType, currRet)) return false
   }
   return true
 }
 
 function formatTsSig(sig, includeReturn = true) {
-  const max = sig.maxArgs === null ? "∞" : String(sig.maxArgs)
-  const paramsStr = Array.isArray(sig.params)
-    ? sig.params.map(p => `${p.rest ? "..." : ""}${p.type}${p.optional ? "?" : ""}`).join(", ")
-    : `${sig.minArgs}..${max}`
-  if (!includeReturn) return `(${paramsStr})`
-  return `${getSigAsyncMode(sig)}(${paramsStr}) => ${sig.returnType ?? "?"}`
+  const tpStr = (sig.typeParams ?? []).length > 0
+    ? `<${sig.typeParams.map(tp => `${tp.name}${tp.constraint ? ` extends ${tp.constraint}` : ""}`).join(", ")}>`
+    : ""
+  const paramsStr = sig.params.map(p => `${p.rest ? "..." : ""}${p.type}${p.optional ? "?" : ""}`).join(", ")
+  if (!includeReturn) return `${tpStr}(${paramsStr})`
+  return `${sig.asyncMode}${tpStr}(${paramsStr}) => ${sig.returnType}`
 }
 
 function compareTsSignatureSets(label, baseSigs, currSigs, breaking, additive, checkReturn = true) {
@@ -2180,7 +2790,7 @@ function compareTsSignatureSets(label, baseSigs, currSigs, breaking, additive, c
 }
 
 function compareTsPropertyMaps(label, baseProps = {}, currProps = {}, breaking, additive, options = {}) {
-  const { rejectNewRequired = false } = options
+  const { rejectNewRequired = false, covariantValue = false, renameMap = new Map() } = options
 
   for (const name of Object.keys(baseProps).sort(asciiCompare)) {
     if (!Object.hasOwn(currProps, name)) {
@@ -2192,10 +2802,23 @@ function compareTsPropertyMaps(label, baseProps = {}, currProps = {}, breaking, 
     if (baseProp.optional === true && currProp.optional === false) {
       breaking.push(`${label}.${name}: changed from optional to required`)
     }
-    if (Array.isArray(baseProp.signatures) && baseProp.signatures.length > 0) {
-      compareTsSignatureSets(`${label}.${name}`, baseProp.signatures, currProp.signatures ?? [], breaking, additive, true)
-    } else if (Array.isArray(currProp.signatures) && currProp.signatures.length > 0) {
-      additive.push(`${label}.${name}: added call signature`)
+    const baseSigs = getOwn(baseProp, "signatures")
+    const currSigs = getOwn(currProp, "signatures")
+    if (Array.isArray(baseSigs) && baseSigs.length > 0) {
+      compareTsSignatureSets(`${label}.${name}`, baseSigs, currSigs ?? [], breaking, additive, true)
+    } else {
+      if (Array.isArray(currSigs) && currSigs.length > 0) {
+        additive.push(`${label}.${name}: added call signature`)
+      }
+      const currType = substituteTypeParamNames(currProp.type, renameMap)
+      const typeOk = covariantValue
+        ? isTsReturnTypeCompatible(baseProp.type, currType)
+        : isInterfacePropertyTypeCompatible(baseProp.type, currType, baseProp.optional, currProp.optional)
+      if (!typeOk) {
+        breaking.push(`${label}.${name}: property type changed incompatibly from "${baseProp.type}" to "${currProp.type}"`)
+      } else if (stripOuterParens(baseProp.type) !== stripOuterParens(currType)) {
+        additive.push(`${label}.${name}: property type updated compatibly from "${baseProp.type}" to "${currProp.type}"`)
+      }
     }
   }
 
@@ -2214,12 +2837,9 @@ function compareTsPropertyMaps(label, baseProps = {}, currProps = {}, breaking, 
 function isMemberCoveredBySet(member, currSet) {
   if (currSet.has(member)) return true
   if (currSet.has("unknown") || currSet.has("any")) return true
-  // Widening a literal union to its primitive supertype (e.g. "a" | "b" -> string or "a" | "b" | string)
-  if ((member.startsWith('"') && member.endsWith('"')) || (member.startsWith("'") && member.endsWith("'"))) {
-    if (currSet.has("string")) return true
+  for (const c of currSet) {
+    if (isPrimitiveLiteralOf(member, c)) return true
   }
-  if (/^-?\d+(?:\.\d+)?$/.test(member) && currSet.has("number")) return true
-  if ((member === "true" || member === "false") && currSet.has("boolean")) return true
   return false
 }
 
@@ -2250,6 +2870,11 @@ function compareTsSymbol(label, baseSym, currSym, breaking, additive) {
     return
   }
 
+  const tpCheck = checkTypeParamsCompatibility(baseSym.typeParams ?? [], currSym.typeParams ?? [])
+  if (!tpCheck.ok) {
+    breaking.push(`${label}: ${tpCheck.reason}`)
+  }
+
   switch (baseSym.kind) {
     case "function":
       compareTsSignatureSets(label, baseSym.signatures, currSym.signatures, breaking, additive, true)
@@ -2261,14 +2886,14 @@ function compareTsSymbol(label, baseSym, currSym, breaking, additive) {
 
     case "class":
       compareTsSignatureSets(`${label}.constructor`, baseSym.constructors, currSym.constructors, breaking, additive, false)
-      compareTsPropertyMaps(label, baseSym.methods ?? {}, currSym.methods ?? {}, breaking, additive, { rejectNewRequired: false })
-      compareTsPropertyMaps(label, baseSym.properties ?? {}, currSym.properties ?? {}, breaking, additive, { rejectNewRequired: false })
-      compareTsPropertyMaps(`${label}.static`, baseSym.staticMethods ?? {}, currSym.staticMethods ?? {}, breaking, additive, { rejectNewRequired: false })
-      compareTsPropertyMaps(`${label}.static`, baseSym.staticProperties ?? {}, currSym.staticProperties ?? {}, breaking, additive, { rejectNewRequired: false })
+      compareTsPropertyMaps(label, baseSym.methods ?? {}, currSym.methods ?? {}, breaking, additive, { rejectNewRequired: false, covariantValue: true, renameMap: tpCheck.renameMap })
+      compareTsPropertyMaps(label, baseSym.properties ?? {}, currSym.properties ?? {}, breaking, additive, { rejectNewRequired: false, covariantValue: true, renameMap: tpCheck.renameMap })
+      compareTsPropertyMaps(`${label}.static`, baseSym.staticMethods ?? {}, currSym.staticMethods ?? {}, breaking, additive, { rejectNewRequired: false, covariantValue: true, renameMap: tpCheck.renameMap })
+      compareTsPropertyMaps(`${label}.static`, baseSym.staticProperties ?? {}, currSym.staticProperties ?? {}, breaking, additive, { rejectNewRequired: false, covariantValue: true, renameMap: tpCheck.renameMap })
       return
 
     case "interface":
-      compareTsPropertyMaps(label, baseSym.properties ?? {}, currSym.properties ?? {}, breaking, additive, { rejectNewRequired: true })
+      compareTsPropertyMaps(label, baseSym.properties ?? {}, currSym.properties ?? {}, breaking, additive, { rejectNewRequired: true, covariantValue: false, renameMap: tpCheck.renameMap })
       if (Array.isArray(baseSym.signatures) && baseSym.signatures.length > 0) {
         compareTsSignatureSets(label, baseSym.signatures, currSym.signatures ?? [], breaking, additive, true)
       } else if (Array.isArray(currSym.signatures) && currSym.signatures.length > 0) {
@@ -2296,6 +2921,9 @@ function compareTsSymbol(label, baseSym, currSym, breaking, additive) {
           compareMembersList(label, baseUnion, currUnion, breaking, additive)
         }
       }
+      if (Array.isArray(baseSym.extraMembers) || Array.isArray(currSym.extraMembers)) {
+        compareMembersList(label, baseSym.extraMembers ?? [], currSym.extraMembers ?? [], breaking, additive)
+      }
       if (baseSym.variants) {
         const currVariants = currSym.variants ?? {}
         for (const tag of Object.keys(baseSym.variants).sort(asciiCompare)) {
@@ -2306,31 +2934,48 @@ function compareTsSymbol(label, baseSym, currSym, breaking, additive) {
             currVariants[tag].properties ?? {},
             breaking,
             additive,
-            { rejectNewRequired: true },
+            { rejectNewRequired: true, covariantValue: false, renameMap: tpCheck.renameMap },
           )
         }
       }
-      if (baseSym.properties) {
-        if (!currSym.properties) {
+      const baseHasProps = Object.hasOwn(baseSym, "properties")
+      const currHasProps = Object.hasOwn(currSym, "properties")
+      if (baseHasProps || currHasProps) {
+        if (baseHasProps && !currHasProps) {
           breaking.push(`${label}: object properties removed`)
         } else {
-          compareTsPropertyMaps(label, baseSym.properties, currSym.properties, breaking, additive, { rejectNewRequired: true })
+          compareTsPropertyMaps(
+            label,
+            baseSym.properties ?? {},
+            currSym.properties ?? {},
+            breaking,
+            additive,
+            { rejectNewRequired: true, covariantValue: false, renameMap: tpCheck.renameMap },
+          )
         }
       }
       if (Array.isArray(baseSym.signatures) && baseSym.signatures.length > 0) {
         compareTsSignatureSets(label, baseSym.signatures, currSym.signatures ?? [], breaking, additive, true)
       }
+      if (baseSym.type && !baseUnion && !baseHasProps && !baseSym.signatures?.length) {
+        const currType = currSym.type ? substituteTypeParamNames(currSym.type, tpCheck.renameMap) : null
+        if (currType && stripOuterParens(baseSym.type) !== stripOuterParens(currType)) {
+          if (!isInterfacePropertyTypeCompatible(baseSym.type, currType, false, false)) {
+            breaking.push(`${label}: aliased type changed from "${baseSym.type}" to "${currSym.type}"`)
+          }
+        }
+      }
       return
     }
 
     case "variable":
-      if (baseSym.properties) {
-        if (!currSym.properties) {
+      if (Object.hasOwn(baseSym, "properties")) {
+        if (!Object.hasOwn(currSym, "properties")) {
           breaking.push(`${label}: object properties removed`)
         } else {
-          compareTsPropertyMaps(label, baseSym.properties, currSym.properties, breaking, additive, { rejectNewRequired: false })
+          compareTsPropertyMaps(label, baseSym.properties, currSym.properties, breaking, additive, { rejectNewRequired: false, covariantValue: true })
         }
-      } else if (currSym.properties) {
+      } else if (Object.hasOwn(currSym, "properties")) {
         additive.push(`${label}: added object properties`)
       }
       if (Array.isArray(baseSym.signatures) && baseSym.signatures.length > 0) {
@@ -2343,9 +2988,18 @@ function compareTsSymbol(label, baseSym, currSym, breaking, additive) {
           compareMembersList(label, baseSym.members, currSym.members, breaking, additive)
         }
       }
+      if (baseSym.type && currSym.type && !isTsReturnTypeCompatible(baseSym.type, currSym.type)) {
+        breaking.push(`${label}: variable type changed incompatibly from "${baseSym.type}" to "${currSym.type}"`)
+      }
       return
 
     case "namespace": {
+      if (baseSym.cycle === true || currSym.cycle === true) {
+        if (baseSym.cycle !== currSym.cycle) {
+          breaking.push(`${label}: namespace cycle structure changed`)
+        }
+        return
+      }
       const baseMembers = baseSym.members ?? {}
       const currMembers = currSym.members ?? {}
       for (const name of Object.keys(baseMembers).sort(asciiCompare)) {
@@ -2372,114 +3026,104 @@ function comparePyFunctionSig(label, baseSig, currSig, breaking, additive) {
     )
   }
 
-  if (currSig.minPosArgs > baseSig.minPosArgs) {
-    breaking.push(`${label}: minPosArgs increased from ${baseSig.minPosArgs} to ${currSig.minPosArgs}`)
-  } else if (currSig.minPosArgs < baseSig.minPosArgs) {
-    additive.push(`${label}: minPosArgs relaxed from ${baseSig.minPosArgs} to ${currSig.minPosArgs}`)
-  }
+  const basePos = baseSig.params.filter(p => p.kind === "posonly" || p.kind === "pos_or_kw")
+  const currPos = currSig.params.filter(p => p.kind === "posonly" || p.kind === "pos_or_kw")
+  const baseKwOnly = baseSig.params.filter(p => p.kind === "kwonly")
+  const currKwOnly = currSig.params.filter(p => p.kind === "kwonly")
+  const baseReqKwNames = new Set(baseKwOnly.filter(p => !p.hasDefault).map(p => p.name))
+  const currKwByName = new Map(
+    currSig.params.filter(p => p.kind === "pos_or_kw" || p.kind === "kwonly").map(p => [p.name, p]),
+  )
 
-  const baseHasVarArgs = baseSig.hasVarArgs ?? (baseSig.maxPosArgs === null)
-  const currHasVarArgs = currSig.hasVarArgs ?? (currSig.maxPosArgs === null)
-
-  if (baseHasVarArgs && !currHasVarArgs) {
+  // 1. Maximum positional arity
+  if (baseSig.hasVarArgs && !currSig.hasVarArgs) {
     breaking.push(`${label}: removed *args (maxPosArgs narrowed from unbounded to ${currSig.maxPosArgs})`)
-  } else if (baseSig.maxPosArgs !== null && currSig.maxPosArgs !== null && currSig.maxPosArgs < baseSig.maxPosArgs) {
-    breaking.push(`${label}: maxPosArgs decreased from ${baseSig.maxPosArgs} to ${currSig.maxPosArgs}`)
-  } else if (
-    baseSig.maxPosArgs !== null
-    && (currSig.maxPosArgs === null || currSig.maxPosArgs > baseSig.maxPosArgs)
-  ) {
-    const nextMax = currSig.maxPosArgs === null ? "unbounded" : String(currSig.maxPosArgs)
-    additive.push(`${label}: maxPosArgs expanded from ${baseSig.maxPosArgs} to ${nextMax}`)
+  } else if (!baseSig.hasVarArgs && !currSig.hasVarArgs && currPos.length < basePos.length) {
+    breaking.push(`${label}: maxPosArgs decreased from ${basePos.length} to ${currPos.length}`)
+  } else if (!baseSig.hasVarArgs && (currSig.hasVarArgs || currPos.length > basePos.length)) {
+    const nextMax = currSig.hasVarArgs ? "unbounded" : String(currPos.length)
+    additive.push(`${label}: maxPosArgs expanded from ${basePos.length} to ${nextMax}`)
   }
 
-  const baseReqKw = new Set(baseSig.requiredKwOnlyArgs ?? [])
-  const currReqKw = new Set(currSig.requiredKwOnlyArgs ?? [])
-  for (const arg of [...currReqKw].sort(asciiCompare)) {
-    if (!baseReqKw.has(arg)) {
-      breaking.push(`${label}: added required keyword-only argument "${arg}"`)
-    }
-  }
-  for (const arg of [...baseReqKw].sort(asciiCompare)) {
-    if (!currReqKw.has(arg)) {
-      additive.push(`${label}: required keyword-only argument "${arg}" became optional`)
+  // 2. Existing positional slots (0 .. basePos.length - 1)
+  for (let i = 0; i < basePos.length; i++) {
+    const bp = basePos[i]
+    if (i < currPos.length) {
+      const cp = currPos[i]
+      if (bp.hasDefault && !cp.hasDefault) {
+        breaking.push(`${label}: positional parameter "${bp.name}" at index ${i} changed from optional to required`)
+      } else if (!bp.hasDefault && cp.hasDefault) {
+        additive.push(`${label}: positional parameter "${bp.name}" at index ${i} became optional`)
+      }
+      if (bp.kind === "pos_or_kw") {
+        if (cp.kind === "posonly") {
+          breaking.push(`${label}: parameter "${bp.name}" changed from positional-or-keyword to positional-only`)
+        } else if (cp.name !== bp.name) {
+          breaking.push(`${label}: positional-or-keyword parameter at index ${i} changed from "${bp.name}" to "${cp.name}"`)
+        }
+      } else if (bp.kind === "posonly" && cp.kind === "pos_or_kw") {
+        if (baseSig.hasKwargs) {
+          // Breaks calls like f(1, x=2) that previously bound positional x=1 and forwarded x=2 into **kw.
+          breaking.push(`${label}: positional-only parameter "${bp.name}" changed to positional-or-keyword while **kwargs was accepted`)
+        } else {
+          additive.push(`${label}: parameter "${cp.name}" at index ${i} relaxed from positional-only to positional-or-keyword`)
+        }
+      }
+    } else if (currSig.hasVarArgs && bp.kind === "pos_or_kw" && !currSig.hasKwargs && !currKwByName.has(bp.name)) {
+      breaking.push(`${label}: parameter "${bp.name}" is no longer accepted by keyword`)
     }
   }
 
+  // 3. New positional slots at i >= basePos.length
+  for (let i = basePos.length; i < currPos.length; i++) {
+    const cp = currPos[i]
+    if (!cp.hasDefault) {
+      // Allowed ONLY if cp was ALREADY a required kwonly parameter in baseline (e.g. f(*, x) -> f(x)) without *args.
+      const promotedReqKw = cp.kind === "pos_or_kw" && baseReqKwNames.has(cp.name) && !baseSig.hasVarArgs
+      if (!promotedReqKw) {
+        breaking.push(`${label}: added required positional parameter "${cp.name}" at index ${i}`)
+      } else {
+        additive.push(`${label}: required keyword-only parameter "${cp.name}" relaxed to positional-or-keyword`)
+      }
+    } else if (baseSig.hasVarArgs && cp.kind === "pos_or_kw") {
+      // If baseline accepted *args, calls like f(1, 2, cp=3) now conflict with multiple values for cp.
+      breaking.push(`${label}: added positional-or-keyword parameter "${cp.name}" before *args`)
+    } else {
+      additive.push(`${label}: added optional positional parameter "${cp.name}"`)
+    }
+  }
+
+  // 4. Existing kwonly parameters
+  for (const bp of baseKwOnly) {
+    const match = currKwByName.get(bp.name)
+    if (match) {
+      if (baseSig.hasVarArgs && match.kind === "pos_or_kw") {
+        breaking.push(`${label}: keyword-only parameter "${bp.name}" moved before *args (breaks positional+keyword calls)`)
+      }
+      if (bp.hasDefault && !match.hasDefault) {
+        breaking.push(`${label}: keyword-only parameter "${bp.name}" changed from optional to required`)
+      } else if (!bp.hasDefault && match.hasDefault) {
+        additive.push(`${label}: required keyword-only parameter "${bp.name}" became optional`)
+      }
+    } else if (!currSig.hasKwargs) {
+      breaking.push(`${label}: removed keyword-only parameter "${bp.name}" without **kwargs`)
+    }
+  }
+
+  // 5. Required kwonly parameters in current
+  for (const cp of currKwOnly) {
+    if (!cp.hasDefault && !baseReqKwNames.has(cp.name)) {
+      breaking.push(`${label}: added required keyword-only argument "${cp.name}"`)
+    } else if (cp.hasDefault && !baseKwOnly.some(bp => bp.name === cp.name) && !basePos.some(bp => bp.name === cp.name)) {
+      additive.push(`${label}: added optional keyword-only argument "${cp.name}"`)
+    }
+  }
+
+  // 6. **kwargs compatibility
   if (baseSig.hasKwargs && !currSig.hasKwargs) {
     breaking.push(`${label}: removed **kwargs`)
   } else if (!baseSig.hasKwargs && currSig.hasKwargs) {
     additive.push(`${label}: added **kwargs`)
-  }
-
-  // Ordered parameter binding verification (catches swaps like f(x, y=None) -> f(y, x=None) and pos_or_kw -> posonly even with **kwargs).
-  if (Array.isArray(baseSig.params) && Array.isArray(currSig.params)) {
-    const basePos = baseSig.params.filter(p => p.kind === "posonly" || p.kind === "pos_or_kw")
-    const currPos = currSig.params.filter(p => p.kind === "posonly" || p.kind === "pos_or_kw")
-    const currKwByName = new Map(
-      currSig.params.filter(p => p.kind === "pos_or_kw" || p.kind === "kwonly").map(p => [p.name, p]),
-    )
-
-    for (let i = 0; i < basePos.length; i++) {
-      const bp = basePos[i]
-      if (i < currPos.length) {
-        const cp = currPos[i]
-        if (bp.hasDefault && !cp.hasDefault) {
-          breaking.push(`${label}: positional parameter "${bp.name}" at index ${i} changed from optional to required`)
-        }
-        if (bp.kind === "pos_or_kw") {
-          if (cp.kind === "posonly") {
-            breaking.push(`${label}: parameter "${bp.name}" changed from positional-or-keyword to positional-only`)
-          } else if (cp.name !== bp.name) {
-            breaking.push(`${label}: positional-or-keyword parameter at index ${i} changed from "${bp.name}" to "${cp.name}"`)
-          }
-        } else if (bp.kind === "posonly" && cp.kind === "pos_or_kw") {
-          additive.push(`${label}: parameter "${cp.name}" at index ${i} relaxed from positional-only to positional-or-keyword`)
-        }
-      } else if (!currHasVarArgs) {
-        // Already reported via maxPosArgs decrease.
-      } else if (bp.kind === "pos_or_kw" && !currSig.hasKwargs && !currKwByName.has(bp.name)) {
-        breaking.push(`${label}: parameter "${bp.name}" is no longer accepted by keyword`)
-      }
-    }
-
-    for (const bp of baseSig.params.filter(p => p.kind === "kwonly")) {
-      const match = currKwByName.get(bp.name)
-      if (match) {
-        if (baseHasVarArgs && match.kind === "pos_or_kw") {
-          breaking.push(`${label}: keyword-only parameter "${bp.name}" moved before *args (breaks positional+keyword calls)`)
-        }
-        if (bp.hasDefault && !match.hasDefault) {
-          breaking.push(`${label}: keyword-only parameter "${bp.name}" changed from optional to required`)
-        }
-      } else if (!currSig.hasKwargs) {
-        breaking.push(`${label}: removed keyword-only parameter "${bp.name}" without **kwargs`)
-      }
-    }
-
-    const baseNames = new Set(baseSig.params.map(p => p.name))
-    for (const cp of currSig.params) {
-      if (!baseNames.has(cp.name) && cp.hasDefault) {
-        additive.push(`${label}: added optional parameter "${cp.name}"`)
-      }
-    }
-    return
-  }
-
-  // Fallback for legacy signatures without ordered params array.
-  const baseAccepted = new Set(baseSig.acceptedArgs ?? [])
-  const currAccepted = new Set(currSig.acceptedArgs ?? [])
-  if (!currSig.hasKwargs) {
-    for (const arg of [...baseAccepted].sort(asciiCompare)) {
-      if (!currAccepted.has(arg)) {
-        breaking.push(`${label}: removed accepted argument "${arg}" without **kwargs`)
-      }
-    }
-  }
-  for (const arg of [...currAccepted].sort(asciiCompare)) {
-    if (!baseAccepted.has(arg)) {
-      additive.push(`${label}: added accepted argument "${arg}"`)
-    }
   }
 }
 
@@ -2495,8 +3139,8 @@ function comparePySymbol(label, baseSym, currSym, breaking, additive) {
   }
 
   if (baseSym.kind === "class") {
-    const baseCtor = Object.hasOwn(baseSym, "constructor") ? baseSym.constructor : undefined
-    const currCtor = Object.hasOwn(currSym, "constructor") ? currSym.constructor : undefined
+    const baseCtor = getOwn(baseSym, "constructor")
+    const currCtor = getOwn(currSym, "constructor")
     if (baseCtor) {
       if (!currCtor) {
         breaking.push(`${label}.__init__: constructor removed`)
@@ -2602,10 +3246,27 @@ export function compareApiSurfaces(baseline, current) {
 
   const baseTs = baseline.typescript
   const currTs = current.typescript
+  const baseConds = baseline.typescriptConditions ?? {}
+  const currConds = current.typescriptConditions ?? {}
+
   for (const subpath of Object.keys(baseTs).sort(asciiCompare)) {
     if (!Object.hasOwn(currTs, subpath)) {
       breaking.push(`TS ${subpath}: export subpath removed`)
       continue
+    }
+    if (Object.hasOwn(baseConds, subpath)) {
+      const bSet = new Set(baseConds[subpath])
+      const cSet = new Set(currConds[subpath] ?? [])
+      for (const cond of [...bSet].sort(asciiCompare)) {
+        if (!cSet.has(cond)) {
+          breaking.push(`TS ${subpath}: export condition "${cond}" removed`)
+        }
+      }
+      for (const cond of [...cSet].sort(asciiCompare)) {
+        if (!bSet.has(cond)) {
+          additive.push(`TS ${subpath}: added export condition "${cond}"`)
+        }
+      }
     }
     const baseExports = baseTs[subpath]
     const currExports = currTs[subpath]

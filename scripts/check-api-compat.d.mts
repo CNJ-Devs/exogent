@@ -1,5 +1,11 @@
 export type TsAsyncMode = "sync" | "async" | "mixed"
 
+export interface TsTypeParamDescriptor {
+  name: string
+  constraint: string | null
+  default: string | null
+}
+
 export interface TsParamDescriptor {
   optional: boolean
   rest: boolean
@@ -13,22 +19,27 @@ export interface TsCallSignature {
   asyncMode: TsAsyncMode
   params: TsParamDescriptor[]
   returnType: string
+  typeParams?: TsTypeParamDescriptor[]
 }
 
 export interface TsConstructSignature {
   minArgs: number
   maxArgs: number | null
   params: TsParamDescriptor[]
+  typeParams?: TsTypeParamDescriptor[]
 }
 
 export interface TsPropertyDescriptor {
   optional: boolean
+  type: string
   signatures?: TsCallSignature[]
 }
 
 export interface TsSymbolRecord {
   kind: "function" | "class" | "interface" | "type" | "enum" | "variable" | "namespace"
   hasValue: boolean
+  cycle?: boolean
+  typeParams?: TsTypeParamDescriptor[]
   signatures?: TsCallSignature[]
   constructors?: TsConstructSignature[]
   methods?: Record<string, TsPropertyDescriptor>
@@ -36,6 +47,7 @@ export interface TsSymbolRecord {
   staticMethods?: Record<string, TsPropertyDescriptor>
   staticProperties?: Record<string, TsPropertyDescriptor>
   members?: string[] | Record<string, TsSymbolRecord>
+  extraMembers?: string[]
   unionMembers?: string[]
   discriminant?: string
   variants?: Record<string, { properties: Record<string, TsPropertyDescriptor> }>
@@ -86,6 +98,7 @@ export interface PySymbolRecord {
 export interface ApiSurface {
   schemaVersion: number
   typescript: Record<string, Record<string, TsSymbolRecord>>
+  typescriptConditions: Record<string, string[]>
   python: Record<string, Record<string, PySymbolRecord>>
 }
 
