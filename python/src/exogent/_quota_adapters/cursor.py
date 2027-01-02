@@ -16,7 +16,8 @@ from .._quota import (
     parse_timestamp_ms, parse_utc_datetime_from_text, parse_utilization_percent,
     prepare_quota_launch, probe_quota_help_async, quota_error, quota_unavailable, quota_unsupported,
     redact_sensitive_text_for_model_scan, resolve_observed_at, round_percent, run_quota_cli,
-    sanitize_model_identifier, slugify_window_id, validate_quota_options,
+    sanitize_model_identifier, slugify_window_id, truncate_at_token_boundary,
+    validate_quota_options,
 )
 
 _UNSUPPORTED_NOTE = "Cursor CLI does not support the usage subcommand."
@@ -61,7 +62,7 @@ _CURSOR_3P_POOL_RE = re.compile(
 _CURSOR_3P_TEXT_RE = re.compile(r"\b(?:3p|third[- ]party)\b", re.I | re.ASCII)
 _CURSOR_3P_PROVIDER_OR_MODEL_RE = re.compile(
     r"\b(?:claude(?:-[a-z0-9][a-z0-9.-]*)?|anthropic|gpt-(?:4o|[0-9][a-z0-9.-]*)|"
-    r"chatgpt-4o(?:-latest)?|openai|gemini-[0-9][a-z0-9.-]*|o[1-9](?:-[a-z0-9][a-z0-9.-]*)?)\b",
+    r"chatgpt-4o(?:-latest)?|openai|gemini(?:-[a-z0-9][a-z0-9.-]*)?|o[1-9](?:-[a-z0-9][a-z0-9.-]*)?)\b",
     re.I | re.ASCII,
 )
 _CURSOR_FIRST_PARTY_ONLY_RE = re.compile(
@@ -86,7 +87,7 @@ _CURSOR_CONTEXT_LIMIT_RE = re.compile(r"\bcontext[ \t]+(?:window|length|token)[ 
 
 
 def _clip_cursor_raw_text(value: str) -> str:
-    capped = value[:MAX_PASSIVE_DIAGNOSTIC_CHARS] if len(value) > MAX_PASSIVE_DIAGNOSTIC_CHARS else value
+    capped = truncate_at_token_boundary(value, MAX_PASSIVE_DIAGNOSTIC_CHARS)
     return strip_zero_width(strip_ansi(capped)).strip()
 
 
@@ -336,9 +337,10 @@ def parse_cursor_quota_limit_observation(value: Any, options: dict | None = None
         extracted["texts"].append(plain_text)
 
     raw_joined = "\n".join(extracted["texts"]).strip()
-    raw_capped = raw_joined[:MAX_PASSIVE_DIAGNOSTIC_CHARS] if len(raw_joined) > MAX_PASSIVE_DIAGNOSTIC_CHARS else raw_joined
+    raw_capped = truncate_at_token_boundary(raw_joined, MAX_PASSIVE_DIAGNOSTIC_CHARS)
     combined_text = bound_diagnostic_text(raw_capped)
-    text_without_context = _CURSOR_CONTEXT_LIMIT_RE.sub(" ", combined_text)
+    redacted_full_text = redact_sensitive_text_for_model_scan(raw_capped)
+    text_without_context = _CURSOR_CONTEXT_LIMIT_RE.sub(" ", redacted_full_text)
 
     # Reject auth, permission, and network/timeout errors before checking 3P quota patterns.
     if any(_CURSOR_NON_QUOTA_ERROR_CODE_RE.fullmatch(code) for code in extracted["codes"]):
@@ -353,11 +355,12 @@ def parse_cursor_quota_limit_observation(value: Any, options: dict | None = None
     structured_3p_model = _sanitize_cursor_3p_model(extracted["rawModel"])
     has_structured_3p = has_3p_code or has_3p_pool or structured_3p_model is not None
 
-    clauses = _split_cursor_diagnostic_clauses(raw_capped)
+    # Redact full bounded text BEFORE splitting clauses so punctuation inside emails (e.g. '!' in local-part)
+    # can never detach a model-shaped username fragment from its '@domain' context.
+    clauses = _split_cursor_diagnostic_clauses(redacted_full_text)
     matching_clauses: list[str] = []
     for clause in clauses:
-        redacted_clause = redact_sensitive_text_for_model_scan(clause)
-        cleaned_clause = _CURSOR_CONTEXT_LIMIT_RE.sub(" ", redacted_clause)
+        cleaned_clause = _CURSOR_CONTEXT_LIMIT_RE.sub(" ", clause)
         if _CURSOR_QUOTA_LIMIT_TEXT_RE.search(cleaned_clause) is None:
             continue
         if _CURSOR_3P_TEXT_RE.search(cleaned_clause) is not None:
@@ -377,7 +380,7 @@ def parse_cursor_quota_limit_observation(value: Any, options: dict | None = None
     model = _extract_cursor_3p_model(
         extracted["rawModel"],
         matching_clauses,
-        combined_text if has_structured_3p else "",
+        redacted_full_text if has_structured_3p else "",
     )
 
     resets_at: str | None = None

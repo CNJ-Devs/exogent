@@ -12,7 +12,7 @@ import {
   normalizeIsoTimestamp, nowIso, parseRelativeResetFromText, parseTimestampMs, parseUtcDateTimeFromText,
   parseUtilizationPercent, prepareQuotaLaunch, probeQuotaHelpAsync, quotaError, quotaUnavailable,
   quotaUnsupported, redactSensitiveTextForModelScan, resolveObservedAt, roundPercent, runQuotaCli,
-  sanitizeModelIdentifier, slugifyWindowId, validateQuotaOptions,
+  sanitizeModelIdentifier, slugifyWindowId, truncateAtTokenBoundary, validateQuotaOptions,
 } from "./quota.js"
 import type {
   AdapterProfile, CapabilitiesContext, DiscoveredModel, InvocationContext, OneshotCliAdapter,
@@ -196,7 +196,7 @@ const cursorNonQuotaErrorCodePattern = /^(?:401|403|502|503|504|needs_auth|permi
 const cursorNonQuotaErrorTextPattern = /\b(?:http[ \t]*40[13]|401[ \t]+unauthorized|403[ \t]+forbidden|unauthorized|unauthenticated|forbidden|access[ \t]+denied|permission[ \t]+denied|invalid[ \t]+api[ \t]+key|authentication[ \t]+(?:failed|required)|not[ \t]+(?:logged[ \t]+in|authenticated)|network[ \t]+(?:error|timeout|failure)|timed?[ \t]*out|econnrefused|econnreset|enotfound|etimedout|connection[ \t]+(?:reset|refused|closed|failed)|socket[ \t]+hang[ \t]+up)\b/i
 const cursor3pPoolPattern = /^(?:3p|third[_ -]?party|external[_ -]?models?|claude[_ -]?(?:and[_ -]?)?gpt)$/i
 const cursor3pTextPattern = /\b(?:3p|third[- ]party)\b/i
-const cursor3pProviderOrModelPattern = /\b(?:claude(?:-[a-z0-9][a-z0-9.-]*)?|anthropic|gpt-(?:4o|[0-9][a-z0-9.-]*)|chatgpt-4o(?:-latest)?|openai|gemini-[0-9][a-z0-9.-]*|o[1-9](?:-[a-z0-9][a-z0-9.-]*)?)\b/i
+const cursor3pProviderOrModelPattern = /\b(?:claude(?:-[a-z0-9][a-z0-9.-]*)?|anthropic|gpt-(?:4o|[0-9][a-z0-9.-]*)|chatgpt-4o(?:-latest)?|openai|gemini(?:-[a-z0-9][a-z0-9.-]*)?|o[1-9](?:-[a-z0-9][a-z0-9.-]*)?)\b/i
 const cursorFirstPartyOnlyPattern = /\b(?:grok(?:-[a-z0-9._-]+)?|cursor[ \t]+(?:pro|business|enterprise|team|plan))\b/i
 const cursorQuotaLimitTextPattern = /\b(?:rate[ \t]+limit(?:ed|s?[ \t]+(?:reached|exceeded|exhausted|hit))|too[ \t]+many[ \t]+requests|http[ \t]*429|(?:quota|usage[ \t]+limit|model[ \t]+(?:limit|cap|quota)|(?:3p|third[- ]party)[ \t]+(?:[a-z0-9._()-]+[ \t]+){0,3}(?:limit|cap|quota|allowance)|limit|cap|allowance)[ \t]+(?:reached|exceeded|exhausted|hit)|(?:reached|exceeded|exhausted|hit)[ \t]+(?:your[ \t]+|the[ \t]+)?(?:[a-z0-9._()-]+[ \t]+){0,4}(?:limit|cap|quota|allowance))\b/i
 
@@ -214,7 +214,7 @@ interface ExtractedCursorDiagnostic {
 }
 
 function clipCursorRawText(value: string): string {
-  const capped = value.length > MAX_PASSIVE_DIAGNOSTIC_CHARS ? value.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS) : value
+  const capped = truncateAtTokenBoundary(value, MAX_PASSIVE_DIAGNOSTIC_CHARS)
   return stripZeroWidth(stripAnsi(capped)).trim()
 }
 
@@ -429,11 +429,10 @@ export function parseCursorQuotaLimitObservation(
   }
 
   const rawJoined = extracted.texts.join("\n").trim()
-  const rawCapped = rawJoined.length > MAX_PASSIVE_DIAGNOSTIC_CHARS
-    ? rawJoined.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS)
-    : rawJoined
+  const rawCapped = truncateAtTokenBoundary(rawJoined, MAX_PASSIVE_DIAGNOSTIC_CHARS)
   const combinedText = boundDiagnosticText(rawCapped)
-  const textWithoutContextLimit = combinedText.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
+  const redactedFullText = redactSensitiveTextForModelScan(rawCapped)
+  const textWithoutContextLimit = redactedFullText.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
 
   // Reject auth, permission, and network/timeout errors before checking 3P quota patterns.
   if (extracted.codes.some(code => cursorNonQuotaErrorCodePattern.test(code))) return undefined
@@ -446,10 +445,11 @@ export function parseCursorQuotaLimitObservation(
   const structured3pModel = sanitizeCursor3pModel(extracted.rawModel)
   const hasStructured3p = has3pCode || has3pPool || structured3pModel !== undefined
 
-  const clauses = splitCursorDiagnosticClauses(rawCapped)
+  // Redact full bounded text BEFORE splitting clauses so punctuation inside emails (e.g. '!' in local-part)
+  // can never detach a model-shaped username fragment from its '@domain' context.
+  const clauses = splitCursorDiagnosticClauses(redactedFullText)
   const matchingClauses = clauses.filter(clause => {
-    const redactedClause = redactSensitiveTextForModelScan(clause)
-    const cleaned = redactedClause.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
+    const cleaned = clause.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
     if (!cursorQuotaLimitTextPattern.test(cleaned)) return false
     const clauseHas3pWord = cursor3pTextPattern.test(cleaned)
     if (clauseHas3pWord) return true
@@ -465,7 +465,7 @@ export function parseCursorQuotaLimitObservation(
   const model = extractCursor3pModel(
     extracted.rawModel,
     matchingClauses,
-    hasStructured3p ? combinedText : "",
+    hasStructured3p ? redactedFullText : "",
   )
 
   // Fail closed when structured numeric/timestamp fields are explicitly present but invalid.

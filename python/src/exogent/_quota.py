@@ -123,8 +123,7 @@ _ALLOWLISTED_TEXT_MODEL_ID_RE = re.compile(
     re.I | re.ASCII,
 )
 
-_REDACT_URL_RE = re.compile(r"https?://[^\s\"'<>)]+", re.I | re.ASCII)
-_REDACT_EMAIL_RE = re.compile(r"[^\s@\"'<>()]+@[^\s@\"'<>()]+", re.ASCII)
+_REDACT_NON_WHITESPACE_RE = re.compile(r"\S+")
 _REDACT_AUTH_SCHEME_RE = re.compile(
     r"\bauthorization(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)(?:bearer|basic|token)"
     r"(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+",
@@ -139,15 +138,29 @@ _REDACT_CREDENTIAL_PAIR_RE = re.compile(
 _REDACT_ASSIGNED_TOKEN_RE = re.compile(r"\btoken[ \t]*[:=][ \t]*\S+", re.I | re.ASCII)
 
 
+def truncate_at_token_boundary(text: str, max_chars: int = MAX_PASSIVE_DIAGNOSTIC_CHARS) -> str:
+    if len(text) <= max_chars:
+        return text
+    if text[max_chars].isspace():
+        return text[:max_chars]
+    cut = max_chars
+    while cut > 0 and not text[cut - 1].isspace():
+        cut -= 1
+    return text[:cut]
+
+
 def bound_diagnostic_text(text: str) -> str:
-    capped = text[:MAX_PASSIVE_DIAGNOSTIC_CHARS] if len(text) > MAX_PASSIVE_DIAGNOSTIC_CHARS else text
+    capped = truncate_at_token_boundary(text, MAX_PASSIVE_DIAGNOSTIC_CHARS)
     return re.sub(r"[ \t]+", " ", capped).strip()
 
 
 def redact_sensitive_text_for_model_scan(text: str) -> str:
-    redacted = bound_diagnostic_text(text)
-    redacted = _REDACT_URL_RE.sub(" ", redacted)
-    redacted = _REDACT_EMAIL_RE.sub(" ", redacted)
+    # Single-pass O(N) token scan removes any email ('@') or URL ('://') token without regex backtracking,
+    # preserving line breaks for subsequent clause splitting.
+    redacted = _REDACT_NON_WHITESPACE_RE.sub(
+        lambda m: " " if ("@" in m.group(0) or "://" in m.group(0)) else m.group(0),
+        bound_diagnostic_text(text),
+    )
     redacted = _REDACT_AUTH_SCHEME_RE.sub(" ", redacted)
     redacted = _REDACT_CREDENTIAL_PAIR_RE.sub(" ", redacted)
     redacted = _REDACT_ASSIGNED_TOKEN_RE.sub(" ", redacted)

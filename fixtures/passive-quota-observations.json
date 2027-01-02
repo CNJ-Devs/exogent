@@ -855,6 +855,50 @@
         ],
         "note": "Third-party model quota limit reached."
       }
+    },
+    {
+      "name": "email local-part containing exclamation mark does not bypass redaction before clause splitting (R3 P1)",
+      "input": "3p limit reached for user claude-opus-4-6!ops@example.org",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "bare Gemini usage limit reached produces a valid 3P observation (R3 P2-2)",
+      "input": "Gemini usage limit reached",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
     }
   ],
   "negative": [

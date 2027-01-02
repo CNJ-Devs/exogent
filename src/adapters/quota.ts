@@ -147,21 +147,29 @@ const STRICT_VERSIONED_MODEL_BODY = [
 const ALLOWLISTED_MODEL_ID_PATTERN = new RegExp(`^${MODEL_PROVIDER_PREFIX}(?:${STRICT_VERSIONED_MODEL_BODY}|sonnet|opus|haiku)$`, "i")
 const ALLOWLISTED_TEXT_MODEL_ID_PATTERN = new RegExp(`^${MODEL_PROVIDER_PREFIX}(?:${STRICT_VERSIONED_MODEL_BODY})$`, "i")
 
-const REDACT_URL_PATTERN = /https?:\/\/[^\s"'<>)]+/gi
-const REDACT_EMAIL_PATTERN = /[^\s@"'<>()]+@[^\s@"'<>()]+/g
 const REDACT_AUTH_SCHEME_PATTERN = /\bauthorization(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)(?:bearer|basic|token)(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+/gi
 const REDACT_CREDENTIAL_PAIR_PATTERN = /\b(?:authorization|bearer|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|secret|password|passwd|cookie|session[_-]?id)(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+/gi
 const REDACT_ASSIGNED_TOKEN_PATTERN = /\btoken[ \t]*[:=][ \t]*\S+/gi
 
+export function truncateAtTokenBoundary(text: string, maxChars = MAX_PASSIVE_DIAGNOSTIC_CHARS): string {
+  if (text.length <= maxChars) return text
+  if (/\s/.test(text[maxChars]!)) return text.slice(0, maxChars)
+  let cut = maxChars
+  while (cut > 0 && !/\s/.test(text[cut - 1]!)) cut--
+  return text.slice(0, cut)
+}
+
 export function boundDiagnosticText(text: string): string {
-  const capped = text.length > MAX_PASSIVE_DIAGNOSTIC_CHARS ? text.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS) : text
-  return capped.replace(/[ \t]+/g, " ").trim()
+  return truncateAtTokenBoundary(text, MAX_PASSIVE_DIAGNOSTIC_CHARS).replace(/[ \t]+/g, " ").trim()
 }
 
 export function redactSensitiveTextForModelScan(text: string): string {
-  return boundDiagnosticText(text)
-    .replace(REDACT_URL_PATTERN, " ")
-    .replace(REDACT_EMAIL_PATTERN, " ")
+  // Single-pass O(N) token scan removes any email ('@') or URL ('://') token without regex backtracking,
+  // preserving line breaks for subsequent clause splitting.
+  const withoutEmailsAndUrls = boundDiagnosticText(text).replace(/\S+/g, token =>
+    token.includes("@") || token.includes("://") ? " " : token,
+  )
+  return withoutEmailsAndUrls
     .replace(REDACT_AUTH_SCHEME_PATTERN, " ")
     .replace(REDACT_CREDENTIAL_PAIR_PATTERN, " ")
     .replace(REDACT_ASSIGNED_TOKEN_PATTERN, " ")

@@ -218,6 +218,23 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
             final = out.finish(1, huge_diag)
             self.assertEqual(final["type"], "error")
 
+        # R3 P1: truncation at 16,384 chars right before '@' drops the partial token instead of leaking email local-part.
+        prefix = "3p limit reached "
+        pad_len = 16_384 - len(prefix) - len("claude-opus-4-6")
+        truncated_before_at = prefix + ("x " * (pad_len // 2)) + (" " if pad_len % 2 else "") + "claude-opus-4-6@example.org"
+        trunc_obs = parse_cursor_quota_limit_observation(truncated_before_at, opts)
+        self.assertIsNotNone(trunc_obs)
+        self.assertNotIn("model", trunc_obs)
+        self.assertNotIn("claude-opus-4-6", json.dumps(trunc_obs))
+
+        # R3 P2-1: untruncated ~16 KiB unbroken non-whitespace characters without '@' stay strictly linear (< 20ms).
+        unbroken_start = time.monotonic()
+        unbroken_obs = parse_cursor_quota_limit_observation("3p limit reached " + ("a" * 16_360), opts)
+        self.assertIsNone(parse_cursor_quota_limit_observation("a" * 16_384, opts))
+        unbroken_ms = (time.monotonic() - unbroken_start) * 1000.0
+        self.assertIsNotNone(unbroken_obs)
+        self.assertLess(unbroken_ms, 20.0)
+
     def test_read_event_and_turn_output_hooks(self):
         claude = get_builtin_adapter("claude")
         cursor = get_builtin_adapter("cursor")

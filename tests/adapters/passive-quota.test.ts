@@ -180,6 +180,23 @@ describe("passive quota observation conformance fixtures (#41)", () => {
     const hugeDuration = parseCursorQuotaLimitObservation("3p limit reached retry in " + "9".repeat(5_000) + "s", opts)
     expect(hugeDuration).toMatchObject({ provider: "cursor", source: "cursor_3p_limit", limited: true, pool: "third_party" })
     expect(hugeDuration?.resetsAt).toBeUndefined()
+
+    // R3 P1: truncation at 16,384 chars right before '@' must drop the partial token rather than unmasking an email local-part.
+    const prefix = "3p limit reached "
+    const padLen = 16_384 - prefix.length - "claude-opus-4-6".length
+    const truncatedBeforeAt = prefix + "x ".repeat(Math.floor(padLen / 2)) + (padLen % 2 ? " " : "") + "claude-opus-4-6@example.org"
+    const truncObs = parseCursorQuotaLimitObservation(truncatedBeforeAt, opts)
+    expect(truncObs).toMatchObject({ provider: "cursor", source: "cursor_3p_limit", limited: true, pool: "third_party" })
+    expect(truncObs?.model).toBeUndefined()
+    expect(JSON.stringify(truncObs)).not.toContain("claude-opus-4-6")
+
+    // R3 P2-1: untruncated ~16 KiB unbroken non-whitespace characters without '@' stay strictly linear (< 20ms).
+    const unbrokenStart = performance.now()
+    const unbrokenObs = parseCursorQuotaLimitObservation("3p limit reached " + "a".repeat(16_360), opts)
+    expect(parseCursorQuotaLimitObservation("a".repeat(16_384), opts)).toBeUndefined()
+    const unbrokenMs = performance.now() - unbrokenStart
+    expect(unbrokenObs).toMatchObject({ provider: "cursor", source: "cursor_3p_limit", limited: true, pool: "third_party" })
+    expect(unbrokenMs).toBeLessThan(20)
   })
 })
 
