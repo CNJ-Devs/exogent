@@ -129,11 +129,44 @@ const NAMED_MONTH_UTC_PATTERN = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:
 const DAY_MONTH_UTC_PATTERN = /\b([0-9]{1,2})[ \t]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[ \t]+([0-9]{4})(?:,[ \t]*|[ \t]+)(?:at[ \t]+)?([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:[ \t]*(am|pm))?[ \t]*(utc|gmt)\b/i
 const RESET_DURATION_CUE_PATTERN = /\b(?:resets?[ \t]+in|try[ \t]+again[ \t]+in|retry[ \t]+(?:in|after)|available[ \t]+(?:again[ \t]+)?in|wait(?:[ \t]+for)?|back[ \t]+in)[ \t]+(?:about[ \t]+|approximately[ \t]+)?([^\r\n.;]{1,128})/i
 const DURATION_TOKEN_PATTERN = /^(?:(?:,[ \t]*and|and|,)[ \t]+)?([0-9]{1,9})[ \t]*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[ \t]*/i
-const ALLOWLISTED_MODEL_ID_PATTERN = /^(?:(?:anthropic|openai|google|xai|x-ai|deepseek|meta|mistral|cohere|qwen)\/)?(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|o[1-9](?:-[a-z0-9][a-z0-9._-]*)?|gemini(?:-[a-z0-9][a-z0-9._-]*)?|grok(?:-[a-z0-9][a-z0-9._-]*)?|deepseek(?:-[a-z0-9][a-z0-9._-]*)?|llama(?:-[a-z0-9][a-z0-9._-]*)?|mistral(?:-[a-z0-9][a-z0-9._-]*)?|mixtral(?:-[a-z0-9][a-z0-9._-]*)?|qwen(?:-[a-z0-9][a-z0-9._-]*)?|composer(?:-[a-z0-9][a-z0-9._-]*)?|sonnet|opus|haiku)$/i
+const MODEL_PROVIDER_PREFIX = "(?:(?:anthropic|openai|google|xai|x-ai|deepseek|mistral|qwen|meta)\\/)?"
+const STRICT_VERSIONED_MODEL_BODY = [
+  "claude-(?:[0-9]{1,2}(?:[.-][0-9]{1,2})*-(?:opus|sonnet|haiku|instant)|(?:opus|sonnet|haiku)(?:-[0-9]{1,2}(?:[.-][0-9]{1,2})*)?)(?:-(?:latest|preview|thinking|fast|max|v[0-9]{1,2}|20[2-9][0-9][0-9]{4}))*",
+  "gpt-(?:4o|[0-9]{1,2}(?:[.-][0-9]{1,2})*)(?:-(?:o|4o|turbo|mini|nano|pro|codex|chat|audio|realtime|search|preview|latest|max|high|low|medium|astra|20[2-9][0-9](?:-[0-9]{2}-[0-9]{2})?))*",
+  "chatgpt-4o(?:-latest)?",
+  "o[1-9](?:-(?:mini|pro|preview|high|low|medium|deep-research|20[2-9][0-9]-[0-9]{2}-[0-9]{2}))*",
+  "gemini-[0-9]{1,2}(?:[.-][0-9]{1,2})*-(?:pro|flash|ultra|nano)(?:-(?:lite|exp|preview|latest|thinking|[0-9]{3}|[0-9]{2}-[0-9]{2}|20[2-9][0-9][0-9]{4}))*",
+  "grok-(?:[0-9]{1,2}(?:[.-][0-9]{1,2})*|code)(?:-(?:mini|fast|code|beta|vision|latest|build|heavy|[0-9]{1,4}))*",
+  "deepseek-(?:r[0-9]{1,2}|v[0-9]{1,2}(?:\\.[0-9]{1,2})*|chat|coder|reasoner)(?:-(?:distill|lite|pro|flash|free|[0-9]{4}))*",
+  "qwen[0-9]{1,2}(?:[.-][0-9]{1,2})*(?:-(?:coder|max|plus|turbo|instruct|thinking|[0-9]{1,3}b))*",
+  "llama-[0-9]{1,2}(?:[.-][0-9]{1,2})*(?:-(?:[0-9]{1,3}b|instruct|chat|versatile|instant|scout|maverick))*",
+  "mistral-(?:small|medium|large|nemo|codestral)(?:-(?:latest|[0-9]{4}))*",
+  "mixtral-[0-9]{1,2}x[0-9]{1,2}b(?:-(?:instruct|v[0-9]{1,2}(?:\\.[0-9]{1,2})*))*",
+  "composer-[0-9]{1,2}(?:[.-][0-9]{1,2})*",
+].join("|")
+const ALLOWLISTED_MODEL_ID_PATTERN = new RegExp(`^${MODEL_PROVIDER_PREFIX}(?:${STRICT_VERSIONED_MODEL_BODY}|sonnet|opus|haiku)$`, "i")
+const ALLOWLISTED_TEXT_MODEL_ID_PATTERN = new RegExp(`^${MODEL_PROVIDER_PREFIX}(?:${STRICT_VERSIONED_MODEL_BODY})$`, "i")
+
+const REDACT_URL_PATTERN = /https?:\/\/[^\s"'<>)]+/gi
+const REDACT_EMAIL_PATTERN = /[^\s@"'<>()]+@[^\s@"'<>()]+/g
+const REDACT_AUTH_SCHEME_PATTERN = /\bauthorization(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)(?:bearer|basic|token)(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+/gi
+const REDACT_CREDENTIAL_PAIR_PATTERN = /\b(?:authorization|bearer|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|secret|password|passwd|cookie|session[_-]?id)(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+/gi
+const REDACT_ASSIGNED_TOKEN_PATTERN = /\btoken[ \t]*[:=][ \t]*\S+/gi
 
 export function boundDiagnosticText(text: string): string {
   const capped = text.length > MAX_PASSIVE_DIAGNOSTIC_CHARS ? text.slice(0, MAX_PASSIVE_DIAGNOSTIC_CHARS) : text
   return capped.replace(/[ \t]+/g, " ").trim()
+}
+
+export function redactSensitiveTextForModelScan(text: string): string {
+  return boundDiagnosticText(text)
+    .replace(REDACT_URL_PATTERN, " ")
+    .replace(REDACT_EMAIL_PATTERN, " ")
+    .replace(REDACT_AUTH_SCHEME_PATTERN, " ")
+    .replace(REDACT_CREDENTIAL_PAIR_PATTERN, " ")
+    .replace(REDACT_ASSIGNED_TOKEN_PATTERN, " ")
+    .replace(/[ \t]+/g, " ")
+    .trim()
 }
 
 function isLeapYear(year: number): boolean {
@@ -305,11 +338,13 @@ export function parseUtilizationPercent(
   return undefined
 }
 
-export function sanitizeModelIdentifier(value: unknown): string | undefined {
+export function sanitizeModelIdentifier(value: unknown, allowBareFamily = true): string | undefined {
   const text = nonEmptyString(value)
   if (!text || text.length > 80) return undefined
-  const cleaned = text.replace(/^[("'`[]+|[.,;:)"'`\]]+$/g, "")
-  if (!cleaned || cleaned.length > 64 || !ALLOWLISTED_MODEL_ID_PATTERN.test(cleaned)) return undefined
+  const cleaned = text.replace(/^[("'`[]+|[.,;:!?)`'"\]]+$/g, "")
+  if (!cleaned || cleaned.length > 64 || cleaned.includes("_")) return undefined
+  const pattern = allowBareFamily ? ALLOWLISTED_MODEL_ID_PATTERN : ALLOWLISTED_TEXT_MODEL_ID_PATTERN
+  if (!pattern.test(cleaned)) return undefined
   return cleaned.toLowerCase()
 }
 

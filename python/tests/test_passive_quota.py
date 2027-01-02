@@ -108,6 +108,8 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
                 serialized = json.dumps(expected)
                 self.assertNotIn("alice@example.invalid", serialized)
                 self.assertNotIn("acct-secret-123", serialized)
+                self.assertNotIn("claude-acct-secret-123", serialized)
+                self.assertNotIn("claude-jane_doe", serialized)
                 self.assertNotIn("sk-secret-token", serialized)
                 self.assertNotIn("Bearer", serialized)
                 self.assertNotIn("/internal/secret/path.js", serialized)
@@ -152,7 +154,16 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
         for value in bad_cursor:
             self.assertIsNone(parse_cursor_quota_limit_observation(value, opts))
 
-        for bad_model in ("sk-ant-secret-key-123", "acct-secret-123", "openai/acct-secret-123", "Jane Doe"):
+        for bad_model in (
+            "sk-ant-secret-key-123",
+            "acct-secret-123",
+            "openai/acct-secret-123",
+            "claude-acct-secret-123",
+            "claude-jane_doe",
+            "gpt-acct-secret-123",
+            "claude-opus-123456789012",
+            "Jane Doe",
+        ):
             parsed = parse_cursor_quota_limit_observation(
                 {"type": "error", "error": {"message": "3P model limit reached", "pool": "3p", "model": bad_model}},
                 opts,
@@ -160,6 +171,33 @@ class PassiveQuotaConformanceTests(unittest.TestCase):
             self.assertIsNotNone(parsed)
             self.assertNotIn("model", parsed)
             self.assertNotIn(bad_model, json.dumps(parsed))
+
+            parsed_claude = parse_claude_rate_limit_event(
+                {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour", "model": bad_model, "utilization": 0.4}},
+                opts,
+            )
+            self.assertIsNotNone(parsed_claude)
+            self.assertNotIn("model", parsed_claude)
+            self.assertNotIn(bad_model, json.dumps(parsed_claude))
+
+        for good_model in (
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-3-7-sonnet-20250219",
+            "claude-3.5-sonnet",
+            "anthropic/claude-sonnet-4-5",
+            "gpt-5.4",
+            "gpt-4o-mini",
+            "gpt-5.3-codex",
+            "o3-mini",
+            "gemini-2.5-pro",
+        ):
+            parsed = parse_cursor_quota_limit_observation(
+                {"type": "error", "error": {"message": "3P model limit reached", "pool": "3p", "model": good_model}},
+                opts,
+            )
+            self.assertIsNotNone(parsed)
+            self.assertEqual(parsed.get("model"), good_model)
 
         # P1-3 & P1-4: adversarial whitespace scaling (ReDoS) and 5,000-digit durations stay linear and safe.
         start = time.monotonic()

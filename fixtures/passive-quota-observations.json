@@ -459,6 +459,38 @@
           }
         ]
       }
+    },
+    {
+      "name": "structured Claude model with prefix-like secret suffix is omitted (R2 P1-1)",
+      "input": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "model": "claude-acct-secret-123",
+          "utilization": 0.4,
+          "resetsAt": 1798786800
+        }
+      },
+      "expected": {
+        "provider": "claude",
+        "source": "claude_rate_limit_event",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "ok",
+        "limited": false,
+        "pool": "five_hour",
+        "resetsAt": "2027-01-01T07:00:00.000Z",
+        "windows": [
+          {
+            "id": "five-hour",
+            "label": "5-hour limit",
+            "window": "5h",
+            "usedPercent": 40,
+            "remainingPercent": 60,
+            "resetsAt": "2027-01-01T07:00:00.000Z"
+          }
+        ]
+      }
     }
   ],
   "cursor": [
@@ -757,6 +789,72 @@
         ],
         "note": "Third-party model quota limit reached."
       }
+    },
+    {
+      "name": "Bearer token with claude- prefix does not leak into model, note, id, or label (R2 P1-1)",
+      "input": "3p limit reached Authorization: Bearer claude-acct-secret-123",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "email username with claude- prefix does not leak into model, note, id, or label (R2 P1-1)",
+      "input": "3p limit reached for user claude-jane_doe@example.org",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
+    },
+    {
+      "name": "Bearer token matching real model grammar is still redacted from free text (R2 P1-1)",
+      "input": "3p limit reached Authorization: Bearer claude-opus-4-6",
+      "expected": {
+        "provider": "cursor",
+        "source": "cursor_3p_limit",
+        "observedAt": "2027-01-01T00:00:00.000Z",
+        "status": "limited",
+        "limited": true,
+        "pool": "third_party",
+        "windows": [
+          {
+            "id": "third-party",
+            "label": "Third-party model limit",
+            "group": "Third-party models",
+            "usedPercent": 100,
+            "remainingPercent": 0
+          }
+        ],
+        "note": "Third-party model quota limit reached."
+      }
     }
   ],
   "negative": [
@@ -894,6 +992,11 @@
       "name": "cursor first-party Grok limit suggesting Claude is rejected (P2-2)",
       "provider": "cursor",
       "input": "Grok usage limit reached. Switch to Claude."
+    },
+    {
+      "name": "cursor non-3P limit with claude- email username is not misclassified as 3P (R2 P1-1)",
+      "provider": "cursor",
+      "input": "Usage limit reached for user claude-jane_doe@example.org"
     },
     {
       "name": "unknown provider returns undefined",

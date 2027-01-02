@@ -99,20 +99,59 @@ _DURATION_TOKEN_RE = re.compile(
     r"^(?:(?:,[ \t]*and|and|,)[ \t]+)?([0-9]{1,9})[ \t]*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[ \t]*",
     re.I | re.ASCII,
 )
+_MODEL_PROVIDER_PREFIX = r"(?:(?:anthropic|openai|google|xai|x-ai|deepseek|mistral|qwen|meta)/)?"
+_STRICT_VERSIONED_MODEL_BODY = "|".join((
+    r"claude-(?:[0-9]{1,2}(?:[.-][0-9]{1,2})*-(?:opus|sonnet|haiku|instant)|(?:opus|sonnet|haiku)(?:-[0-9]{1,2}(?:[.-][0-9]{1,2})*)?)(?:-(?:latest|preview|thinking|fast|max|v[0-9]{1,2}|20[2-9][0-9][0-9]{4}))*",
+    r"gpt-(?:4o|[0-9]{1,2}(?:[.-][0-9]{1,2})*)(?:-(?:o|4o|turbo|mini|nano|pro|codex|chat|audio|realtime|search|preview|latest|max|high|low|medium|astra|20[2-9][0-9](?:-[0-9]{2}-[0-9]{2})?))*",
+    r"chatgpt-4o(?:-latest)?",
+    r"o[1-9](?:-(?:mini|pro|preview|high|low|medium|deep-research|20[2-9][0-9]-[0-9]{2}-[0-9]{2}))*",
+    r"gemini-[0-9]{1,2}(?:[.-][0-9]{1,2})*-(?:pro|flash|ultra|nano)(?:-(?:lite|exp|preview|latest|thinking|[0-9]{3}|[0-9]{2}-[0-9]{2}|20[2-9][0-9][0-9]{4}))*",
+    r"grok-(?:[0-9]{1,2}(?:[.-][0-9]{1,2})*|code)(?:-(?:mini|fast|code|beta|vision|latest|build|heavy|[0-9]{1,4}))*",
+    r"deepseek-(?:r[0-9]{1,2}|v[0-9]{1,2}(?:\.[0-9]{1,2})*|chat|coder|reasoner)(?:-(?:distill|lite|pro|flash|free|[0-9]{4}))*",
+    r"qwen[0-9]{1,2}(?:[.-][0-9]{1,2})*(?:-(?:coder|max|plus|turbo|instruct|thinking|[0-9]{1,3}b))*",
+    r"llama-[0-9]{1,2}(?:[.-][0-9]{1,2})*(?:-(?:[0-9]{1,3}b|instruct|chat|versatile|instant|scout|maverick))*",
+    r"mistral-(?:small|medium|large|nemo|codestral)(?:-(?:latest|[0-9]{4}))*",
+    r"mixtral-[0-9]{1,2}x[0-9]{1,2}b(?:-(?:instruct|v[0-9]{1,2}(?:\.[0-9]{1,2})*))*",
+    r"composer-[0-9]{1,2}(?:[.-][0-9]{1,2})*",
+))
 _ALLOWLISTED_MODEL_ID_RE = re.compile(
-    r"^(?:(?:anthropic|openai|google|xai|x-ai|deepseek|meta|mistral|cohere|qwen)/)?"
-    r"(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|"
-    r"o[1-9](?:-[a-z0-9][a-z0-9._-]*)?|gemini(?:-[a-z0-9][a-z0-9._-]*)?|grok(?:-[a-z0-9][a-z0-9._-]*)?|"
-    r"deepseek(?:-[a-z0-9][a-z0-9._-]*)?|llama(?:-[a-z0-9][a-z0-9._-]*)?|mistral(?:-[a-z0-9][a-z0-9._-]*)?|"
-    r"mixtral(?:-[a-z0-9][a-z0-9._-]*)?|qwen(?:-[a-z0-9][a-z0-9._-]*)?|composer(?:-[a-z0-9][a-z0-9._-]*)?|"
-    r"sonnet|opus|haiku)$",
+    rf"^{_MODEL_PROVIDER_PREFIX}(?:{_STRICT_VERSIONED_MODEL_BODY}|sonnet|opus|haiku)$",
     re.I | re.ASCII,
 )
+_ALLOWLISTED_TEXT_MODEL_ID_RE = re.compile(
+    rf"^{_MODEL_PROVIDER_PREFIX}(?:{_STRICT_VERSIONED_MODEL_BODY})$",
+    re.I | re.ASCII,
+)
+
+_REDACT_URL_RE = re.compile(r"https?://[^\s\"'<>)]+", re.I | re.ASCII)
+_REDACT_EMAIL_RE = re.compile(r"[^\s@\"'<>()]+@[^\s@\"'<>()]+", re.ASCII)
+_REDACT_AUTH_SCHEME_RE = re.compile(
+    r"\bauthorization(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)(?:bearer|basic|token)"
+    r"(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+",
+    re.I | re.ASCII,
+)
+_REDACT_CREDENTIAL_PAIR_RE = re.compile(
+    r"\b(?:authorization|bearer|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|"
+    r"id[_-]?token|auth[_-]?token|secret|password|passwd|cookie|session[_-]?id)"
+    r"(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)\S+",
+    re.I | re.ASCII,
+)
+_REDACT_ASSIGNED_TOKEN_RE = re.compile(r"\btoken[ \t]*[:=][ \t]*\S+", re.I | re.ASCII)
 
 
 def bound_diagnostic_text(text: str) -> str:
     capped = text[:MAX_PASSIVE_DIAGNOSTIC_CHARS] if len(text) > MAX_PASSIVE_DIAGNOSTIC_CHARS else text
     return re.sub(r"[ \t]+", " ", capped).strip()
+
+
+def redact_sensitive_text_for_model_scan(text: str) -> str:
+    redacted = bound_diagnostic_text(text)
+    redacted = _REDACT_URL_RE.sub(" ", redacted)
+    redacted = _REDACT_EMAIL_RE.sub(" ", redacted)
+    redacted = _REDACT_AUTH_SCHEME_RE.sub(" ", redacted)
+    redacted = _REDACT_CREDENTIAL_PAIR_RE.sub(" ", redacted)
+    redacted = _REDACT_ASSIGNED_TOKEN_RE.sub(" ", redacted)
+    return re.sub(r"[ \t]+", " ", redacted).strip()
 
 DEFAULT_QUOTA_TIMEOUT_MS = 15_000
 _QUOTA_OUTPUT_LIMIT = 512 * 1024
@@ -444,12 +483,15 @@ def parse_utilization_percent(value: Any, scale: str = "auto") -> int | float | 
     return None
 
 
-def sanitize_model_identifier(value: Any) -> str | None:
+def sanitize_model_identifier(value: Any, allow_bare_family: bool = True) -> str | None:
     text = non_empty_string(value)
     if text is None or len(text) > 80:
         return None
-    cleaned = re.sub(r"^[(\"'`\[]+|[.,;:)\"'`\]]+$", "", text)
-    if not cleaned or len(cleaned) > 64 or not _ALLOWLISTED_MODEL_ID_RE.fullmatch(cleaned):
+    cleaned = re.sub(r"^[(\"'`\[]+|[.,;:!?)`'\"\]]+$", "", text)
+    if not cleaned or len(cleaned) > 64 or "_" in cleaned:
+        return None
+    pattern = _ALLOWLISTED_MODEL_ID_RE if allow_bare_family else _ALLOWLISTED_TEXT_MODEL_ID_RE
+    if not pattern.fullmatch(cleaned):
         return None
     return cleaned.lower()
 

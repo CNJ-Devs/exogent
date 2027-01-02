@@ -75,6 +75,8 @@ describe("passive quota observation conformance fixtures (#41)", () => {
     const serialized = JSON.stringify(expected)
     expect(serialized).not.toContain("alice@example.invalid")
     expect(serialized).not.toContain("acct-secret-123")
+    expect(serialized).not.toContain("claude-acct-secret-123")
+    expect(serialized).not.toContain("claude-jane_doe")
     expect(serialized).not.toContain("sk-secret-token")
     expect(serialized).not.toContain("Bearer")
     expect(serialized).not.toContain("/internal/secret/path.js")
@@ -119,8 +121,17 @@ describe("passive quota observation conformance fixtures (#41)", () => {
       expect(parseCursorQuotaLimitObservation(value, opts)).toBeUndefined()
     }
 
-    // Secret-like or non-allowlisted model fields are never echoed back in model, label, or note.
-    for (const badModel of ["sk-ant-secret-key-123", "acct-secret-123", "openai/acct-secret-123", "Jane Doe"]) {
+    // Secret-like or non-allowlisted model fields (including prefix-spoofed secrets & emails) never leak.
+    for (const badModel of [
+      "sk-ant-secret-key-123",
+      "acct-secret-123",
+      "openai/acct-secret-123",
+      "claude-acct-secret-123",
+      "claude-jane_doe",
+      "gpt-acct-secret-123",
+      "claude-opus-123456789012",
+      "Jane Doe",
+    ]) {
       const parsed = parseCursorQuotaLimitObservation(
         { type: "error", error: { message: "3P model limit reached", pool: "3p", model: badModel } },
         opts,
@@ -128,6 +139,34 @@ describe("passive quota observation conformance fixtures (#41)", () => {
       expect(parsed).toBeDefined()
       expect(parsed?.model).toBeUndefined()
       expect(JSON.stringify(parsed)).not.toContain(badModel)
+
+      const parsedClaude = parseClaudeRateLimitEvent(
+        { type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "five_hour", model: badModel, utilization: 0.4 } },
+        opts,
+      )
+      expect(parsedClaude).toBeDefined()
+      expect(parsedClaude?.model).toBeUndefined()
+      expect(JSON.stringify(parsedClaude)).not.toContain(badModel)
+    }
+
+    // Valid real model IDs across families remain accepted.
+    for (const goodModel of [
+      "claude-opus-4-6",
+      "claude-sonnet-4-6",
+      "claude-3-7-sonnet-20250219",
+      "claude-3.5-sonnet",
+      "anthropic/claude-sonnet-4-5",
+      "gpt-5.4",
+      "gpt-4o-mini",
+      "gpt-5.3-codex",
+      "o3-mini",
+      "gemini-2.5-pro",
+    ]) {
+      const parsed = parseCursorQuotaLimitObservation(
+        { type: "error", error: { message: "3P model limit reached", pool: "3p", model: goodModel } },
+        opts,
+      )
+      expect(parsed?.model).toBe(goodModel)
     }
 
     // P1-3 & P1-4: adversarial whitespace scaling (ReDoS) and 5,000-digit durations complete linearly without throwing.

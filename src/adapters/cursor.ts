@@ -11,8 +11,8 @@ import {
   isQuotaAborted, isUnknownSubcommandText, MAX_PASSIVE_DIAGNOSTIC_CHARS, msToIsoUtc, nonEmptyString,
   normalizeIsoTimestamp, nowIso, parseRelativeResetFromText, parseTimestampMs, parseUtcDateTimeFromText,
   parseUtilizationPercent, prepareQuotaLaunch, probeQuotaHelpAsync, quotaError, quotaUnavailable,
-  quotaUnsupported, resolveObservedAt, roundPercent, runQuotaCli, sanitizeModelIdentifier, slugifyWindowId,
-  validateQuotaOptions,
+  quotaUnsupported, redactSensitiveTextForModelScan, resolveObservedAt, roundPercent, runQuotaCli,
+  sanitizeModelIdentifier, slugifyWindowId, validateQuotaOptions,
 } from "./quota.js"
 import type {
   AdapterProfile, CapabilitiesContext, DiscoveredModel, InvocationContext, OneshotCliAdapter,
@@ -196,10 +196,8 @@ const cursorNonQuotaErrorCodePattern = /^(?:401|403|502|503|504|needs_auth|permi
 const cursorNonQuotaErrorTextPattern = /\b(?:http[ \t]*40[13]|401[ \t]+unauthorized|403[ \t]+forbidden|unauthorized|unauthenticated|forbidden|access[ \t]+denied|permission[ \t]+denied|invalid[ \t]+api[ \t]+key|authentication[ \t]+(?:failed|required)|not[ \t]+(?:logged[ \t]+in|authenticated)|network[ \t]+(?:error|timeout|failure)|timed?[ \t]*out|econnrefused|econnreset|enotfound|etimedout|connection[ \t]+(?:reset|refused|closed|failed)|socket[ \t]+hang[ \t]+up)\b/i
 const cursor3pPoolPattern = /^(?:3p|third[_ -]?party|external[_ -]?models?|claude[_ -]?(?:and[_ -]?)?gpt)$/i
 const cursor3pTextPattern = /\b(?:3p|third[- ]party)\b/i
-const cursor3pProviderOrModelPattern = /\b(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|anthropic|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|openai|gemini(?:-[a-z0-9][a-z0-9._-]*)?|o[1-9]-[a-z0-9][a-z0-9._-]*)\b/i
-const cursor3pModelIdPattern = /\b((?:(?:anthropic|openai|google|deepseek|meta|mistral|cohere|qwen)\/)?(?:claude-[a-z0-9][a-z0-9._-]*|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|gemini-[a-z0-9][a-z0-9._-]*|o[1-9]-[a-z0-9][a-z0-9._-]*))\b/i
+const cursor3pProviderOrModelPattern = /\b(?:claude(?:-[a-z0-9][a-z0-9.-]*)?|anthropic|gpt-(?:4o|[0-9][a-z0-9.-]*)|chatgpt-4o(?:-latest)?|openai|gemini-[0-9][a-z0-9.-]*|o[1-9](?:-[a-z0-9][a-z0-9.-]*)?)\b/i
 const cursorFirstPartyOnlyPattern = /\b(?:grok(?:-[a-z0-9._-]+)?|cursor[ \t]+(?:pro|business|enterprise|team|plan))\b/i
-const cursorExplicitModelPattern = /\bmodel(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)["'`]?([a-z0-9][a-z0-9._/-]{1,63})["'`]?/i
 const cursorQuotaLimitTextPattern = /\b(?:rate[ \t]+limit(?:ed|s?[ \t]+(?:reached|exceeded|exhausted|hit))|too[ \t]+many[ \t]+requests|http[ \t]*429|(?:quota|usage[ \t]+limit|model[ \t]+(?:limit|cap|quota)|(?:3p|third[- ]party)[ \t]+(?:[a-z0-9._()-]+[ \t]+){0,3}(?:limit|cap|quota|allowance)|limit|cap|allowance)[ \t]+(?:reached|exceeded|exhausted|hit)|(?:reached|exceeded|exhausted|hit)[ \t]+(?:your[ \t]+|the[ \t]+)?(?:[a-z0-9._()-]+[ \t]+){0,4}(?:limit|cap|quota|allowance))\b/i
 
 interface ExtractedCursorDiagnostic {
@@ -348,8 +346,8 @@ function isFirstPartyGrokModel(model: string): boolean {
   return model === "grok" || model.startsWith("grok-") || model.startsWith("xai/") || model.startsWith("x-ai/")
 }
 
-function sanitizeCursor3pModel(value: unknown): string | undefined {
-  const cleaned = sanitizeModelIdentifier(value)
+function sanitizeCursor3pModel(value: unknown, allowBareFamily = true): string | undefined {
+  const cleaned = sanitizeModelIdentifier(value, allowBareFamily)
   if (!cleaned || isFirstPartyGrokModel(cleaned)) return undefined
   return cleaned
 }
@@ -361,20 +359,27 @@ function splitCursorDiagnosticClauses(text: string): string[] {
     .filter(Boolean)
 }
 
+function extractCursor3pModelFromText(text: string): string | undefined {
+  const redacted = redactSensitiveTextForModelScan(text)
+  if (!redacted) return undefined
+  for (const rawToken of redacted.split(/[ \t,;]+/)) {
+    if (!rawToken || rawToken.includes("@")) continue
+    const unwrapped = rawToken.replace(/^[("'`[]+/, "")
+    const candidate = /^model[:=]/i.test(unwrapped) ? unwrapped.slice(6) : unwrapped
+    if (candidate.includes("=") || candidate.includes(":")) continue
+    const cleaned = sanitizeCursor3pModel(candidate, false)
+    if (cleaned) return cleaned
+  }
+  return undefined
+}
+
 function extractCursor3pModel(rawModel: unknown, clauses: readonly string[], fullText: string): string | undefined {
-  const fromField = sanitizeCursor3pModel(rawModel)
+  const fromField = sanitizeCursor3pModel(rawModel, true)
   if (fromField) return fromField
   for (const text of [...clauses, fullText]) {
-    const knownMatch = cursor3pModelIdPattern.exec(text)
-    if (knownMatch) {
-      const cleaned = sanitizeCursor3pModel(knownMatch[1])
-      if (cleaned) return cleaned
-    }
-    const explicitMatch = cursorExplicitModelPattern.exec(text)
-    if (explicitMatch) {
-      const cleaned = sanitizeCursor3pModel(explicitMatch[1])
-      if (cleaned) return cleaned
-    }
+    if (!text) continue
+    const found = extractCursor3pModelFromText(text)
+    if (found) return found
   }
   return undefined
 }
@@ -443,7 +448,8 @@ export function parseCursorQuotaLimitObservation(
 
   const clauses = splitCursorDiagnosticClauses(rawCapped)
   const matchingClauses = clauses.filter(clause => {
-    const cleaned = clause.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
+    const redactedClause = redactSensitiveTextForModelScan(clause)
+    const cleaned = redactedClause.replace(/\bcontext[ \t]+(?:window|length|token)[ \t]+limit\b/gi, " ")
     if (!cursorQuotaLimitTextPattern.test(cleaned)) return false
     const clauseHas3pWord = cursor3pTextPattern.test(cleaned)
     if (clauseHas3pWord) return true

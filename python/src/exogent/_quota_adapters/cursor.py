@@ -15,8 +15,8 @@ from .._quota import (
     parse_json_envelope_safe, parse_json_envelopes_safe, parse_relative_reset_from_text,
     parse_timestamp_ms, parse_utc_datetime_from_text, parse_utilization_percent,
     prepare_quota_launch, probe_quota_help_async, quota_error, quota_unavailable, quota_unsupported,
-    resolve_observed_at, round_percent, run_quota_cli, sanitize_model_identifier,
-    slugify_window_id, validate_quota_options,
+    redact_sensitive_text_for_model_scan, resolve_observed_at, round_percent, run_quota_cli,
+    sanitize_model_identifier, slugify_window_id, validate_quota_options,
 )
 
 _UNSUPPORTED_NOTE = "Cursor CLI does not support the usage subcommand."
@@ -60,22 +60,12 @@ _CURSOR_3P_POOL_RE = re.compile(
 )
 _CURSOR_3P_TEXT_RE = re.compile(r"\b(?:3p|third[- ]party)\b", re.I | re.ASCII)
 _CURSOR_3P_PROVIDER_OR_MODEL_RE = re.compile(
-    r"\b(?:claude(?:-[a-z0-9][a-z0-9._-]*)?|anthropic|gpt-[a-z0-9][a-z0-9._-]*|"
-    r"chatgpt-[a-z0-9][a-z0-9._-]*|openai|gemini(?:-[a-z0-9][a-z0-9._-]*)?|o[1-9]-[a-z0-9][a-z0-9._-]*)\b",
-    re.I | re.ASCII,
-)
-_CURSOR_3P_MODEL_ID_RE = re.compile(
-    r"\b((?:(?:anthropic|openai|google|deepseek|meta|mistral|cohere|qwen)/)?"
-    r"(?:claude-[a-z0-9][a-z0-9._-]*|gpt-[a-z0-9][a-z0-9._-]*|chatgpt-[a-z0-9][a-z0-9._-]*|"
-    r"gemini-[a-z0-9][a-z0-9._-]*|o[1-9]-[a-z0-9][a-z0-9._-]*))\b",
+    r"\b(?:claude(?:-[a-z0-9][a-z0-9.-]*)?|anthropic|gpt-(?:4o|[0-9][a-z0-9.-]*)|"
+    r"chatgpt-4o(?:-latest)?|openai|gemini-[0-9][a-z0-9.-]*|o[1-9](?:-[a-z0-9][a-z0-9.-]*)?)\b",
     re.I | re.ASCII,
 )
 _CURSOR_FIRST_PARTY_ONLY_RE = re.compile(
     r"\b(?:grok(?:-[a-z0-9._-]+)?|cursor[ \t]+(?:pro|business|enterprise|team|plan))\b",
-    re.I | re.ASCII,
-)
-_CURSOR_EXPLICIT_MODEL_RE = re.compile(
-    r"\bmodel(?:[ \t]+(?:[:=][ \t]*)?|[:=][ \t]*)[\"'`]?([a-z0-9][a-z0-9._/-]{1,63})[\"'`]?",
     re.I | re.ASCII,
 )
 _CURSOR_QUOTA_LIMIT_TEXT_RE = re.compile(
@@ -87,6 +77,8 @@ _CURSOR_QUOTA_LIMIT_TEXT_RE = re.compile(
     r"(?:[a-z0-9._()-]+[ \t]+){0,4}(?:limit|cap|quota|allowance))\b",
     re.I | re.ASCII,
 )
+_CURSOR_TOKEN_SPLIT_RE = re.compile(r"[ \t,;]+")
+_CURSOR_MODEL_PREFIX_RE = re.compile(r"^model[:=]", re.I | re.ASCII)
 _CURSOR_RETRY_NUM_RE = re.compile(r"^[0-9]{1,13}(?:\.[0-9]{1,6})?$", re.ASCII)
 _CURSOR_HTTP_ERR_RE = re.compile(r"^[45][0-9]{2}$", re.ASCII)
 _CURSOR_CLAUSE_SPLIT_RE = re.compile(r"(?:\.(?=\s|$)|[!?;\r\n])+")
@@ -247,8 +239,8 @@ def _is_first_party_grok_model(model: str) -> bool:
     return model == "grok" or model.startswith("grok-") or model.startswith("xai/") or model.startswith("x-ai/")
 
 
-def _sanitize_cursor_3p_model(value: Any) -> str | None:
-    cleaned = sanitize_model_identifier(value)
+def _sanitize_cursor_3p_model(value: Any, allow_bare_family: bool = True) -> str | None:
+    cleaned = sanitize_model_identifier(value, allow_bare_family)
     if cleaned is None or _is_first_party_grok_model(cleaned):
         return None
     return cleaned
@@ -262,22 +254,34 @@ def _split_cursor_diagnostic_clauses(text: str) -> list[str]:
     ]
 
 
+def _extract_cursor_3p_model_from_text(text: str) -> str | None:
+    redacted = redact_sensitive_text_for_model_scan(text)
+    if not redacted:
+        return None
+    for raw_token in _CURSOR_TOKEN_SPLIT_RE.split(redacted):
+        if not raw_token or "@" in raw_token:
+            continue
+        unwrapped = raw_token.lstrip("(\"'`[")
+        candidate = unwrapped[6:] if _CURSOR_MODEL_PREFIX_RE.match(unwrapped) else unwrapped
+        if "=" in candidate or ":" in candidate:
+            continue
+        cleaned = _sanitize_cursor_3p_model(candidate, False)
+        if cleaned is not None:
+            return cleaned
+    return None
+
+
 def _extract_cursor_3p_model(raw_model: Any, clauses: list[str], full_text: str) -> str | None:
-    from_field = _sanitize_cursor_3p_model(raw_model)
+    from_field = _sanitize_cursor_3p_model(raw_model, True)
     if from_field is not None:
         return from_field
     candidates = [*clauses, full_text] if full_text else list(clauses)
     for text in candidates:
-        known = _CURSOR_3P_MODEL_ID_RE.search(text)
-        if known:
-            cleaned = _sanitize_cursor_3p_model(known.group(1))
-            if cleaned is not None:
-                return cleaned
-        explicit = _CURSOR_EXPLICIT_MODEL_RE.search(text)
-        if explicit:
-            cleaned = _sanitize_cursor_3p_model(explicit.group(1))
-            if cleaned is not None:
-                return cleaned
+        if not text:
+            continue
+        found = _extract_cursor_3p_model_from_text(text)
+        if found is not None:
+            return found
     return None
 
 
@@ -352,7 +356,8 @@ def parse_cursor_quota_limit_observation(value: Any, options: dict | None = None
     clauses = _split_cursor_diagnostic_clauses(raw_capped)
     matching_clauses: list[str] = []
     for clause in clauses:
-        cleaned_clause = _CURSOR_CONTEXT_LIMIT_RE.sub(" ", clause)
+        redacted_clause = redact_sensitive_text_for_model_scan(clause)
+        cleaned_clause = _CURSOR_CONTEXT_LIMIT_RE.sub(" ", redacted_clause)
         if _CURSOR_QUOTA_LIMIT_TEXT_RE.search(cleaned_clause) is None:
             continue
         if _CURSOR_3P_TEXT_RE.search(cleaned_clause) is not None:
