@@ -20,7 +20,7 @@ _TRANSPORTS = ("oneshot", Acp.transport, CodexAppServer.transport, ClaudeStream.
 
 
 def _snapshot(agent, settings):
-    hooks = ("signal", "spawnTransport", "onPermissionRequest", "isTransportAvailable")
+    hooks = ("signal", "spawnTransport", "onPermissionRequest", "onQuotaObservation", "isTransportAvailable")
     config = {k: v if k in hooks else deepcopy(v) for k, v in settings.items()}
     config["cwd"] = os.path.abspath(config["cwd"])
     config.setdefault("profile", {})

@@ -104,7 +104,7 @@ function nativeChoices(agentId: string, input: CreateSessionOptions) {
 }
 
 function snapshot(input: CreateSessionOptions, agentId: string): CreateSessionOptions {
-  const { signal, spawnTransport, onPermissionRequest, isTransportAvailable, ...data } = input
+  const { signal, spawnTransport, onPermissionRequest, onQuotaObservation, isTransportAvailable, ...data } = input
   const config = { ...input, ...structuredClone(data), cwd: resolve(input.cwd) }
   const { resume, sessionId, transport } = config
   for (const spec of [config.launch, config.acpBridge]) {

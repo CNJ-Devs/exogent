@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 
-from .adapters import TurnOutput, claude_stream_args, get_builtin_adapter
+from .adapters import TurnOutput, claude_stream_args, get_builtin_adapter, parse_claude_rate_limit_event
 from .core import ExogentError, UnsupportedCapabilityError, first_string
 
 
@@ -44,7 +44,10 @@ class ClaudeStream:
                 turn.emit(event)
 
         self.interrupt_id = None
-        self.output = TurnOutput(get_builtin_adapter("claude"), turn.input["turnId"], emit, self.session.identify)
+        self.output = TurnOutput(
+            get_builtin_adapter("claude"), turn.input["turnId"], emit, self.session.identify,
+            self.session.config.get("onQuotaObservation"),
+        )
         self.session.write(_user_frame(turn.input["prompt"]))
 
     async def steer(self, turn, text):
@@ -119,6 +122,20 @@ class ClaudeStream:
             if (turn and self.interrupt_id and isinstance(response, dict)
                     and response.get("request_id") == self.interrupt_id and response.get("subtype") != "success"):
                 raise ExogentError("protocol_error")
+        elif kind == "rate_limit_event":
+            # Route passive rate-limit telemetry before turn verification, identity, or usage mutation.
+            callback = self.session.config.get("onQuotaObservation")
+            if callback is not None:
+                try:
+                    observation = parse_claude_rate_limit_event(frame)
+                except Exception:
+                    observation = None
+                if observation is not None:
+                    try:
+                        callback(observation)
+                    except (Exception, asyncio.CancelledError):
+                        # Isolate synchronous callback failures/cancellations without aborting the reader.
+                        pass
         elif turn:
             if kind == "system" and frame.get("subtype") == "init":
                 sid = frame.get("session_id")

@@ -1,7 +1,7 @@
 import type { AgentEvent, ExogentError, UsageMetrics } from "../contracts/index.js"
 import { classifyCliError, CliEnvelopeReader, verifyCliOutput } from "../core/index.js"
 import { isObject, recognizeCliError } from "../core/errors.js"
-import type { CliEventSink, OneshotCliAdapter } from "./types.js"
+import type { CliEventSink, OneshotCliAdapter, QuotaObservation } from "./types.js"
 import { readUsage } from "./usage.js"
 
 type RecordValue = Record<string, unknown>
@@ -49,6 +49,7 @@ export class TurnOutput implements CliEventSink {
   private envelope: RecordValue | undefined
   private reconnecting = false
   private failedStep = false
+  private observedErrorQuota = false
   private error: ExogentError | undefined
   private readonly reader = new CliEnvelopeReader()
 
@@ -57,6 +58,7 @@ export class TurnOutput implements CliEventSink {
     private readonly turnId: string,
     private readonly emit: (event: AgentEvent) => void,
     private readonly identify: (id: string) => void,
+    private readonly onQuotaObservation?: (observation: QuotaObservation) => void,
   ) {}
 
   private emitText(delta: string): void {
@@ -108,6 +110,29 @@ export class TurnOutput implements CliEventSink {
     }
   }
 
+  quotaObservation(observation: QuotaObservation): void {
+    if (!this.onQuotaObservation) return
+    try {
+      this.onQuotaObservation(observation)
+    } catch {
+      // Passive telemetry hooks must never corrupt or abort the turn event stream.
+    }
+  }
+
+  private observeQuota(input: unknown, errorScoped = false): void {
+    if (!this.onQuotaObservation || !this.adapter.parseQuotaObservation) return
+    if (errorScoped && this.observedErrorQuota) return
+    let observation: QuotaObservation | undefined
+    try {
+      observation = this.adapter.parseQuotaObservation(input)
+    } catch {
+      return
+    }
+    if (!observation) return
+    if (errorScoped) this.observedErrorQuota = true
+    this.quotaObservation(observation)
+  }
+
   line(line: string): void {
     if (!line.trim() && !this.reader.pending && !this.streaming) return
     const record = this.reader.line(line)
@@ -124,6 +149,11 @@ export class TurnOutput implements CliEventSink {
   }
 
   record(record: RecordValue): void {
+    // Route passive Claude rate-limit telemetry before terminal verification, identity, or usage mutation.
+    if (this.adapter.kind === "claude" && record.type === "rate_limit_event") {
+      this.observeQuota(record)
+      return
+    }
     if (!this.sawRecord && this.adapter.acceptsPlainText) {
       this.output = ""
       this.streaming = false
@@ -151,6 +181,7 @@ export class TurnOutput implements CliEventSink {
       // failure controls separately, without using this check as proof of completion.
       if (verified.error.code !== "protocol_error" || record.type === "result"
         || !verifyCliOutput({ exitCode: 0, envelope: { ok: true, ...record } }).ok) {
+        this.observeQuota(record, true)
         this.error ??= verified.error
         return
       }
@@ -190,20 +221,24 @@ export class TurnOutput implements CliEventSink {
 
   finish(exitCode: number | null, stderr: string): AgentEvent {
     const turnId = this.turnId
-    if (this.error) return { type: "error", turnId, error: this.error }
-    if (this.failedStep) return { type: "error", turnId, error: classifyCliError(stderr) }
-    if (this.reader.pending) return { type: "error", turnId, error: classifyCliError("malformed JSON") }
+    const fail = (error: ExogentError): AgentEvent => {
+      if (!this.observedErrorQuota && stderr.trim()) this.observeQuota(stderr, true)
+      return { type: "error", turnId, error }
+    }
+    if (this.error) return fail(this.error)
+    if (this.failedStep) return fail(classifyCliError(stderr))
+    if (this.reader.pending) return fail(classifyCliError("malformed JSON"))
     // Some CLIs have text parts but no separate terminal envelope.
     const textOnly = this.hasResultParts || (this.adapter.acceptsPlainText && !this.sawRecord)
     const envelope = this.envelope ?? (textOnly ? { result: this.output } : undefined)
     const verified = verifyCliOutput({ exitCode, stderr, envelope })
     if (this.reconnecting && (exitCode === 0 || !stderr.trim())) {
-      return { type: "error", turnId, error: classifyCliError("transient_network") }
+      return fail(classifyCliError("transient_network"))
     }
-    if (!verified.ok) return { type: "error", turnId, error: verified.error }
+    if (!verified.ok) return fail(verified.error)
     if (this.output.trimStart().startsWith("{")) {
       const nested = verifyCliOutput({ exitCode, envelope: { result: this.output } })
-      if (!nested.ok) return { type: "error", turnId, error: nested.error }
+      if (!nested.ok) return fail(nested.error)
     }
     return {
       type: "turn_completed", turnId,

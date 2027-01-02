@@ -58,6 +58,14 @@ export type QuotaProbeStatus = "ok" | "needs_auth" | "unavailable" | "unsupporte
 
 export type QuotaProbeKind = "quota" | "plan_only" | "usage_stats" | "unsupported"
 
+export type QuotaObservationStatus = "ok" | "warning" | "limited"
+
+export type QuotaObservationSource = "claude_rate_limit_event" | "cursor_3p_limit" | (string & {})
+
+export interface QuotaObservationOptions {
+  observedAt?: string
+}
+
 export interface QuotaWindow {
   id: string
   label: string
@@ -66,6 +74,19 @@ export interface QuotaWindow {
   usedPercent?: number
   remainingPercent?: number
   resetsAt?: string
+}
+
+export interface QuotaObservation {
+  provider: string
+  source: QuotaObservationSource
+  observedAt: string
+  status?: QuotaObservationStatus
+  windows: readonly QuotaWindow[]
+  pool?: string
+  model?: string
+  limited?: boolean
+  resetsAt?: string
+  note?: string
 }
 
 export interface QuotaCredits {
@@ -171,6 +192,8 @@ export interface CreateSessionInput extends LaunchOptions {
   effort?: string
   sessionId?: string
   timeoutMs?: number
+  /** Passive, non-sensitive rate-limit and quota-cap telemetry observed during execution. */
+  onQuotaObservation?(observation: QuotaObservation): void
 }
 
 export interface InvocationContext {
@@ -208,6 +231,7 @@ export interface CliEventSink {
   fail(diagnostic: unknown): void
   tool(id: string, name: string, phase: "started" | "completed" | "failed"): void
   addUsage(usage: UsageMetrics): void
+  quotaObservation?(observation: QuotaObservation): void
 }
 
 export interface CapabilitiesContext {
@@ -233,6 +257,8 @@ export interface OneshotCliAdapter {
   isReconnectNotice?(record: Record<string, unknown>): boolean
   /** Return true for intermediate records. The driver verifies terminal envelopes. */
   readEvent?(record: Record<string, unknown>, sink: CliEventSink): boolean
+  /** Parse a passive, non-sensitive quota or rate-limit observation from an official record or diagnostic. */
+  parseQuotaObservation?(input: unknown, options?: QuotaObservationOptions): QuotaObservation | undefined
   checkHealth(profile: AdapterProfile, options?: HealthCheckOptions): Promise<HealthCheckResult>
   listModels?(profile: AdapterProfile, options?: ListModelsOptions): Promise<ListModelsResult>
   probeQuota?(profile: AdapterProfile, options?: QuotaProbeOptions): Promise<QuotaProbeResult>

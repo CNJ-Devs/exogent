@@ -111,7 +111,7 @@ export function createOneshotSession(adapter: OneshotCliAdapter, input: CreateSe
           session.identity = Object.freeze({ agent: adapter.kind, transport: "oneshot", nativeSessionId: id })
         }
       }
-      const output = new TurnOutput(adapter, turnId, emit, identify)
+      const output = new TurnOutput(adapter, turnId, emit, identify, input.onQuotaObservation)
       const failure = (reason?: unknown): AgentEvent => ({ type: "error", turnId, error: classifyCliError(reason) })
       emit({ type: "turn_started", turnId })
       done = runCli({ command, args, cwd, ...env }, {

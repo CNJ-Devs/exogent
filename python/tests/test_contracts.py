@@ -18,6 +18,7 @@ class Contracts(unittest.TestCase):
         })
         self.assertEqual({p.stem for p in (ROOT / "fixtures").glob("*.json")}, {
             "events", "session", "session-options", "turn", "cli-errors", "cli-outputs", "claude-stream",
+            "passive-quota-observations",
         })
         session, options, events = map(schema, ("session", "session-options", "agent-event"))
         self.assertEqual(list(exogent.EXECUTION_MODES), options["$defs"]["ExecutionMode"]["enum"])
