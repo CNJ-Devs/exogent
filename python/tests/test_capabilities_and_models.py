@@ -642,22 +642,23 @@ class AsyncProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(eres_a["text"], f"cwd={dir_a}|tag=alpha")
             self.assertEqual(eres_b["text"], f"cwd={dir_a}|tag=beta")
 
-            # Nonexistent cwd fails even after positive cache is warm.
-            missing_dir = str(root / "does-not-exist")
-            self.assertEqual(
-                await probe_cli_help_outcome_async(
-                    sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=missing_dir,
-                ),
-                {"status": "unavailable"},
-            )
-            self.assertEqual(
-                probe_cli_help_outcome_sync(
-                    sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=missing_dir,
-                ),
-                {"status": "unavailable"},
-            )
+            # Nonexistent, overlong, or NUL-containing cwd fails closed even after positive cache is warm.
+            for bad_cwd in (str(root / "does-not-exist"), str(root / ("a" * 300)), "bad\0dir"):
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=bad_cwd,
+                    ),
+                    {"status": "unavailable"},
+                )
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=bad_cwd,
+                    ),
+                    {"status": "unavailable"},
+                )
 
-            # 3. P1-3: Preserve exact base synchronous signal-exit semantics while async maps signal exit to unavailable.
+            # 3. P1-3: Preserve exact base synchronous signal-exit semantics while async maps signal exit to unavailable
+            # and never reuses a warm synchronous signal-terminated positive entry.
             if os.name == "posix":
                 sig_empty = root / "sig-empty.py"
                 sig_empty.write_text("import os, signal; os.kill(os.getpid(), signal.SIGTERM)\n", encoding="utf-8")
@@ -687,10 +688,42 @@ class AsyncProbeTests(unittest.IsolatedAsyncioTestCase):
                     )["status"],
                     "ok",
                 )
-                clear_cli_help_cache()
+                # Without clearing cache, warm async must NOT reuse the synchronous signal-terminated positive entry.
                 self.assertEqual(
                     await probe_cli_help_outcome_async(sys.executable, ["--help"], command_args=[str(sig_nonempty)]),
                     {"status": "unavailable"},
+                )
+
+                sig_usage = root / "sig-usage.py"
+                sig_usage.write_text(
+                    "import os, signal, sys; sys.stderr.write('unknown option --foo\\n'); sys.stderr.flush(); os.kill(os.getpid(), signal.SIGTERM)\n",
+                    encoding="utf-8",
+                )
+                # Sync caches usage-like signal output as ok for sync callers, while warm strict/permissive async still returns unavailable.
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=False,
+                    )["status"],
+                    "ok",
+                )
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=False,
+                    ),
+                    {"status": "unavailable"},
+                )
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=True,
+                    ),
+                    {"status": "unavailable"},
+                )
+                # Warm sync still hits its cached ok entry.
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=False,
+                    )["status"],
+                    "ok",
                 )
 
             # 4. P2-1: Shorter timeout backoff does not suppress a larger timeout budget, and stale completions cannot overwrite newer attempts.
@@ -745,7 +778,7 @@ class AsyncProbeTests(unittest.IsolatedAsyncioTestCase):
 
                 with patch.object(probe_mod, "stop_process_group", side_effect=gated_stop):
                     attempt1 = asyncio.create_task(probe_cli_help_outcome_async(
-                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=120,
+                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=250,
                     ))
                     await asyncio.wait_for(reap_entered.wait(), timeout=4.0)
                     race_fast.write_text("1", encoding="utf-8")
@@ -755,9 +788,9 @@ class AsyncProbeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(await _wait_for_file(attempt2_started))
                     release_reap.set()
                     self.assertEqual(await attempt1, {"status": "timed_out"})
-                    # Even a shorter-budget caller arriving right after attempt1 reaps must NOT see a stale timeout.
+                    # Use a third caller whose budget is <= attempt1's 250ms timeout so budget-aware bypass CANNOT mask a broken generation guard.
                     attempt3 = asyncio.create_task(probe_cli_help_outcome_async(
-                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=3000,
+                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=250,
                     ))
                     allow_finish.write_text("1", encoding="utf-8")
                     res2, res3 = await asyncio.gather(attempt2, attempt3)

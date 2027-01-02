@@ -37,6 +37,7 @@ class _PositiveCacheEntry:
     command_path: str
     text: str
     non_usage_non_zero: bool
+    signal_terminated: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,11 +62,13 @@ def _now_ms() -> float:
 
 def _canonical_cwd(cwd: str | None) -> str | None:
     raw = os.getcwd() if cwd is None else cwd
+    if not isinstance(raw, str) or not raw or "\0" in raw:
+        return None
     try:
         if not os.path.isdir(raw):
             return None
         return os.path.realpath(raw)
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -108,9 +111,17 @@ def _resolve_failure_backoff_ms(value: int | float | None) -> float:
     return fval if math.isfinite(fval) and fval >= 0 else float(_DEFAULT_FAILURE_BACKOFF_MS)
 
 
-def _get_positive_cache(key: tuple, cache_non_zero: bool) -> dict[str, str] | None:
+def _get_positive_cache(
+    key: tuple,
+    cache_non_zero: bool,
+    *,
+    allow_signal_terminated: bool,
+) -> dict[str, str] | None:
     entry = _help_cache.get(key)
     if entry is None:
+        return None
+    # Never satisfy async probes from a synchronous signal-terminated positive cache entry.
+    if entry.signal_terminated and not allow_signal_terminated:
         return None
     # Never satisfy a strict (`cache_non_zero=False`) probe with a cached non-usage non-zero output.
     if entry.non_usage_non_zero and not cache_non_zero:
@@ -169,8 +180,8 @@ def _set_negative_cache(
 
 
 def _set_positive_cache(key: tuple, entry: _PositiveCacheEntry) -> None:
-    # Only genuine exit-0 or recognized usage/help output clears strict failure backoff.
-    if not entry.non_usage_non_zero:
+    # Only genuine exit-0 or non-signal usage/help output clears strict/async failure backoff.
+    if not entry.non_usage_non_zero and not entry.signal_terminated:
         _negative_help_cache.pop(key, None)
     if key in _help_cache:
         _help_cache.pop(key, None)
@@ -379,7 +390,7 @@ def probe_cli_help_outcome_sync(
     key = _cache_key(command_path, command_args, help_args, effective_cwd, _env_fingerprint(effective_env))
     if key is None:
         return {"status": "unavailable"}
-    cached = _get_positive_cache(key, cache_non_zero)
+    cached = _get_positive_cache(key, cache_non_zero, allow_signal_terminated=True)
     if cached is not None:
         return {"status": "ok", **cached}
     epoch = _help_cache_epoch
@@ -413,6 +424,7 @@ def probe_cli_help_outcome_sync(
     )
     if outcome["status"] != "ok":
         return outcome
+    signal_terminated = os.name != "nt" and proc.returncode is not None and proc.returncode < 0
     if _is_latest_attempt(key, epoch, attempt):
         _set_positive_cache(
             key,
@@ -420,6 +432,7 @@ def probe_cli_help_outcome_sync(
                 command_path=outcome["commandPath"],
                 text=outcome["text"],
                 non_usage_non_zero=_is_non_usage_non_zero(proc.returncode, text),
+                signal_terminated=signal_terminated,
             ),
         )
     return {"status": "ok", "commandPath": outcome["commandPath"], "text": outcome["text"]}
@@ -685,7 +698,7 @@ async def probe_cli_help_outcome_async(
     if key is None:
         return {"status": "unavailable"}
 
-    cached = _get_positive_cache(key, cache_non_zero)
+    cached = _get_positive_cache(key, cache_non_zero, allow_signal_terminated=False)
     if cached is not None:
         return {"status": "ok", **cached}
 

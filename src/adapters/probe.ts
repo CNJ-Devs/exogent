@@ -127,8 +127,17 @@ function windowsExtensions(env: NodeJS.ProcessEnv): string[] {
   return raw.split(";").map(ext => ext.trim()).filter(Boolean)
 }
 
+function safeStatSync(path: string) {
+  if (!path || path.includes("\0")) return undefined
+  try {
+    return statSync(path, { throwIfNoEntry: false })
+  } catch {
+    return undefined
+  }
+}
+
 function tryResolveExecutable(candidate: string, isWin: boolean): string | undefined {
-  const stat = statSync(candidate, { throwIfNoEntry: false })
+  const stat = safeStatSync(candidate)
   if (!stat?.isFile()) return undefined
   if (!isWin) {
     try {
@@ -183,7 +192,7 @@ export function resolveExecutablePath(
 
 function canonicalCwd(cwd: string | undefined): string | undefined {
   const raw = cwd ?? process.cwd()
-  const stat = statSync(raw, { throwIfNoEntry: false })
+  const stat = safeStatSync(raw)
   if (!stat?.isDirectory()) return undefined
   try {
     return realpathSync.native(raw)
@@ -214,13 +223,13 @@ function cacheKeyFor(
   effectiveCwd: string,
   envHash: string,
 ): string | undefined {
-  const stat = statSync(commandPath, { throwIfNoEntry: false })
+  const stat = safeStatSync(commandPath)
   if (!stat?.isFile()) return undefined
   let arg0Key = ""
   const firstArg = commandArgs[0]
   if (firstArg && !firstArg.includes("\0")) {
     const argPath = isAbsolute(firstArg) ? firstArg : resolve(effectiveCwd, firstArg)
-    const argStat = statSync(argPath, { throwIfNoEntry: false })
+    const argStat = safeStatSync(argPath)
     if (argStat?.isFile()) {
       let argReal: string
       try {

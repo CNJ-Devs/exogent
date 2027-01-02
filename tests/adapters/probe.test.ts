@@ -509,15 +509,17 @@ sleep 60
       commandArgs: validArgs,
       cwd: root,
     })).toMatchObject({ status: "ok", text: "Usage: valid\n" })
-    // Even after warming positive cache, a nonexistent cwd must still fail closed.
-    expect(await probeCliHelpOutcomeAsync(validCmd, ["--help"], {
-      commandArgs: validArgs,
-      cwd: join(root, "does-not-exist"),
-    })).toEqual({ status: "unavailable" })
-    expect(probeCliHelpOutcomeSync(validCmd, ["--help"], {
-      commandArgs: validArgs,
-      cwd: join(root, "does-not-exist"),
-    })).toEqual({ status: "unavailable" })
+    // Even after warming positive cache, nonexistent, overlong, or NUL-containing cwd must return unavailable.
+    for (const badCwd of [join(root, "does-not-exist"), join(root, "a".repeat(300)), "bad\0dir"]) {
+      expect(await probeCliHelpOutcomeAsync(validCmd, ["--help"], {
+        commandArgs: validArgs,
+        cwd: badCwd,
+      })).toEqual({ status: "unavailable" })
+      expect(probeCliHelpOutcomeSync(validCmd, ["--help"], {
+        commandArgs: validArgs,
+        cwd: badCwd,
+      })).toEqual({ status: "unavailable" })
+    }
   })
 
   it("isolates strict vs permissive positive cache entries across concurrent and sequential calls", async () => {
@@ -672,33 +674,31 @@ sleep 60
       timeoutMs: 3000,
     })).toMatchObject({ status: "ok", text: "Usage: finished-350ms\n" })
 
-    // 2. Stale terminating probe must NOT overwrite cache after a newer longer-budget probe starts.
+    // 2. Stale terminating probe must NOT overwrite cache after a newer probe starts.
     if (process.platform !== "win32") {
-      const raceStarted = join(root, "race-started")
+      const reapEntered = join(root, "reap-entered")
       const raceFast = join(root, "race-fast")
       const attempt2Started = join(root, "attempt2-started")
       const allowFinish = join(root, "allow-finish")
       const raceSh = join(root, "race.sh")
-      writeFileSync(raceSh, `if [ -f ${JSON.stringify(raceFast)} ]; then
-  printf 1 > ${JSON.stringify(attempt2Started)}
-  while [ ! -f ${JSON.stringify(allowFinish)} ]; do sleep 0.02; done
+      const singleQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`
+      writeFileSync(raceSh, `if [ -f ${singleQuote(raceFast)} ]; then
+  printf 1 > ${singleQuote(attempt2Started)}
+  while [ ! -f ${singleQuote(allowFinish)} ]; do sleep 0.01; done
   printf 'Usage: attempt-2-ok\\n'
 else
-  trap '' TERM
-  printf 1 > ${JSON.stringify(raceStarted)}
-  sleep 60
+  trap 'printf 1 > ${reapEntered.replace(/'/g, "'\\''")}; sleep 60' TERM
+  sleep 60 &
+  wait $!
 fi
 `)
 
-      const raceStartedAt = Date.now()
       const attempt1 = probeCliHelpOutcomeAsync("/bin/sh", ["--help"], {
         commandArgs: [raceSh],
         timeoutMs: 300,
       })
-      expect(await waitForFile(raceStarted)).toBe(true)
-      // Wait until attempt1's 300ms timer fires and attempt1 enters its 200ms SIGTERM->SIGKILL reap window.
-      const waitIntoReapMs = Math.max(20, 340 - (Date.now() - raceStartedAt))
-      await new Promise(resolve => setTimeout(resolve, waitIntoReapMs))
+      // Deterministic synchronization: reapEntered is created by the SIGTERM trap once attempt1 times out and enters its 200ms SIGKILL grace window.
+      expect(await waitForFile(reapEntered)).toBe(true)
       writeFileSync(raceFast, "1")
       const attempt2 = probeCliHelpOutcomeAsync("/bin/sh", ["--help"], {
         commandArgs: [raceSh],
@@ -707,10 +707,10 @@ fi
       expect(await waitForFile(attempt2Started)).toBe(true)
       // attempt1 finishes reaping while attempt2 is deterministically parked on allowFinish.
       expect(await attempt1).toEqual({ status: "timed_out" })
-      // A third caller arriving right after attempt1 reaps must join attempt2 and succeed, NOT get stale timed_out!
+      // Use a third caller whose budget is <= attempt1's 300ms timeout so budget-aware bypass CANNOT mask a broken generation guard.
       const attempt3 = probeCliHelpOutcomeAsync("/bin/sh", ["--help"], {
         commandArgs: [raceSh],
-        timeoutMs: 3000,
+        timeoutMs: 300,
       })
       writeFileSync(allowFinish, "1")
       expect(await attempt2).toMatchObject({ status: "ok", text: "Usage: attempt-2-ok\n" })
