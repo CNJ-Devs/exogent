@@ -10,7 +10,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ._cli import run_cli
-from ._probe import merge_probe_env, probe_cli_help_outcome_sync, resolve_executable_path, strip_ansi
+from ._probe import (
+    merge_probe_env, probe_cli_help_outcome_async, probe_cli_help_outcome_sync,
+    resolve_executable_path, strip_ansi,
+)
 from .core import classify_cli_error, parse_cli_envelopes, recognize_cli_error
 from .isolation import launch_environment
 
@@ -304,6 +307,40 @@ def probe_quota_help(launch: dict, help_args: list[str] | tuple[str, ...], optio
     )
     if outcome["status"] == "ok":
         return {"status": "ok", "text": outcome["text"]}
+    if outcome["status"] == "timed_out":
+        return {"status": "timed_out"}
+    if outcome["status"] == "failed":
+        return {"status": "failed", "text": outcome["text"]}
+    return {"status": "unavailable"}
+
+
+async def probe_quota_help_async(
+    launch: dict,
+    help_args: list[str] | tuple[str, ...],
+    options: dict,
+) -> dict[str, str]:
+    if is_quota_aborted(options):
+        return {"status": "aborted"}
+    if options.get("cliHelp") is not None:
+        return {"status": "ok", "text": options["cliHelp"]}
+    if options.get("skipCliProbe") or options.get("spawnTransport") is not None:
+        return {"status": "skipped"}
+    raw_timeout = options.get("timeoutMs") if options.get("timeoutMs") is not None else DEFAULT_QUOTA_TIMEOUT_MS
+    timeout_ms = max(1, min(raw_timeout, 3000))
+    outcome = await probe_cli_help_outcome_async(
+        launch["command"],
+        help_args,
+        command_args=launch["commandArgs"],
+        env=launch["commandEnv"],
+        cwd=launch["cwd"],
+        timeout_ms=timeout_ms,
+        cache_non_zero=False,
+        signal=options.get("signal"),
+    )
+    if outcome["status"] == "ok":
+        return {"status": "ok", "text": outcome["text"]}
+    if outcome["status"] == "aborted":
+        return {"status": "aborted"}
     if outcome["status"] == "timed_out":
         return {"status": "timed_out"}
     if outcome["status"] == "failed":

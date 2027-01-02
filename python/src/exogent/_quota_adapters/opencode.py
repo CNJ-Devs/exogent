@@ -8,7 +8,7 @@ from .._probe import strip_ansi
 from .._quota import (
     classify_quota_diagnostic, epoch_to_iso, finite_non_negative, is_quota_aborted,
     is_unknown_subcommand_text, non_empty_string, now_iso, parse_json_envelopes_safe,
-    prepare_quota_launch, probe_quota_help, quota_error, quota_unavailable, quota_unsupported,
+    prepare_quota_launch, probe_quota_help_async, quota_error, quota_unavailable, quota_unsupported,
     run_quota_cli, validate_quota_options,
 )
 
@@ -146,7 +146,9 @@ async def probe_quota(profile: dict, options: dict) -> dict:
     if launch is None:
         return quota_unavailable("opencode", "usage_stats", "CLI unavailable.", checked_at)
 
-    help_outcome = probe_quota_help(launch, ["stats", "--help"], options)
+    help_outcome = await probe_quota_help_async(launch, ["stats", "--help"], options)
+    if help_outcome["status"] == "aborted":
+        return quota_error("opencode", "usage_stats", "Quota probe cancelled.", checked_at)
     if help_outcome["status"] == "timed_out":
         return quota_unavailable("opencode", "usage_stats", "Quota probe timed out.", checked_at)
     if help_outcome["status"] == "unavailable":

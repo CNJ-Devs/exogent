@@ -9,7 +9,7 @@ import { mergeProbeEnv, probeCliHelpSync, resolveExecutablePath, stripAnsi, stri
 import {
   clampPercent, classifyQuotaDiagnostic, complementPercent, epochToIso, formatBalance,
   isQuotaAborted, isUnknownSubcommandText, nonEmptyString, nowIso, prepareQuotaLaunch,
-  probeQuotaHelp, quotaError, quotaUnavailable, quotaUnsupported, roundPercent, runQuotaCli,
+  probeQuotaHelpAsync, quotaError, quotaUnavailable, quotaUnsupported, roundPercent, runQuotaCli,
   validateQuotaOptions,
 } from "./quota.js"
 import type {
@@ -359,7 +359,10 @@ export const cursorAdapter: OneshotCliAdapter = {
     const launch = prepareQuotaLaunch("cursor", cursorAdapter.command, profile, options, resolveCursorCommand)
     if (!launch) return quotaUnavailable("cursor", "quota", "CLI unavailable.", checkedAt)
 
-    const helpOutcome = probeQuotaHelp(launch, ["usage", "--help"], options)
+    const helpOutcome = await probeQuotaHelpAsync(launch, ["usage", "--help"], options)
+    if (helpOutcome.status === "aborted") {
+      return quotaError("cursor", "quota", "Quota probe cancelled.", checkedAt)
+    }
     if (helpOutcome.status === "timed_out") {
       return quotaUnavailable("cursor", "quota", "Quota probe timed out.", checkedAt)
     }

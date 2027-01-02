@@ -10,7 +10,7 @@ from .._probe import strip_ansi, strip_zero_width
 from .._quota import (
     clamp_percent, classify_quota_diagnostic, complement_percent, epoch_to_iso, format_balance,
     is_quota_aborted, is_unknown_subcommand_text, non_empty_string, now_iso,
-    parse_json_envelopes_safe, prepare_quota_launch, probe_quota_help, quota_error,
+    parse_json_envelopes_safe, prepare_quota_launch, probe_quota_help_async, quota_error,
     quota_unavailable, quota_unsupported, round_percent, run_quota_cli, validate_quota_options,
 )
 
@@ -188,7 +188,9 @@ async def probe_quota(profile: dict, options: dict) -> dict:
     if launch is None:
         return quota_unavailable("cursor", "quota", "CLI unavailable.", checked_at)
 
-    help_outcome = probe_quota_help(launch, ["usage", "--help"], options)
+    help_outcome = await probe_quota_help_async(launch, ["usage", "--help"], options)
+    if help_outcome["status"] == "aborted":
+        return quota_error("cursor", "quota", "Quota probe cancelled.", checked_at)
     if help_outcome["status"] == "timed_out":
         return quota_unavailable("cursor", "quota", "Quota probe timed out.", checked_at)
     if help_outcome["status"] == "unavailable":

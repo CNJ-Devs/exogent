@@ -3,7 +3,9 @@ import { recognizeCliError } from "../core/errors.js"
 import { replacementEnvironment } from "../process/environment.js"
 import type { SpawnSpec } from "../process/index.js"
 import { launchEnvironment, runCli } from "./child.js"
-import { mergeProbeEnv, probeCliHelpOutcomeSync, resolveExecutablePath, stripAnsi } from "./probe.js"
+import {
+  mergeProbeEnv, probeCliHelpOutcomeAsync, probeCliHelpOutcomeSync, resolveExecutablePath, stripAnsi,
+} from "./probe.js"
 import type { AdapterProfile, QuotaProbeKind, QuotaProbeOptions, QuotaProbeResult } from "./types.js"
 
 export const DEFAULT_QUOTA_TIMEOUT_MS = 15_000
@@ -33,6 +35,10 @@ export type QuotaHelpProbeOutcome =
   | { status: "timed_out" }
   | { status: "unavailable" }
   | { status: "failed"; text: string }
+
+export type QuotaHelpProbeAsyncOutcome =
+  | QuotaHelpProbeOutcome
+  | { status: "aborted" }
 
 export function nowIso(): string {
   return new Date().toISOString()
@@ -241,6 +247,30 @@ export function probeQuotaHelp(
     cacheNonZero: false,
   })
   if (outcome.status === "ok") return { status: "ok", text: outcome.text }
+  if (outcome.status === "timed_out") return { status: "timed_out" }
+  if (outcome.status === "failed") return { status: "failed", text: outcome.text }
+  return { status: "unavailable" }
+}
+
+export async function probeQuotaHelpAsync(
+  launch: PreparedQuotaLaunch,
+  helpArgs: readonly string[],
+  options: QuotaProbeOptions,
+): Promise<QuotaHelpProbeAsyncOutcome> {
+  if (options.signal?.aborted) return { status: "aborted" }
+  if (options.cliHelp !== undefined) return { status: "ok", text: options.cliHelp }
+  if (options.skipCliProbe || options.spawnTransport) return { status: "skipped" }
+  const timeoutMs = Math.max(1, Math.min(options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS, 3000))
+  const outcome = await probeCliHelpOutcomeAsync(launch.command, helpArgs, {
+    commandArgs: launch.commandArgs,
+    env: launch.commandEnv,
+    cwd: launch.cwd,
+    timeoutMs,
+    cacheNonZero: false,
+    ...(options.signal !== undefined && { signal: options.signal }),
+  })
+  if (outcome.status === "ok") return { status: "ok", text: outcome.text }
+  if (outcome.status === "aborted") return { status: "aborted" }
   if (outcome.status === "timed_out") return { status: "timed_out" }
   if (outcome.status === "failed") return { status: "failed", text: outcome.text }
   return { status: "unavailable" }

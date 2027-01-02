@@ -16,8 +16,10 @@ export { extractUsage, readUsage } from "./usage.js"
 export { composeFlags, flagValue, parseCliEnvelope, parseCliEnvelopes } from "../core/index.js"
 export { createOneshotSession } from "./runtime.js"
 export {
-  clearCliHelpCache, probeCliHelpSync, resolveExecutablePath, stripAnsi, stripZeroWidth,
-  type ProbeCliHelpOptions, type ProbeCliHelpResult,
+  clearCliHelpCache, probeCliHelpAsync, probeCliHelpOutcomeAsync, probeCliHelpOutcomeSync, probeCliHelpSync,
+  resolveExecutablePath, stripAnsi, stripZeroWidth,
+  type ProbeCliHelpAsyncOptions, type ProbeCliHelpAsyncOutcome, type ProbeCliHelpOptions,
+  type ProbeCliHelpOutcome, type ProbeCliHelpResult,
 } from "./probe.js"
 export { antigravityAdapter, claudeAdapter, codexAdapter, cursorAdapter, customAdapter, opencodeAdapter }
 

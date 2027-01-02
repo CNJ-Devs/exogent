@@ -7,7 +7,7 @@ import { readMessage } from "./messages.js"
 import { mergeProbeEnv, probeCliHelpSync, stripAnsi } from "./probe.js"
 import {
   classifyQuotaDiagnostic, complementPercent, isQuotaAborted, isUnknownSubcommandText,
-  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelp, quotaError, quotaUnavailable,
+  nonEmptyString, nowIso, prepareQuotaLaunch, probeQuotaHelpAsync, quotaError, quotaUnavailable,
   quotaUnsupported, roundPercent, runQuotaCli, slugifyWindowId, validateQuotaOptions,
 } from "./quota.js"
 import type { DiscoveredModel, InvocationContext, OneshotCliAdapter, QuotaProbeResult, QuotaWindow } from "./types.js"
@@ -258,7 +258,10 @@ export const antigravityAdapter: OneshotCliAdapter = {
     const launch = prepareQuotaLaunch("antigravity", antigravityAdapter.command, profile, options)
     if (!launch) return quotaUnavailable("antigravity", "quota", "CLI unavailable.", checkedAt)
 
-    const helpOutcome = probeQuotaHelp(launch, ["usage", "--help"], options)
+    const helpOutcome = await probeQuotaHelpAsync(launch, ["usage", "--help"], options)
+    if (helpOutcome.status === "aborted") {
+      return quotaError("antigravity", "quota", "Quota probe cancelled.", checkedAt)
+    }
     if (helpOutcome.status === "timed_out") {
       return quotaUnavailable("antigravity", "quota", "Quota probe timed out.", checkedAt)
     }

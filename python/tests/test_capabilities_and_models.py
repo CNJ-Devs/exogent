@@ -1,5 +1,8 @@
+import asyncio
 import json
 import os
+import shlex
+import signal
 import stat
 import sys
 import tempfile
@@ -10,6 +13,7 @@ from unittest.mock import patch
 from exogent import (
     UnsupportedCapabilityError, clear_cli_help_cache, create_isolated_sign_in_spec,
     create_oneshot_session, create_session, get_builtin_adapter, list_models,
+    probe_cli_help_async, probe_cli_help_outcome_async, probe_cli_help_outcome_sync,
     probe_cli_help_sync, resolve_executable_path, strip_ansi, strip_zero_width,
 )
 from exogent.adapters import (
@@ -230,6 +234,636 @@ class ProbeTests(unittest.TestCase):
                 probe_cli_help_sync(sys.executable, ["--help"], command_args=["./bin/cli.py"], cwd=str(ws_b))["text"],
                 "help-b",
             )
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+async def _wait_for_file(path: Path, timeout: float = 4.0) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if path.exists():
+            return True
+        await asyncio.sleep(0.015)
+    return path.exists()
+
+
+async def _wait_until_dead(pid: int, timeout: float = 4.0) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if not _pid_alive(pid):
+            return True
+        await asyncio.sleep(0.02)
+    return not _pid_alive(pid)
+
+
+class AsyncProbeTests(unittest.IsolatedAsyncioTestCase):
+    def tearDown(self):
+        clear_cli_help_cache()
+
+    async def test_async_help_probe_shares_cache_and_does_not_block_event_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            script = root / "slow-help.py"
+            counter = root / "count"
+            script.write_text(
+                f"import pathlib, sys, time\n"
+                f"pathlib.Path({str(counter)!r}).open('a').write('x')\n"
+                f"time.sleep(0.15)\n"
+                f"sys.stdout.write('async-help\\n')\n"
+                f"sys.stderr.write('\\x1b[33m' + ' '.join(sys.argv[1:]) + '\\x1b[0m')\n"
+                f"sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            ticks = 0
+            stop_ticks = asyncio.Event()
+
+            async def ticker():
+                nonlocal ticks
+                while not stop_ticks.is_set():
+                    ticks += 1
+                    await asyncio.sleep(0.01)
+
+            tick_task = asyncio.create_task(ticker())
+            try:
+                first = await probe_cli_help_async(sys.executable, ["--help"], command_args=[str(script)])
+            finally:
+                stop_ticks.set()
+                await tick_task
+
+            self.assertEqual(first, {"commandPath": os.path.realpath(sys.executable), "text": "async-help\n\n--help"})
+            self.assertGreaterEqual(ticks, 5)
+            self.assertEqual(counter.read_text(), "x")
+
+            # Sync siblings share the positive cache populated by probe_cli_help_async.
+            self.assertEqual(probe_cli_help_sync(sys.executable, ["--help"], command_args=[str(script)]), first)
+            self.assertEqual(
+                probe_cli_help_outcome_sync(sys.executable, ["--help"], command_args=[str(script)]),
+                {"status": "ok", **first},
+            )
+            self.assertEqual(counter.read_text(), "x")
+
+    async def test_abort_signal_and_task_cancellation_reap_process_group_without_negative_caching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pre_marker = root / "pre-ran"
+            pre_script = root / "pre.py"
+            pre_script.write_text(
+                f"import pathlib\npathlib.Path({str(pre_marker)!r}).write_text('1')\nprint('Usage: ok')\n",
+                encoding="utf-8",
+            )
+            pre_signal = asyncio.Event()
+            pre_signal.set()
+            self.assertEqual(
+                await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(pre_script)], signal=pre_signal,
+                ),
+                {"status": "aborted"},
+            )
+            self.assertIsNone(
+                await probe_cli_help_async(
+                    sys.executable, ["--help"], command_args=[str(pre_script)], signal=pre_signal,
+                ),
+            )
+            self.assertFalse(pre_marker.exists())
+            ok = await probe_cli_help_outcome_async(sys.executable, ["--help"], command_args=[str(pre_script)])
+            self.assertEqual(ok["status"], "ok")
+
+            # Mid-flight signal.set() reaps leader + (on POSIX) a stubborn SIGTERM-ignoring grandchild.
+            pid_file = root / "hang-pids.json"
+            ok_flag = root / "ok-now"
+            hang_script = root / "hang.py"
+            hang_script.write_text(
+                f"import json, os, pathlib, subprocess, sys, time\n"
+                f"if pathlib.Path({str(ok_flag)!r}).exists():\n"
+                f"    print('Usage: recovered')\n"
+                f"    sys.exit(0)\n"
+                f"gc_pid = None\n"
+                f"if os.name != 'nt':\n"
+                f"    gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                f"    gc_pid = gc.pid\n"
+                f"tmp = {str(pid_file)!r} + '.tmp'\n"
+                f"with open(tmp, 'w') as f: json.dump({{'pid': os.getpid(), 'grandchildPid': gc_pid}}, f)\n"
+                f"os.replace(tmp, {str(pid_file)!r})\n"
+                f"time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            recorded_gc = None
+            try:
+                mid_signal = asyncio.Event()
+                in_flight = asyncio.create_task(probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(hang_script)], timeout_ms=5000, signal=mid_signal,
+                ))
+                self.assertTrue(await _wait_for_file(pid_file))
+                pids = json.loads(pid_file.read_text(encoding="utf-8"))
+                recorded_gc = pids["grandchildPid"]
+                mid_signal.set()
+                self.assertEqual(await in_flight, {"status": "aborted"})
+                self.assertTrue(await _wait_until_dead(pids["pid"]))
+                if os.name != "nt" and pids["grandchildPid"] is not None:
+                    self.assertTrue(await _wait_until_dead(pids["grandchildPid"]))
+            finally:
+                if recorded_gc is not None and _pid_alive(recorded_gc):
+                    try:
+                        os.kill(recorded_gc, getattr(signal, "SIGKILL", 9))
+                    except OSError:
+                        pass
+
+            # Outer task cancellation also reaps process group and never negative-caches.
+            pid_file.unlink()
+            recorded_gc2 = None
+            try:
+                cancel_task = asyncio.create_task(probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(hang_script)], timeout_ms=5000,
+                ))
+                self.assertTrue(await _wait_for_file(pid_file))
+                pids2 = json.loads(pid_file.read_text(encoding="utf-8"))
+                recorded_gc2 = pids2["grandchildPid"]
+                cancel_task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await cancel_task
+                self.assertTrue(await _wait_until_dead(pids2["pid"]))
+                if os.name != "nt" and pids2["grandchildPid"] is not None:
+                    self.assertTrue(await _wait_until_dead(pids2["grandchildPid"]))
+            finally:
+                if recorded_gc2 is not None and _pid_alive(recorded_gc2):
+                    try:
+                        os.kill(recorded_gc2, getattr(signal, "SIGKILL", 9))
+                    except OSError:
+                        pass
+
+            ok_flag.write_text("1", encoding="utf-8")
+            recovered = await probe_cli_help_outcome_async(
+                sys.executable, ["--help"], command_args=[str(hang_script)], timeout_ms=3000,
+            )
+            self.assertEqual(recovered["status"], "ok")
+            self.assertIn("Usage: recovered", recovered["text"])
+
+    async def test_in_flight_deduplication_isolates_caller_abort(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            counter = root / "dedup-count"
+            started = root / "dedup-started"
+            script = root / "dedup.py"
+            script.write_text(
+                f"import pathlib, time\n"
+                f"pathlib.Path({str(counter)!r}).open('a').write('x')\n"
+                f"pathlib.Path({str(started)!r}).write_text('1')\n"
+                f"time.sleep(0.14)\n"
+                f"print('Usage: deduplicated')\n",
+                encoding="utf-8",
+            )
+            signal_a = asyncio.Event()
+            task_a = asyncio.create_task(probe_cli_help_outcome_async(
+                sys.executable, ["--help"], command_args=[str(script)], timeout_ms=3000, signal=signal_a,
+            ))
+            task_b = asyncio.create_task(probe_cli_help_outcome_async(
+                sys.executable, ["--help"], command_args=[str(script)], timeout_ms=3000,
+            ))
+            self.assertTrue(await _wait_for_file(started))
+            signal_a.set()
+            outcome_a, outcome_b = await asyncio.gather(task_a, task_b)
+            self.assertEqual(outcome_a, {"status": "aborted"})
+            self.assertEqual(outcome_b["status"], "ok")
+            self.assertIn("Usage: deduplicated", outcome_b["text"])
+            self.assertEqual(counter.read_text(), "x")
+
+    async def test_bounded_failure_backoff_expiry_and_cache_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            clock = [1_000_000.0]
+
+            with patch("exogent._probe._now_ms", side_effect=lambda: clock[0]):
+                timeout_counter = root / "timeout-count"
+                timeout_fix = root / "timeout-fix"
+                if os.name == "posix":
+                    timeout_sh = root / "timeout.sh"
+                    timeout_sh.write_text(
+                        f"printf x >> {shlex.quote(str(timeout_counter))}\n"
+                        f"if [ -f {shlex.quote(str(timeout_fix))} ]; then\n"
+                        f"  printf 'Usage: recovered\\n'\n"
+                        f"  exit 0\n"
+                        f"fi\n"
+                        f"sleep 60\n",
+                        encoding="utf-8",
+                    )
+                    timeout_cmd, timeout_args, probe_timeout_ms = "/bin/sh", [str(timeout_sh)], 300
+                else:
+                    timeout_script = root / "timeout.py"
+                    timeout_script.write_text(
+                        f"import pathlib, sys, time\n"
+                        f"pathlib.Path({str(timeout_counter)!r}).open('a').write('x')\n"
+                        f"if pathlib.Path({str(timeout_fix)!r}).exists():\n"
+                        f"    print('Usage: recovered')\n"
+                        f"    sys.exit(0)\n"
+                        f"time.sleep(60)\n",
+                        encoding="utf-8",
+                    )
+                    timeout_cmd, timeout_args, probe_timeout_ms = sys.executable, [str(timeout_script)], 500
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        timeout_cmd, ["--help"], command_args=timeout_args, timeout_ms=probe_timeout_ms,
+                    ),
+                    {"status": "timed_out"},
+                )
+                self.assertEqual(timeout_counter.read_text(), "x")
+
+                timeout_fix.write_text("1", encoding="utf-8")
+                clock[0] += 10_000.0
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        timeout_cmd, ["--help"], command_args=timeout_args, timeout_ms=probe_timeout_ms,
+                    ),
+                    {"status": "timed_out"},
+                )
+                self.assertEqual(timeout_counter.read_text(), "x")
+
+                clock[0] += 21_000.0
+                ok = await probe_cli_help_outcome_async(
+                    timeout_cmd, ["--help"], command_args=timeout_args, timeout_ms=3000,
+                )
+                self.assertEqual(ok["status"], "ok")
+                self.assertIn("Usage: recovered", ok["text"])
+                self.assertEqual(timeout_counter.read_text(), "xx")
+
+                fail_counter = root / "fail-count"
+                fail_script = root / "fail.py"
+                fail_script.write_text(
+                    f"import pathlib, sys\n"
+                    f"pathlib.Path({str(fail_counter)!r}).open('a').write('x')\n"
+                    f"sys.stderr.write('Error: ENOSPC: no space left on device\\n')\n"
+                    f"sys.exit(1)\n",
+                    encoding="utf-8",
+                )
+                first_fail = await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(fail_script)], cache_non_zero=False,
+                )
+                self.assertEqual(first_fail["status"], "failed")
+                second_fail = await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(fail_script)], cache_non_zero=False,
+                )
+                self.assertEqual(second_fail["status"], "failed")
+                self.assertEqual(fail_counter.read_text(), "x")
+
+                # failure_backoff_ms=0 bypasses negative cache.
+                bypass_fail = await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(fail_script)],
+                    cache_non_zero=False, failure_backoff_ms=0,
+                )
+                self.assertEqual(bypass_fail["status"], "failed")
+                self.assertEqual(fail_counter.read_text(), "xx")
+
+                # clear_cli_help_cache() resets negative cache too.
+                clear_cli_help_cache()
+                third_fail = await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(fail_script)], cache_non_zero=False,
+                )
+                self.assertEqual(third_fail["status"], "failed")
+                self.assertEqual(fail_counter.read_text(), "xxx")
+
+                # Spawn error on broken executable backs off and invalidates when binary is replaced.
+                if os.name == "posix":
+                    broken_bin = root / "broken-bin"
+                    broken_bin.write_text("#!/nonexistent-exogent-interpreter-xyz\n", encoding="utf-8")
+                    broken_bin.chmod(stat.S_IRWXU)
+                    self.assertEqual(
+                        await probe_cli_help_outcome_async(str(broken_bin), ["--help"]),
+                        {"status": "unavailable"},
+                    )
+                    self.assertEqual(
+                        await probe_cli_help_outcome_async(str(broken_bin), ["--help"]),
+                        {"status": "unavailable"},
+                    )
+                    broken_bin.write_text("#!/bin/sh\necho 'Usage: fixed-bin'\n", encoding="utf-8")
+                    broken_bin.chmod(stat.S_IRWXU)
+                    st = broken_bin.stat()
+                    os.utime(broken_bin, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+                    fixed = await probe_cli_help_outcome_async(str(broken_bin), ["--help"])
+                    self.assertEqual(fixed["status"], "ok")
+                    self.assertIn("Usage: fixed-bin", fixed["text"])
+
+    async def test_policy_isolation_context_isolation_signal_parity_budgets_and_high_output_teardown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+
+            # 1. P1-1: Permissive non-usage non-zero output never poisons strict callers (concurrent & sequential).
+            policy_counter = root / "policy-count"
+            enospc_script = root / "enospc.py"
+            enospc_script.write_text(
+                f"import pathlib, sys, time\n"
+                f"pathlib.Path({str(policy_counter)!r}).open('a').write('x')\n"
+                f"time.sleep(0.06)\n"
+                f"sys.stderr.write('Error: ENOSPC: no space left on device\\n')\n"
+                f"sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            conc_perm, conc_strict = await asyncio.gather(
+                probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(enospc_script)], cache_non_zero=True,
+                ),
+                probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(enospc_script)], cache_non_zero=False,
+                ),
+            )
+            self.assertEqual(conc_perm["status"], "ok")
+            self.assertEqual(conc_strict, {"status": "failed", "text": "Error: ENOSPC: no space left on device\n"})
+            self.assertEqual(policy_counter.read_text(), "x")
+
+            # Subsequent strict call with backoff disabled must still return failed, never poisoned ok.
+            self.assertEqual(
+                await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(enospc_script)],
+                    cache_non_zero=False, failure_backoff_ms=0,
+                ),
+                {"status": "failed", "text": "Error: ENOSPC: no space left on device\n"},
+            )
+            self.assertEqual(policy_counter.read_text(), "xx")
+
+            # Sequential permissive -> strict (both async and sync).
+            clear_cli_help_cache()
+            policy_counter.write_text("", encoding="utf-8")
+            self.assertEqual(
+                (await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(enospc_script)], cache_non_zero=True,
+                ))["status"],
+                "ok",
+            )
+            self.assertEqual(
+                (await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(enospc_script)], cache_non_zero=False,
+                ))["status"],
+                "failed",
+            )
+            self.assertEqual(
+                probe_cli_help_outcome_sync(
+                    sys.executable, ["--help"], command_args=[str(enospc_script)], cache_non_zero=False,
+                )["status"],
+                "failed",
+            )
+
+            # 2. P1-2: Distinct cwd and env never collide in-flight or in cache, and nonexistent cwd fails on warm cache.
+            dir_a = root / "dir-a"
+            dir_b = root / "dir-b"
+            dir_a.mkdir()
+            dir_b.mkdir()
+            ctx_script = root / "ctx.py"
+            ctx_script.write_text(
+                "import os, sys, time\n"
+                "time.sleep(0.08)\n"
+                "sys.stdout.write('cwd=' + os.getcwd() + '|tag=' + os.environ.get('EXOGENT_TAG', ''))\n",
+                encoding="utf-8",
+            )
+            res_a, res_b = await asyncio.gather(
+                probe_cli_help_outcome_async(sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=str(dir_a)),
+                probe_cli_help_outcome_async(sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=str(dir_b)),
+            )
+            self.assertEqual(res_a["text"], f"cwd={dir_a}|tag=")
+            self.assertEqual(res_b["text"], f"cwd={dir_b}|tag=")
+
+            env_a = {**os.environ, "EXOGENT_TAG": "alpha"}
+            env_b = {**os.environ, "EXOGENT_TAG": "beta"}
+            eres_a, eres_b = await asyncio.gather(
+                probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=str(dir_a), env=env_a,
+                ),
+                probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=str(dir_a), env=env_b,
+                ),
+            )
+            self.assertEqual(eres_a["text"], f"cwd={dir_a}|tag=alpha")
+            self.assertEqual(eres_b["text"], f"cwd={dir_a}|tag=beta")
+
+            # Nonexistent, overlong, or NUL-containing cwd fails closed even after positive cache is warm.
+            for bad_cwd in (str(root / "does-not-exist"), str(root / ("a" * 300)), "bad\0dir"):
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=bad_cwd,
+                    ),
+                    {"status": "unavailable"},
+                )
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(ctx_script)], cwd=bad_cwd,
+                    ),
+                    {"status": "unavailable"},
+                )
+
+            # 3. P1-3: Preserve exact base synchronous signal-exit semantics while async maps signal exit to unavailable
+            # and never reuses a warm synchronous signal-terminated positive entry.
+            if os.name == "posix":
+                sig_empty = root / "sig-empty.py"
+                sig_empty.write_text("import os, signal; os.kill(os.getpid(), signal.SIGTERM)\n", encoding="utf-8")
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(sys.executable, ["--help"], command_args=[str(sig_empty)]),
+                    {"status": "empty_failure"},
+                )
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(sys.executable, ["--help"], command_args=[str(sig_empty)]),
+                    {"status": "unavailable"},
+                )
+
+                sig_nonempty = root / "sig-nonempty.py"
+                sig_nonempty.write_text(
+                    "import os, signal, sys; sys.stderr.write('boom\\n'); sys.stderr.flush(); os.kill(os.getpid(), signal.SIGTERM)\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(sig_nonempty)], cache_non_zero=False,
+                    ),
+                    {"status": "failed", "text": "boom\n"},
+                )
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(sig_nonempty)], cache_non_zero=True,
+                    )["status"],
+                    "ok",
+                )
+                # Without clearing cache, warm async must NOT reuse the synchronous signal-terminated positive entry.
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(sys.executable, ["--help"], command_args=[str(sig_nonempty)]),
+                    {"status": "unavailable"},
+                )
+
+                sig_usage = root / "sig-usage.py"
+                sig_usage.write_text(
+                    "import os, signal, sys; sys.stderr.write('unknown option --foo\\n'); sys.stderr.flush(); os.kill(os.getpid(), signal.SIGTERM)\n",
+                    encoding="utf-8",
+                )
+                # Sync caches usage-like signal output as ok for sync callers, while warm strict/permissive async still returns unavailable.
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=False,
+                    )["status"],
+                    "ok",
+                )
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=False,
+                    ),
+                    {"status": "unavailable"},
+                )
+                self.assertEqual(
+                    await probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=True,
+                    ),
+                    {"status": "unavailable"},
+                )
+                # Warm sync still hits its cached ok entry.
+                self.assertEqual(
+                    probe_cli_help_outcome_sync(
+                        sys.executable, ["--help"], command_args=[str(sig_usage)], cache_non_zero=False,
+                    )["status"],
+                    "ok",
+                )
+
+            # 4. P2-1: Shorter timeout backoff does not suppress a larger timeout budget, and stale completions cannot overwrite newer attempts.
+            if os.name == "posix":
+                slow_sh = root / "slow-400.sh"
+                slow_sh.write_text("sleep 0.4\nprintf 'Usage: finished-400ms\\n'\n", encoding="utf-8")
+                slow_cmd, slow_args, short_budget = "/bin/sh", [str(slow_sh)], 150
+            else:
+                slow_py = root / "slow-400.py"
+                slow_py.write_text("import time; time.sleep(0.5); print('Usage: finished-400ms')\n", encoding="utf-8")
+                slow_cmd, slow_args, short_budget = sys.executable, [str(slow_py)], 150
+
+            self.assertEqual(
+                await probe_cli_help_outcome_async(slow_cmd, ["--help"], command_args=slow_args, timeout_ms=short_budget),
+                {"status": "timed_out"},
+            )
+            self.assertEqual(
+                await probe_cli_help_outcome_async(slow_cmd, ["--help"], command_args=slow_args, timeout_ms=short_budget),
+                {"status": "timed_out"},
+            )
+            longer = await probe_cli_help_outcome_async(slow_cmd, ["--help"], command_args=slow_args, timeout_ms=3000)
+            self.assertEqual(longer["status"], "ok")
+            self.assertIn("Usage: finished-400ms", longer["text"])
+
+            if os.name == "posix":
+                from exogent import _probe as probe_mod
+                race_fast = root / "race-fast"
+                attempt2_started = root / "attempt2-started"
+                allow_finish = root / "allow-finish"
+                race_sh = root / "race.sh"
+                race_sh.write_text(
+                    f"if [ -f {shlex.quote(str(race_fast))} ]; then\n"
+                    f"  printf 1 > {shlex.quote(str(attempt2_started))}\n"
+                    f"  while [ ! -f {shlex.quote(str(allow_finish))} ]; do sleep 0.02; done\n"
+                    f"  printf 'Usage: attempt-2-ok\\n'\n"
+                    f"else\n"
+                    f"  sleep 60\n"
+                    f"fi\n",
+                    encoding="utf-8",
+                )
+                reap_entered = asyncio.Event()
+                release_reap = asyncio.Event()
+                real_stop = probe_mod.stop_process_group
+                stop_calls = [0]
+
+                async def gated_stop(child, *args, **kwargs):
+                    await real_stop(child, *args, **kwargs)
+                    stop_calls[0] += 1
+                    if stop_calls[0] == 1:
+                        reap_entered.set()
+                        await release_reap.wait()
+
+                with patch.object(probe_mod, "stop_process_group", side_effect=gated_stop):
+                    attempt1 = asyncio.create_task(probe_cli_help_outcome_async(
+                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=250,
+                    ))
+                    await asyncio.wait_for(reap_entered.wait(), timeout=4.0)
+                    race_fast.write_text("1", encoding="utf-8")
+                    attempt2 = asyncio.create_task(probe_cli_help_outcome_async(
+                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=5000,
+                    ))
+                    self.assertTrue(await _wait_for_file(attempt2_started))
+                    release_reap.set()
+                    self.assertEqual(await attempt1, {"status": "timed_out"})
+                    # Use a third caller whose budget is <= attempt1's 250ms timeout so budget-aware bypass CANNOT mask a broken generation guard.
+                    attempt3 = asyncio.create_task(probe_cli_help_outcome_async(
+                        "/bin/sh", ["--help"], command_args=[str(race_sh)], timeout_ms=250,
+                    ))
+                    allow_finish.write_text("1", encoding="utf-8")
+                    res2, res3 = await asyncio.gather(attempt2, attempt3)
+                    self.assertEqual(res2["status"], "ok")
+                    self.assertEqual(res3["status"], "ok")
+
+            # 5. P2-3: High-output SIGTERM-ignoring writer keeps draining during termination with zero backlog and closed transport.
+            if os.name == "posix":
+                from exogent import _probe as probe_mod
+                flood_started = root / "flood-started"
+                flood_script = root / "flood.py"
+                flood_script.write_text(
+                    f"import pathlib, signal, sys\n"
+                    f"signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                    f"pathlib.Path({str(flood_started)!r}).write_text('1')\n"
+                    f"chunk = b'x' * 65536\n"
+                    f"while True:\n"
+                    f"    sys.stdout.buffer.write(chunk)\n"
+                    f"    sys.stdout.buffer.flush()\n",
+                    encoding="utf-8",
+                )
+                captured_children = []
+                real_spawn = probe_mod.spawn_process_group
+
+                async def capture_spawn(*args, **kwargs):
+                    child = await real_spawn(*args, **kwargs)
+                    captured_children.append(child)
+                    return child
+
+                with patch.object(probe_mod, "spawn_process_group", side_effect=capture_spawn):
+                    abort_ev = asyncio.Event()
+                    flood_task = asyncio.create_task(probe_cli_help_outcome_async(
+                        sys.executable, ["--help"], command_args=[str(flood_script)], timeout_ms=5000, signal=abort_ev,
+                    ))
+                    self.assertTrue(await _wait_for_file(flood_started))
+                    await asyncio.sleep(0.05)
+                    abort_ev.set()
+                    self.assertEqual(await flood_task, {"status": "aborted"})
+
+                self.assertEqual(len(captured_children), 1)
+                flood_child = captured_children[0]
+                self.assertIsNotNone(flood_child.returncode)
+                self.assertEqual(len(flood_child.stdout._buffer), 0)
+                self.assertEqual(len(flood_child.stderr._buffer), 0)
+                transport = getattr(flood_child, "_transport", None)
+                if transport is not None:
+                    self.assertTrue(transport.is_closing())
+
+            # 6. In-flight clear_cli_help_cache() prevents stale completion from populating the new epoch.
+            clear_counter = root / "clear-count"
+            clear_started = root / "clear-started"
+            clear_script = root / "clear-race.py"
+            clear_script.write_text(
+                f"import pathlib, time\n"
+                f"pathlib.Path({str(clear_counter)!r}).open('a').write('x')\n"
+                f"pathlib.Path({str(clear_started)!r}).write_text('1')\n"
+                f"time.sleep(0.12)\n"
+                f"print('Usage: epoch-check')\n",
+                encoding="utf-8",
+            )
+            before_clear = asyncio.create_task(probe_cli_help_outcome_async(
+                sys.executable, ["--help"], command_args=[str(clear_script)], timeout_ms=3000,
+            ))
+            self.assertTrue(await _wait_for_file(clear_started))
+            clear_cli_help_cache()
+            self.assertEqual((await before_clear)["status"], "ok")
+            self.assertEqual(
+                (await probe_cli_help_outcome_async(
+                    sys.executable, ["--help"], command_args=[str(clear_script)], timeout_ms=3000,
+                ))["status"],
+                "ok",
+            )
+            self.assertEqual(clear_counter.read_text(), "xx")
 
 
 class CapabilityTests(unittest.TestCase):
